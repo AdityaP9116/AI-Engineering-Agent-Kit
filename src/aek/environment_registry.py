@@ -256,7 +256,7 @@ def git(root, *args, accepted=(0,), timeout=12):
         code, data = process(
             [executable, "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null",
              "-c", "protocol.allow=never", *args], root, timeout=timeout,
-            env={"GIT_OPTIONAL_LOCKS": "0", "GIT_TERMINAL_PROMPT": "0"},
+            env={"GIT_OPTIONAL_LOCKS": "0", "GIT_TERMINAL_PROMPT": "0", "GIT_NO_REPLACE_OBJECTS": "1"},
         )
     except (OSError, subprocess.TimeoutExpired):
         raise Error("Git could not finish the local operation. Check permissions and repository state") from None

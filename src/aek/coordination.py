@@ -284,7 +284,8 @@ def _check_scope(root, scope, paths):
     outside = []
     for name in paths:
         _text(name, "changed path", 1024)
-        project_path(root, name)
+        if root is not None:
+            project_path(root, name)
         if not _inside(name, scope):
             outside.append(name)
     if outside:
@@ -293,16 +294,35 @@ def _check_scope(root, scope, paths):
 
 def _review_paths(root, conn, entry):
     head = entry["result"]["commit"]
-    if entry.get("received"):
-        if env.repository(root, entry["project"])["identity"] != entry["repository"]:
-            raise Error("Review received results in the original project repository")
-        paths = workspace.changed_commit(root, entry["base"], head)
-        if paths != entry["result"]["changed_files"]:
-            raise Error("Received result differs from the independent Git check")
-    else:
+    received = entry.get("received")
+    write = entry["requirements"]["write"]
+    if not received:
         _assignment_location(root, entry)
-        if entry["requirements"]["write"]:
-            workspace.changed(root, required(conn, workspace.KIND, entry["id"]), entry["base"], head)
+    if received or not write:
+        repo = env.repository(root, entry["project"])
+        if repo["identity"] != entry["repository"]:
+            raise Error("Review this result in the approved repository")
+    if not write:
+        base = workspace.commit(entry["base"])
+        observed = env.git(root, "rev-parse", "--verify", "--quiet", f"{base}^{{commit}}", accepted=(0, 1, 128))
+        if head != base or observed.strip() != base or entry["result"]["changed_files"]:
+            raise Error("Read-only review requires the approved Git commit and an empty changed-file report")
+        return {"identity": repo["identity"], "approved_commit": base, "observed_head": repo["revision"]}
+
+    checkout = None
+    if received:
+        paths = workspace.changed_commit(root, entry["base"], head)
+    else:
+        receipt = required(conn, workspace.KIND, entry["id"])
+        if receipt["state"] == "removed":
+            paths = workspace.retained_changes(root, receipt, entry)
+        else:
+            paths = workspace.changed(root, receipt, entry["base"], head)
+            checkout = Path(receipt["path"])
+    _check_scope(checkout, entry["scope"], paths)
+    if paths != entry["result"]["changed_files"]:
+        raise Error("Reviewed changed-file list differs from the independent Git check")
+    return None
 
 
 def report(conn, key):
@@ -376,11 +396,15 @@ def step(root, conn, key, event, data):
         elif event == "verify":
             if not all(value["passed"] for value in entry["result"]["criteria"].values()):
                 raise Error("Resolve failed acceptance criteria before verification")
-            _review_paths(root, conn, entry)
+            repository_check = _review_paths(root, conn, entry)
             entry["review_result"] = {
                 "reviewer": _text(data.get("reviewer"), "reviewer"),
-                "evidence": _text(data.get("evidence"), "independent verification evidence", 500),
+                "evidence": _text(data.get("evidence"), "reviewer evidence", 500),
             }
+            if repository_check is not None:
+                entry["review_result"].update(
+                    execution_attestation="operator-attested", repository_verification=repository_check,
+                )
         elif event == "integrate":
             if data.get("commit") != entry["result"]["commit"]:
                 raise Error("Integration approval must name the reviewed commit")

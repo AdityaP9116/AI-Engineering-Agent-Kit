@@ -171,6 +171,7 @@ def cleanup(store, root, key, approval=None):
             raise Error("Cleanup approval must match a fresh preview digest")
         git(root, "worktree", "remove", current["path"], timeout=45)
         entry["state"] = "removed"
+        entry["removed_head"] = current["head"]
         entry["removed_at"] = now()
         return put(conn, KIND, key, entry, replace=True)
 
@@ -180,6 +181,31 @@ def changed(root, receipt, base, reported):
     if state["head"] != commit(reported) or state["dirty"]:
         raise Error("Result must match the clean, managed branch HEAD")
     return changed_commit(root, base, reported)
+
+
+def retained_changes(root, receipt, assignment):
+    """Validate the exact local branch left by an approved worktree cleanup."""
+    current = _native_context(root, assignment)
+    branch = assignment["workspace_plan"]["branch"]
+    reviewed = commit(assignment["result"]["commit"])
+    if (
+        receipt["state"] != "removed" or receipt["task"] != assignment["id"]
+        or receipt["assignment"] != assignment["approval"] or receipt["base"] != assignment["base"]
+        or receipt["git_common"] != current["git_common"] or receipt["repository"] != current["identity"]
+        or receipt["branch"] != branch or assignment["result"]["branch"] != branch
+    ):
+        raise Error("Cleanup receipt does not match the approved assignment and branch")
+    if receipt.get("removed_head", reviewed) != reviewed:
+        raise Error("Cleaned worktree HEAD differs from the reviewed commit")
+    ref = f"refs/heads/{branch}"
+    tip = git(root, "show-ref", "--verify", "--hash", ref, accepted=(0, 1, 128)).strip()
+    if not tip:
+        raise Error("Retained branch is missing from the approved Git repository")
+    if git(root, "symbolic-ref", "--quiet", "--no-recurse", ref, accepted=(0, 1, 128)).strip():
+        raise Error("Retained branch must be a direct branch reference")
+    if tip != reviewed:
+        raise Error("Retained branch no longer points to the reviewed commit")
+    return changed_commit(root, assignment["base"], reviewed)
 
 
 def changed_commit(root, base, reported):

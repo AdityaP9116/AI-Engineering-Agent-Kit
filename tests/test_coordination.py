@@ -10,7 +10,7 @@ import pytest
 from aek import coordination, installation, workflow, workspace
 from aek import environment_registry as env
 from aek.cli import main
-from aek.core import Error, Store, get, now, settings
+from aek.core import Error, Store, get, now, put, settings
 
 PROJECT = "coordination-fixture"
 
@@ -74,11 +74,12 @@ def contract(root):
     }
 
 
-def approved(root, key="sample"):
+def approved(root, key="sample", data=None):
     register(root)
     cfg, state = settings(root), Store(root)
     with state.transaction() as conn:
-        data = contract(root)
+        if data is None:
+            data = contract(root)
         preview = coordination.propose(root, cfg, conn, key, data)
         assert preview["state"] == "recommended"
         assert not get(conn, coordination.KIND, key)
@@ -262,6 +263,108 @@ def test_git_lifecycle_handoff_and_review(checkout, capsys):
     assert result["state"] == "removed" and not destination.exists()
     assert git(checkout, "rev-parse", "refs/heads/aek/sample") == head
     assert (checkout / "approved.txt").read_text(encoding="utf-8") == "base\n"
+
+
+@pytest.mark.parametrize("retained", ["unchanged", "legacy", "missing", "moved", "symbolic"])
+def test_integration_after_clean_worktree_removal(checkout, capsys, retained):
+    entry = approved(checkout)
+    cfg, store = settings(checkout), Store(checkout)
+    preview = invoke(checkout, capsys, "workspace", "create", "sample")
+    directory = Path(preview["path"])
+    invoke(checkout, capsys, "workspace", "create", "sample", "--approve", preview["digest"])
+    with store.transaction() as conn:
+        coordination.handoff(checkout, cfg, conn, "sample", "Fixture handoff received")
+        coordination.step(checkout, conn, "sample", "confirm", {"evidence": "Fixture edit started"})
+
+    (directory / "approved.txt").write_text("reviewed change\n", encoding="utf-8")
+    git(directory, "add", "approved.txt")
+    git(directory, "commit", "-qm", "Scoped change")
+    head = git(directory, "rev-parse", "HEAD")
+    with store.transaction() as conn:
+        coordination.step(checkout, conn, "sample", "return", {
+            "commit": head, "behavior": "Edited the assigned file", "tests": ["Read approved.txt"],
+            "criteria": {"expected text": {"passed": True, "evidence": "Reviewed expected text"}},
+        })
+        coordination.step(checkout, conn, "sample", "verify", {"reviewer": "fixture", "evidence": "Reviewed the diff"})
+    cleanup = invoke(checkout, capsys, "workspace", "cleanup", "sample")
+    receipt = invoke(checkout, capsys, "workspace", "cleanup", "sample", "--approve", cleanup["digest"])
+    assert receipt["state"] == "removed" and not directory.exists()
+
+    if retained == "unchanged":
+        # A replacement object should never change the evidence for the reviewed commit ID.
+        git(checkout, "replace", head, entry["base"])
+    elif retained == "legacy":
+        with store.transaction() as conn:
+            receipt.pop("removed_head")
+            put(conn, workspace.KIND, "sample", receipt, replace=True)
+    elif retained == "missing":
+        git(checkout, "branch", "--move", "aek/sample", "preserved-review")
+        git(checkout, "tag", "aek/sample", head)
+    elif retained == "moved":
+        git(checkout, "branch", "preserved-review", head)
+        git(checkout, "update-ref", "refs/heads/aek/sample", entry["base"], head)
+    elif retained == "symbolic":
+        git(checkout, "branch", "preserved-review", head)
+        git(checkout, "symbolic-ref", "refs/heads/aek/sample", "refs/heads/preserved-review")
+    assert git(checkout, "cat-file", "-t", head) == "commit"
+
+    approval = {"commit": head, "approved_by": "fixture owner"}
+    if retained in {"unchanged", "legacy"}:
+        if retained == "unchanged":
+            with pytest.raises(Error, match="changed-file list"), store.transaction() as conn:
+                task = get(conn, coordination.KIND, "sample")
+                task["result"]["changed_files"] = []
+                put(conn, coordination.KIND, "sample", task, replace=True)
+                coordination.step(checkout, conn, "sample", "integrate", approval)
+        with store.transaction() as conn:
+            result = coordination.step(checkout, conn, "sample", "integrate", approval)
+        assert result["state"] == "integration-approved"
+        assert result["result"]["changed_files"] == ["approved.txt"]
+        assert git(checkout, "rev-parse", "refs/heads/aek/sample") == head
+    else:
+        with store.transaction() as conn, pytest.raises(Error, match="Retained branch"):
+            coordination.step(checkout, conn, "sample", "integrate", approval)
+        with store.transaction(write=False) as conn:
+            assert get(conn, coordination.KIND, "sample")["state"] == "verified"
+    assert git(checkout, "rev-parse", "HEAD") == entry["base"]
+    assert not directory.exists()
+
+
+@pytest.mark.parametrize("changed_identity", [False, True])
+def test_read_only_review_separates_attestation_and_repository_check(checkout, changed_identity):
+    data = contract(checkout) | {"scope": [], "requirements": {"write": False, "tools": ["git"]}}
+    entry = approved(checkout, data=data)
+    cfg, store = settings(checkout), Store(checkout)
+    with store.transaction() as conn:
+        coordination.handoff(checkout, cfg, conn, "sample", "Read-only handoff received")
+        coordination.step(checkout, conn, "sample", "confirm", {"evidence": "Operator reports read-only work"})
+        coordination.step(checkout, conn, "sample", "return", {
+            "commit": entry["base"], "behavior": "Read pinned source", "tests": ["Reviewed the approved Git object"],
+            "criteria": {"expected text": {"passed": True, "evidence": "Reported result at pinned commit"}},
+        })
+    git(checkout, "commit", "--allow-empty", "-qm", "Advance the shared checkout")
+    actual_head = git(checkout, "rev-parse", "HEAD")
+    assert actual_head != entry["base"]
+    evidence = {"reviewer": "fixture", "evidence": "Reviewed operator report"}
+    if changed_identity:
+        git(checkout, "remote", "add", "origin", "https://example.invalid/different-project.git")
+        with store.transaction() as conn, pytest.raises(Error, match="approved repository"):
+            coordination.step(checkout, conn, "sample", "verify", evidence)
+        with store.transaction(write=False) as conn:
+            assert get(conn, coordination.KIND, "sample")["state"] == "results-returned"
+        return
+
+    with store.transaction() as conn:
+        verified = coordination.step(checkout, conn, "sample", "verify", evidence)
+        report = coordination.report(conn, "sample")["report"]
+    review = verified["review_result"]
+    assert verified["state"] == "verified"
+    assert review["execution_attestation"] == "operator-attested"
+    assert review["repository_verification"] == {
+        "identity": entry["repository"], "approved_commit": entry["base"], "observed_head": actual_head,
+    }
+    assert report["review_result"] == review
+    assert verified["result"]["changed_files"] == []
 
 
 def test_provider_adapters_and_model_router_are_independent(checkout):

@@ -63,3 +63,20 @@ Use [the demonstration script](../../examples/environment_coordination_demo.py) 
 | Pinned opt-in tool tests | 2 passed | 2 passed |
 
 The standard suites skipped the two opt-in integration tests. The Windows restricted runner also skipped the existing symlink test. Ubuntu's uv emitted the established build-backend version warning and produced both artifacts. The optional tests were enabled separately with `AEK_LIVE_GRAPHIFY=1` and `AEK_LIVE_SERENA=1`. Deterministic cases exercise scope and competing branch protection, dirty cleanup, host freshness, missing and incompatible tools, credential presence, WSL listing and path rejection, resource pressure, and decision gates. The existing Phase 2 benchmark evidence remains in its own audit. [Phase 2 measurements](codebase-intelligence-validation.md)
+
+## Final hardening for PR #5
+
+The regression fixtures reproduced both issues at `50ce44cc415952a196dd1eec1fa1cb77935cb8c4`. Integration approval stopped with `Managed worktree path is missing` after approved cleanup. Read-only review accepted a changed repository identity and contained only the reviewer's narrative.
+
+- **Approval after cleanup.** Tests create and verify a real Git worktree, approve its removal, and then approve the reviewed commit from the retained branch. The approval verifies the matching cleanup receipt, exact direct branch ref, ancestry from the pinned base, and changed paths against both the approved scope and the reviewed file list. Missing, moved, and symbolic refs are rejected. A tag with the branch's short name cannot replace the branch. Older cleanup receipts remain valid when the Git checks pass. The regression also checks that Git replacement objects cannot change the reviewed file evidence.
+- **Read-only review.** The result records execution as operator-attested and reports a separate Git observation with repository identity, the pinned commit found locally, and the observed checkout HEAD. Review rejects an identity change. The fixture also verifies that HEAD may advance while the originally approved commit remains available. A point-in-time Git check provides evidence about the repository at review time. Execution evidence still comes from the operator.
+
+| Check | Windows, CPython 3.14.7 | Ubuntu under WSL, CPython 3.12.3 |
+|---|---|---|
+| Locked pytest | 93 passed, 3 skipped | 94 passed, 2 skipped |
+| Ruff | Passed | Passed |
+| AEK evaluations | 6 passed | 6 passed |
+| Offline package build | Wheel and source distribution built | Wheel and source distribution built |
+| Strict OpenSpec | Phase 3 validated with OpenSpec 2.1.1. AEK checked the approved fingerprint. | Validated through the existing Windows CLI |
+
+Both suites used disposable repositories and skipped the two opt-in upstream tests. Windows also skipped the existing symlink test under its process permissions. The earlier native host results above apply to the Phase 3 live rehearsal.
