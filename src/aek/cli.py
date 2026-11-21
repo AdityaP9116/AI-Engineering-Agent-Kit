@@ -8,7 +8,18 @@ import sqlite3
 import sys
 from pathlib import Path
 
-from aek import installation, knowledge, model_api, notion, research, routing, workflow
+from aek import (
+    installation,
+    knowledge,
+    model_api,
+    notion,
+    notion_records,
+    notion_sync,
+    notion_v2,
+    research,
+    routing,
+    workflow,
+)
 from aek.core import (
     LOCAL,
     MODES,
@@ -159,6 +170,25 @@ def parser() -> argparse.ArgumentParser:
 
     sync = _commands(commands.add_parser("notion"))
     sync.add_parser("status")
+    sync.add_parser("schema", help="Preview the V2 database schema offline")
+    setup = sync.add_parser("setup", help="Create or attach a V2 knowledge portfolio")
+    destination = setup.add_mutually_exclusive_group()
+    destination.add_argument("--parent", help="Parent for a new portfolio")
+    destination.add_argument("--portfolio", help="Existing portfolio for a dedicated V2 page")
+    setup.add_argument("--approve-write", action="store_true")
+    publish_row = _data(sync.add_parser("sync", help="Synchronize a structured local record"))
+    publish_row.add_argument("kind", choices=notion_records.KINDS)
+    publish_row.add_argument("key")
+    publish_row.add_argument("--related", type=Path, action="append", default=[])
+    publish_row.add_argument("--dry-run", action="store_true")
+    publish_row.add_argument("--approve-write", action="store_true")
+    query = sync.add_parser("query", help="Read selected structured records")
+    query.add_argument("kind", choices=notion_records.KINDS)
+    query.add_argument("--key")
+    query.add_argument("--status", dest="state")
+    query.add_argument("--text")
+    query.add_argument("--limit", type=int, default=10)
+    query.add_argument("--include-details", action="store_true")
     remote_brief = sync.add_parser("brief")
     remote_brief.add_argument("query", nargs="?", default="")
     remote_brief.add_argument("--page", help="Direct child page ID or URL")
@@ -241,24 +271,45 @@ def _init(args, root):
     return result
 
 
-def _notion(args, store, project):
+def _notion(args, store, project, root):
     action = args.action
     if action == "status":
         with store.transaction(write=False) as conn:
             return {
                 "project": project, "portfolio": get(conn, "notion", project),
+                "knowledge_v2": notion_v2.status(conn, project),
                 "operations": [
                     entry for entry in records(conn, "notion")
                     if entry["id"].startswith(f"{project}/")
                 ],
             }
+    if action == "sync" and args.dry_run:
+        return notion_sync.preview(store, project, args.kind, args.key, document(root, args.data))
     if action == "link":
         return notion.attach(
             store, project, args.url, notion.NotionApi.from_env() if args.verify else None
         )
-    if action in {"create", "publish"} and not args.approve_write:
+    if action in {"create", "publish", "setup", "sync"} and not args.approve_write:
         raise Error("Notion writes require --approve-write")
     gateway = notion.NotionApi.from_env()
+    if action == "setup":
+        return notion_v2.setup(
+            store, project, gateway, parent=args.parent, portfolio=args.portfolio, approve=True,
+        )
+    if action == "sync":
+        related = {}
+        for directory in dict.fromkeys(path.resolve() for path in args.related):
+            related_id = settings(directory)["project"]["id"]
+            if related_id == project or related_id in related:
+                raise Error("Select at most one checkout per other project ID")
+            related[related_id] = Store(directory)
+        data = document(root, args.data)
+        return notion_sync.sync(store, project, args.kind, args.key, data, gateway, related=related, approve=True)
+    if action == "query":
+        return notion_sync.query(
+            store, project, args.kind, gateway, key=args.key, state=args.state, text=args.text,
+            limit=args.limit, include_details=args.include_details,
+        )
     if action == "brief":
         return notion.brief(store, project, gateway, args.query, args.page, args.budget)
     if action == "create":
@@ -289,7 +340,7 @@ def _state_command(args, root, cfg):
             return records(conn, "project")
     store = Store(root)
     if name == "notion":
-        return _notion(args, store, project)
+        return _notion(args, store, project, root)
     data = document(root, getattr(args, "data", None))
     if name == "context" and action == "brief" and args.level == 1 and args.related:
         raise Error("Cross-project retrieval requires focused context level 2")
@@ -334,6 +385,8 @@ def run(args):
     name, root = args.command, args.root.resolve()
     if name == "doctor":
         return doctor(root)
+    if name == "notion" and args.action == "schema":
+        return notion_v2.info()
     if name == "validate":
         return installation.validate(root)
     if name in {"init", "install", "new-project"}:

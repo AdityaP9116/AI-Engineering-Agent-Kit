@@ -27,7 +27,7 @@ Supply an existing directory. `aek init`, `aek install`, and `aek new-project` u
 | Routing and usage | `aek models`, `aek usage` | Capability routing, native handoff arguments, opt-in paid API requests, observed counters |
 | Project memory | `aek context`, `aek knowledge`, `aek handoff` | Ranked evidence, freshness, deduplication, conflict hints, explicit cross-project retrieval |
 | Research | `aek research` | Linked phases, sources, hypotheses, experiments, measured and theoretical findings, cited synthesis |
-| Notion | `aek notion` | Offline links and receipts, optional REST create/publish/read/reconcile, and host OAuth setup for official MCP |
+| Notion | `aek notion` | Six linked V2 databases, approved sync, scoped queries, offline schema previews and official hosted MCP setup |
 | OpenSpec and Superpowers | `aek openspec` and agent skills | Reuse an approved artifact fingerprint. Use installed OpenSpec for strict validation and Superpowers for execution practices |
 
 By default, the workflow, routing and research runtime runs locally. Native hosts control model selection and agent permissions. Paid API requests and Notion writes require explicit setup and approval. Live integration behavior needs verification with authorized credentials.
@@ -55,7 +55,8 @@ The demo uses a temporary directory and a simulated kernel task. The evaluation 
 
 - [Installation, Windows and WSL setup, and conflict recovery](docs/installation.md)
 - [Engineering workflow, OpenSpec, and research](docs/workflows.md)
-- [Notion portfolios and synchronization](docs/notion.md)
+- [Notion Knowledge System V2 setup, sync and recovery](docs/notion-v2.md)
+- [Legacy Notion portfolios and OAuth setup](docs/notion.md)
 - [Model routing, context budgets, and usage](docs/routing-context.md)
 - [Architecture and implementation plan](docs/architecture.md)
 - [Compatibility and upstream integrations](docs/compatibility.md)
