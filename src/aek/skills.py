@@ -1,0 +1,194 @@
+"""CLI for skill discovery and approved project management."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from aek import environment_registry as env
+from aek import knowledge
+from aek import skill_install as install
+from aek import skill_registry as registry
+from aek.core import Error, Store, get, identifier, now, put, records, required, trusted_command
+
+
+def add_parsers(commands):
+    group = commands.add_parser("skills", help="Discover, review and manage project skills")
+    actions = group.add_subparsers(dest="action", required=True)
+
+    def item(name, *, key=False, data=False, selection=False):
+        parser = actions.add_parser(name)
+        if key:
+            parser.add_argument("key")
+        if data:
+            parser.add_argument("--data", help="Project-relative JSON file or - for stdin")
+        if selection:
+            parser.add_argument("--revision", help="Exact inspected revision digest")
+        return parser
+
+    item("list")
+    item("catalog")
+    item("status", key=True)
+    item("compare", key=True, selection=True).add_argument("--previous", required=True)
+    item("doctor")
+    finder = item("find")
+    finder.add_argument("task")
+    finder.add_argument("--provider", choices=registry.PROVIDERS)
+    finder.add_argument("--environment")
+    finder.add_argument("--public-query", help="Explicit public terms for a manual upstream search")
+    finder.add_argument("--external-result", help="Saved Vercel CLI output in the project")
+    item("register", key=True, data=True)
+    inspected = item("inspect", key=True, data=True)
+    inspected.add_argument("--source", required=True, help="Skill directory relative to project or --repo")
+    inspected.add_argument("--repo", type=Path, help="Local Git source checkout for a pinned external skill")
+    inspected.add_argument("--commit", help="Full immutable Git commit for --repo")
+    item("create", key=True, data=True)
+    item("evaluate", key=True, data=True, selection=True)
+    item("record-trial", key=True, data=True, selection=True)
+    item("verify", key=True, data=True)
+    rejected = item("reject", key=True, selection=True)
+    rejected.add_argument("--reason", required=True)
+
+    approve = item("approve", key=True, selection=True)
+    approve.add_argument("--action", dest="operation", required=True, choices=install.ACTIONS)
+    approve.add_argument("--approved-by", required=True)
+    for parser in (approve, *(item(action, key=True, selection=True) for action in install.ACTIONS)):
+        parser.add_argument("--provider", required=True, choices=registry.PROVIDERS)
+        parser.add_argument("--environment", help="Registered environment in the current checkout")
+        parser.add_argument("--approve", help="Exact installation preview digest")
+
+
+def _external(root, name):
+    if not name:
+        return None
+    with knowledge.evidence_path(root, name).open("rb") as handle:
+        raw = handle.read(120_001)
+    if len(raw) > 120_000:
+        raise Error("Discovery output exceeds 120 KB")
+    try:
+        return raw.decode("utf-8-sig")
+    except UnicodeError:
+        raise Error("Discovery output must be UTF-8 text") from None
+
+
+def _status(root, conn, key):
+    item = get(conn, registry.KIND, key)
+    if item is None:
+        for row in registry.canonical():
+            if row["id"] == key:
+                return row
+        raise Error("Unknown skill")
+    revisions = [r for r in records(conn, registry.REVISION) if r["skill"] == key]
+    receipts = [r | {"integrity": install.health(root, r)}
+                for r in records(conn, registry.INSTALL) if r["skill"] == key]
+    observations = [r for r in records(conn, registry.OBSERVATION) if r["skill"] == key]
+    operations = [r for r in records(conn, registry.OPERATION) if r["skill"] == key]
+    for row in revisions:
+        current = [receipt for receipt in receipts if receipt["revision"] == row["id"]]
+        previous = [receipt for receipt in receipts if row["id"] in receipt["history"]]
+        pending = [op for op in operations if op["manifest"]["revision"] == row["id"] and op["state"] == "pending"]
+        approvals = [op for op in operations if op["manifest"]["revision"] == row["id"] and op["state"] == "approved"]
+        lifecycle = row["state"]
+        if lifecycle != "rejected":
+            if any(rc["state"] == "installed" for rc in current):
+                lifecycle = "installed"
+            elif current:
+                lifecycle = "disabled"
+            elif pending:
+                lifecycle = "pending"
+            elif approvals:
+                lifecycle = "approved"
+            elif previous:
+                lifecycle = "superseded"
+        row["lifecycle"] = lifecycle
+    trials = [r for r in records(conn, registry.TRIAL) if r["skill"] == key]
+    return item | {"revisions": revisions, "installations": receipts, "native_observations": observations,
+                   "operations": operations, "behavioral_trials": trials}
+
+
+def _catalog(conn):
+    approved = {(row["skill"], row["manifest"]["revision"]) for row in records(conn, registry.OPERATION)
+                if row["state"] in {"approved", "complete"} and row["manifest"]["action"] != "disable"}
+    contents = []
+    for key, version in sorted(approved):
+        rev = registry.revision(conn, key, version)
+        if rev["state"] == "rejected":
+            continue
+        contents.append({
+            "id": key, "name": rev["name"], "description": rev["description"], "source_type": rev["source_type"],
+            "upstream": rev.get("upstream"), "source_commit": rev["source"].get("commit"),
+            "bundle": rev["bundle"], "license": rev["license"], "providers": rev["providers"],
+            "environments": rev["environments"], "profiles": rev["profiles"], "tools": rev["tools"],
+            "integrations": rev["integrations"],
+        })
+    return {"schema": 1, "approved_candidates": contents, "use": "Reinspect and approve in the receiving project"}
+
+
+def run(root, cfg, args, data):
+    action = args.action
+    store = Store(root)
+    if action == "doctor":
+        return {
+            "environment": registry.host_slot(), "providers": cfg["project"]["providers"],
+            "trusted_executables": {name: bool(trusted_command(name, root)) for name in
+                                    ("git", "node", "npm", "codex", "claude", "skillevaluator")},
+            "management": registry.native_contract("management"),
+            "creation": registry.native_contract("create"),
+            "nvidia": {"interface": "manual quality-check and harness-check",
+                       "docs": "https://docs.nvidia.com/skills/skillevaluator/"},
+        }
+    if action in install.ACTIONS:
+        return install.apply(store, root, cfg, args.key, args.provider, action, args.revision, args.environment, args.approve)
+    writes = action in {"register", "inspect", "create", "evaluate", "record-trial", "approve", "verify", "reject"}
+    with store.transaction(write=writes) as conn:
+        if action == "list":
+            return {"canonical": list(registry.canonical()), "registered": records(conn, registry.KIND)}
+        if action == "catalog":
+            return _catalog(conn)
+        if action == "find":
+            return registry.find(conn, args.task, provider=args.provider, environment=args.environment,
+                                 external=_external(root, args.external_result), public=args.public_query)
+        key = identifier(args.key)
+        if action == "status":
+            return _status(root, conn, key)
+        if action == "register":
+            return registry.register(conn, key, data)
+        if action == "inspect":
+            return registry.inspect_candidate(root, conn, key, args.source, repo=args.repo, commit=args.commit, data=data)
+        if action == "create":
+            return registry.create(root, conn, key, data)
+        if action == "approve":
+            return install.approve(root, cfg, conn, key, args.provider, args.operation,
+                                   args.revision, args.environment, args.approve, args.approved_by)
+        if action == "verify":
+            item = required(conn, registry.KIND, key)
+            if item["latest"]:
+                if data.get("provider") not in registry.PROVIDERS:
+                    raise Error("Select codex or claude for native verification")
+                target = required(conn, env.KIND, identifier(data.get("environment")))
+                slot = registry.host_slot(target["os"], target["kind"])
+                if slot != registry.host_slot() or Path(target.get("repository", {}).get("path", "")) != root:
+                    raise Error("Record native verification from its local OS and checkout")
+                receipt = required(conn, registry.INSTALL, f"{data['provider']}/{slot}/{key}")
+                if receipt["state"] != "installed" or install.health(root, receipt) != "matches-receipt":
+                    raise Error("Installed files differ from the approved receipt")
+            return registry.note(conn, key, data)
+        item = registry.revision(conn, key, args.revision)
+        if action == "compare":
+            return install.compare(root, registry.revision(conn, key, args.previous), item)
+        if action == "record-trial":
+            return registry.record_trial(conn, item, data)
+        if action == "evaluate":
+            if item["state"] == "rejected":
+                raise Error("Inspect a new revision before evaluating a rejected candidate")
+            return registry.evaluate(root, conn, key, item, data)
+        if action == "reject":
+            if any(op["skill"] == key and op["manifest"]["revision"] == item["id"] and op["state"] == "pending"
+                   for op in records(conn, registry.OPERATION)):
+                raise Error("Resolve the pending installation before rejecting its revision")
+            reason = env.bounded_text(args.reason, "review reason")
+            parent = required(conn, registry.KIND, key)
+            if parent["latest"] == item["id"]:
+                put(conn, registry.KIND, key, parent | {"state": "rejected", "updated_at": now()}, replace=True)
+            return put(conn, registry.REVISION, f"{key}/{item['id']}",
+                       item | {"state": "rejected", "reason": reason, "rejected_at": now()}, replace=True)
+        raise Error("Unsupported skill command")
