@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -36,9 +37,16 @@ SHARED = (
     "project-initialization", "project-context", "engineering-workflow", "systematic-debugging",
     "research-orchestrator", "literature-review", "technical-investigation", "research-synthesis",
     "experiment-design", "session-handoff", "knowledge-sync", "model-routing", "usage-audit",
-    "learning-mode",
+    "learning-mode", "codebase-intelligence",
 )
 MCP_URL = "https://mcp.notion.com/mcp"
+
+# Exact generated v0.3 skills remain valid during an additive intelligence install.
+LEGACY_SKILLS = {
+    "aek-project-context": "2a6ae111dfcb64d4851694d1cd0a24a0f7966247406649372ad7062c92154ec5",
+    "aek-engineering-workflow": "36bd7fb80fa2399cf45d45f485f71b47ea055b8869fb57c0ddf46a616dbc90a7",
+    "aek-systematic-debugging": "f77ce807cef7895dd441dc329a771bbfac14085f5b09ff7b4d4731dc9fde61ac",
+}
 
 
 def asset(path: str) -> str:
@@ -77,6 +85,13 @@ def adapter_files(project: dict) -> dict[str, str]:
 
 def _matches(name: str, contents: bytes, generated: str) -> bool:
     if contents == generated.encode("utf-8"):
+        return True
+    parts = name.split("/")
+    if (
+        len(parts) == 4 and parts[0] in {".agents", ".claude"} and parts[1] == "skills"
+        and parts[-1] == "SKILL.md"
+        and LEGACY_SKILLS.get(parts[2]) == hashlib.sha256(contents).hexdigest()
+    ):
         return True
     try:
         existing = contents.decode("utf-8")

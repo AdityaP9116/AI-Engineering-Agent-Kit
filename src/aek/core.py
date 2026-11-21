@@ -149,7 +149,7 @@ def settings(root: Path) -> dict:
             data = tomllib.load(handle)
     except FileNotFoundError as exc:
         raise Error("Run aek init in this repository first") from exc
-    if set(data) - {"schema", "project", "context", "models", "api"} or type(data.get("schema")) is not int or data["schema"] != 1:
+    if set(data) - {"schema", "project", "context", "models", "api", "intelligence"} or type(data.get("schema")) is not int or data["schema"] != 1:
         raise Error("Unsupported project configuration schema or section")
     project = data.get("project")
     if not isinstance(project, dict) or set(project) != {"id", "name", "profile", "mode", "providers", "notion_mcp"}:
@@ -169,11 +169,13 @@ def settings(root: Path) -> dict:
     for value in context.values():
         if type(value) is not int or not 100 <= value <= 100_000:
             raise Error("Context token targets must be integers between 100 and 100000")
+    from aek.intelligence_source import settings as intelligence_settings
     from aek.model_api import policy
     from aek.routing import registry
 
     registry(data.get("models", []))
     policy(data.get("api", {}))
+    intelligence_settings(data.get("intelligence", {}))
     require_public_text(data, "Configuration")
     return data
 

@@ -16,6 +16,10 @@ A Markdown-only toolkit would be easy to install but could not enforce evidence 
 6. Install domain profiles and opt-in specialist roles.
 7. Exercise isolated five-profile installs, failure recovery, security controls and behavioral evaluations.
 
+## Codebase intelligence
+
+The intent router chooses scoped native search, a verified Graphify artifact, a host-mediated Serena read, or existing AEK knowledge. An explicitly authorized Notion read uses the current V2 gateway. File inventory and index freshness use Git and scoped content digests. Index construction takes place in an isolated temporary directory and publishes a validated private artifact after rechecking its inputs. Serena configuration is a manual host decision. Evidence carries source location and freshness and feeds the existing engineering lifecycle. See [codebase intelligence](codebase-intelligence.md).
+
 ## Boundaries
 
 The CLI never executes commands taken from evidence, and generated skills inherit host permissions. The Notion REST client uses explicit authorization and a fixed endpoint. Hosted Notion MCP is a separate OAuth connection for the agent. A pending remote create is a reconciliation state after any ambiguous failure. AEK never treats successful local initialization as a successful remote write.

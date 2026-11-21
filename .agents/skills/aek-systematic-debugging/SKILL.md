@@ -21,6 +21,10 @@ Use Superpowers systematic-debugging if installed. Trace the first failing bound
 
 A reproducible observation and evidence for one targeted change.
 
+## Repository evidence
+
+Use aek-codebase-intelligence for targeted symbol references, graph relationships and original source when a failure crosses components. Verify leads with diagnostic evidence before changing code.
+
 ## Verification
 
 Reproduce the original failure and rerun after the fix, then check nearby behavior.

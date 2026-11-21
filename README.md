@@ -26,6 +26,7 @@ Supply an existing directory. `aek init`, `aek install`, and `aek new-project` u
 | Project profiles | `aek profile list` | Five domain profiles and a general profile, with Codex and Claude adapters generated from one skill library |
 | Routing and usage | `aek models`, `aek usage` | Capability routing, native handoff arguments, opt-in paid API requests, observed counters |
 | Project memory | `aek context`, `aek knowledge`, `aek handoff` | Ranked evidence, freshness, deduplication, conflict hints, explicit cross-project retrieval |
+| Codebase intelligence | `aek intelligence` | Scoped source search, optional Graphify relationships, Serena host navigation, and existing knowledge retrieval |
 | Research | `aek research` | Linked phases, sources, hypotheses, experiments, measured and theoretical findings, cited synthesis |
 | Notion | `aek notion` | Six linked V2 databases, approved sync, scoped queries, offline schema previews and official hosted MCP setup |
 | OpenSpec and Superpowers | `aek openspec` and agent skills | Reuse an approved artifact fingerprint. Use installed OpenSpec for strict validation and Superpowers for execution practices |
@@ -57,6 +58,7 @@ The demo uses a temporary directory and a simulated kernel task. The evaluation 
 - [Engineering workflow, OpenSpec, and research](docs/workflows.md)
 - [Notion Knowledge System V2 setup, sync and recovery](docs/notion-v2.md)
 - [Legacy Notion portfolios and OAuth setup](docs/notion.md)
+- [Codebase intelligence and optional integrations](docs/codebase-intelligence.md)
 - [Model routing, context budgets, and usage](docs/routing-context.md)
 - [Architecture and implementation plan](docs/architecture.md)
 - [Compatibility and upstream integrations](docs/compatibility.md)

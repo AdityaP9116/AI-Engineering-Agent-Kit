@@ -15,7 +15,7 @@ Project root, objective and known source references.
 
 ## Procedure
 
-Start with aek context brief --level 1. Query focused context with objective terms. Expand only relevant source records and inspect original evidence for critical claims.
+Start with aek context brief --level 1. Use aek intelligence query for targeted native, Graphify, Serena, local knowledge or authorized Notion retrieval when the task needs it. Expand only relevant source records and inspect original evidence for critical claims.
 
 ## Output
 

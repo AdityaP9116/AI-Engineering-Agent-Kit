@@ -209,6 +209,9 @@ def parser() -> argparse.ArgumentParser:
     registry = _commands(commands.add_parser("registry"))
     registry.add_parser("list").add_argument("--directory", type=Path)
     registry.add_parser("sync").add_argument("--directory", type=Path, required=True)
+    from aek import intelligence
+
+    intelligence.add_parser(commands)
     _commands(commands.add_parser("eval")).add_parser("run")
     return cli
 
@@ -404,6 +407,10 @@ def run(args):
     if name == "context" and args.action == "original":
         return knowledge.original(root, args.file, args.start, args.limit)
     cfg = settings(root)
+    if name == "intelligence":
+        from aek import intelligence
+
+        return intelligence.run(root, cfg, args)
     if name == "models":
         models = cfg.get("models", [])
         if args.action == "list":
