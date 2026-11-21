@@ -42,3 +42,7 @@ Use OpenSpec to sync specifications and archive completed changes. Use Superpowe
 Advance with `aek research advance PHASE --data FILE.json`. Discovery needs a source. Analysis needs a hypothesis and a cited finding. Experimental synthesis needs observed results or an explicit disposition where results are absent or incomplete. Empirical findings require a result linked to an artifact. Completion requires a synthesis, limitations, confidence, evidence IDs and next action. Confidence is low, medium or high, and next_action is required when advancing.
 
 Read the complete phase with `aek research show PHASE`. Follow-up phases may share references across authorized projects. Store quantitative results only when observed. For pre-experimental work, report expectations as theory or inference and identify the missing observations. A managed Notion portfolio can store approved phase snapshots with source, evidence, decision and experiment records.
+
+## Assigned work in another environment
+
+Use an approved parent plan, check execution eligibility and shared resources, and prepare a native Git worktree for writable assignments. Record returned evidence and primary review in the existing lifecycle. See [workspace and delegation commands](environment-coordination.md).

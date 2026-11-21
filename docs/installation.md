@@ -48,3 +48,7 @@ Native lookup works in a Git worktree. Graphify and Serena install separately, i
 ## Registry
 
 Use a dedicated private directory and initialize the project with `--registry-directory /path/to/registry`. Refresh the mapping after research or Notion changes with `aek registry sync --directory /path/to/registry`. Inspect it using `aek registry list --directory /path/to/registry`. The registry associates project ID, name, repository, portfolio, mode, profile, status, owner metadata, phase statuses, and last verified transfer. It does not grant access to other repositories or portfolios.
+
+## Environment coordination
+
+Use the same AEK project ID in native clones on Windows and Ubuntu. Discover each host from its own shell and keep runtime dependencies separate. See [registration and setup](environment-coordination.md).

@@ -30,3 +30,7 @@ Initial environment observed on November 20, 2026 in the Windows Codex workspace
 | [LiteLLM](https://github.com/BerriAI/litellm), [RouteLLM](https://github.com/lm-sys/RouteLLM) | Defer | Provider proxies and learned routing add operational and billing dependencies. AEK uses a local capability registry |
 
 AEK redistributes its own adapter documentation and code. Install optional projects separately under their respective licenses.
+
+## Phase 3 native verification
+
+The [Phase 3 audit](audits/environment-coordination-validation.md) records separate Windows and Ubuntu results for Codex, Claude Code, optional tools, and native host skill discovery.

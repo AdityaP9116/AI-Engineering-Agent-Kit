@@ -65,3 +65,7 @@ The demo uses a temporary directory and a simulated kernel task. The evaluation 
 - [Contribution and verification](docs/contributing.md)
 
 MIT licensed. Upstream integrations are installed separately.
+
+## Environment coordination
+
+Use aek environments, aek delegate and aek workspace for verified host recommendations and isolated, manually approved assignments. [Setup and commands](docs/environment-coordination.md).
