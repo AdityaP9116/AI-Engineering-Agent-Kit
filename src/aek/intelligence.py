@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+import sqlite3
 from pathlib import Path
 
 from aek import intelligence_graph as graph
@@ -18,6 +19,7 @@ INTENTS = (
 )
 BACKENDS = ("native", "graphify", "serena", "knowledge", "notion")
 GRAPH_INTENTS = {"dependencies", "architecture", "impact", "path"}
+OPTIONAL_ERRORS = (Error, OSError, sqlite3.Error)
 
 
 def classify(query: str) -> str:
@@ -109,6 +111,24 @@ def _validate(root, cfg, args, intent, term, budget):
         raise Error("Enable Serena and select a symbolic intent before importing a host result")
 
 
+def _failure_reason(operation: str, exc: Exception) -> str:
+    detail = redact(str(exc)) if isinstance(exc, Error) else type(exc).__name__
+    if isinstance(exc, OSError) and exc.errno is not None:
+        detail += f" ({os.strerror(exc.errno)})"
+    return f"{operation} failed. {detail}"
+
+
+def _notion_route(root, cfg, project, allowed) -> dict:
+    reason = "Notion scope, credentials or read authorization unavailable"
+    if allowed:
+        try:
+            if _ready_notion(root, cfg, project):
+                return {"backend": "notion", "mode": "executable", "reason": "Explicitly authorized project-scoped Notion read"}
+        except OPTIONAL_ERRORS as exc:
+            reason = _failure_reason("Notion registration check", exc)
+    return {"backend": "knowledge", "mode": "executable", "reason": reason}
+
+
 def plan(root, cfg, project, args, intent, term, budget) -> dict:
     primary = "native"
     if intent in GRAPH_INTENTS:
@@ -121,27 +141,38 @@ def plan(root, cfg, project, args, intent, term, budget) -> dict:
     if intent in {"source", "snapshot"}:
         primary = "native" if intent == "source" else "knowledge"
     if primary == "graphify":
-        state = graph.inspect(root, cfg)
-        if ("graphify" not in args.prior or args.backend) and (
-            state["state"] == "ready" or (args.allow_stale and state["state"] == "stale")
-        ):
-            return {"backend": primary, "mode": "executable", "reason": "A scoped graph is available", "index": state}
-        return {"backend": "native", "mode": "executable", "reason": f"Graphify {state['state']} or already attempted"}
+        if "graphify" in args.prior and not args.backend:
+            return {"backend": "native", "mode": "executable", "reason": "Graphify already attempted"}
+        try:
+            state = graph.inspect(root, cfg)
+        except OPTIONAL_ERRORS as exc:
+            reason = _failure_reason("Graphify inspection", exc)
+        else:
+            if state["state"] == "ready" or (args.allow_stale and state["state"] == "stale"):
+                return {"backend": primary, "mode": "executable", "reason": "A scoped graph is available", "index": state}
+            reason = f"Graphify index is {state['state']}"
+            if state.get("reason"):
+                reason += f". {redact(state['reason'])}"
+        return {"backend": "native", "mode": "executable", "reason": reason}
     if primary == "serena" and intent in serena.TOOLS:
         if args.serena_result:
             return {"backend": primary, "mode": "normalize", "reason": "Review saved host evidence"}
-        op, reason = serena.operation(
-            root, cfg, intent, term, args.path, args.language, args.host_tool, budget, args.limit,
-        )
-        if op and ("serena" not in args.prior or args.backend):
-            return {"backend": primary, "mode": "host-action", "reason": reason, "operation": op}
-        return {"backend": "native", "mode": "executable", "reason": reason if not op else "Serena already attempted"}
+        if "serena" in args.prior and not args.backend:
+            return {"backend": "native", "mode": "executable", "reason": "Serena already attempted"}
+        try:
+            op, reason = serena.operation(
+                root, cfg, intent, term, args.path, args.language, args.host_tool, budget, args.limit,
+            )
+        except (Error, OSError) as exc:
+            reason = _failure_reason("Serena preflight", exc)
+        else:
+            if op:
+                return {"backend": primary, "mode": "host-action", "reason": reason, "operation": op}
+        return {"backend": "native", "mode": "executable", "reason": reason}
     if primary == "serena":
         return {"backend": "native", "mode": "executable", "reason": "Serena needs a symbolic intent"}
     if primary == "notion":
-        if args.allow_notion and _ready_notion(root, cfg, project):
-            return {"backend": primary, "mode": "executable", "reason": "Explicitly authorized project-scoped Notion read"}
-        return {"backend": "knowledge", "mode": "executable", "reason": "Notion scope, credentials or read authorization unavailable"}
+        return _notion_route(root, cfg, project, args.allow_notion)
     if primary == "knowledge":
         return {"backend": primary, "mode": "executable", "reason": "Reuse AEK project knowledge first"}
     return {"backend": primary, "mode": "executable", "reason": "Native source access is the lowest-overhead fit"}
@@ -207,12 +238,16 @@ def run(root: Path, settings: dict, args) -> dict:
             "notion": {"enabled": cfg["notion"], "read_configured": _ready_notion(root, cfg, settings["project"]["id"])},
         }
     if args.action in {"index", "refresh"}:
-        if args.dry_run:
-            if args.import_graph:
-                project_path(root, args.import_graph)
-            return {"dry_run": True, "graphify": graph.inspect(root, cfg), "scope": cfg["include"],
-                    "exclude": cfg["exclude"], "planned": "import" if args.import_graph else "local AST"}
-        return graph.build(root, cfg, force=args.force, import_path=args.import_graph)
+        try:
+            if args.dry_run:
+                if args.import_graph:
+                    project_path(root, args.import_graph)
+                return {"dry_run": True, "graphify": graph.inspect(root, cfg), "scope": cfg["include"],
+                        "exclude": cfg["exclude"], "planned": "import" if args.import_graph else "local AST"}
+            return graph.build(root, cfg, force=args.force, import_path=args.import_graph)
+        except (OSError, sqlite3.Error) as exc:
+            detail = _failure_reason(f"Graphify {args.action}", exc)
+            raise Error(f"{detail}. Check permissions for the project, tool and temporary directory") from None
     if args.action == "serena-config":
         return serena.setup(root, cfg, args.host, write_context=args.write_context)
 
@@ -229,37 +264,40 @@ def run(root: Path, settings: dict, args) -> dict:
         return _envelope(root, intent, selected, [], {}, budget)
     backend = selected["backend"]
     term_for_native = term if intent not in {"overview", "source"} else ""
-    try:
-        if backend == "graphify":
-            hits, meta = graph.query(
-                root, cfg, term, intent, args.limit, args.depth, args.target, path=args.path,
-                allow_stale=args.allow_stale, evaluated=selected.get("index"),
-            )
-        elif backend == "serena":
-            hits, meta = serena.normalize(
-                root, cfg, args.serena_result, args.limit,
-                path=args.path if intent in {"definition", "overview"} else None,
-            )
-        elif backend == "notion":
-            hits, meta = _notion(root, project, term, args.limit)
-        elif backend == "knowledge":
-            hits, meta = _local(root, settings, term, intent, budget, args.limit)
-            if not hits and intent == "decision" and args.allow_notion and "notion" not in args.prior and _ready_notion(root, cfg, project):
+    if backend == "knowledge":
+        hits, meta = _local(root, settings, term, intent, budget, args.limit)
+        if not hits and intent == "decision" and args.allow_notion and "notion" not in args.prior and args.backend != "notion":
+            selected = _notion_route(root, cfg, project, allowed=True)
+            if selected["backend"] == "notion":
+                try:
+                    hits, meta = _notion(root, project, term, args.limit)
+                    selected["reason"] = "No matching local decision"
+                except OPTIONAL_ERRORS as exc:
+                    selected = {"backend": "knowledge", "mode": "executable",
+                                "reason": _failure_reason("Notion retrieval", exc)}
+    elif backend != "native":
+        try:
+            if backend == "graphify":
+                hits, meta = graph.query(
+                    root, cfg, term, intent, args.limit, args.depth, args.target, path=args.path,
+                    allow_stale=args.allow_stale, evaluated=selected["index"],
+                )
+            elif backend == "serena":
+                hits, meta = serena.normalize(
+                    root, cfg, args.serena_result, args.limit,
+                    path=args.path if intent in {"definition", "overview"} else None,
+                )
+            else:
                 hits, meta = _notion(root, project, term, args.limit)
-                selected = {"backend": "notion", "mode": "executable", "reason": "No matching local decision"}
-        else:
-            hits, meta = source.native(root, cfg, term_for_native, intent, args.limit, args.path, start=args.line)
-    except (Error, OSError) as exc:
-        if backend in {"native", "knowledge"} and not (backend == "knowledge" and intent == "decision"):
-            raise
-        selected = {
-            "backend": "knowledge" if backend == "notion" else "native", "mode": "executable",
-            "reason": redact(str(exc)) if isinstance(exc, Error) else f"{backend} unavailable",
-        }
-        if selected["backend"] == "knowledge":
-            hits, meta = _local(root, settings, term, intent, budget, args.limit)
-        else:
-            hits, meta = source.native(root, cfg, term_for_native, intent, args.limit, args.path, start=args.line)
-    if intent in GRAPH_INTENTS and selected["backend"] == "native":
-        meta["limitation"] = "Native matches locate evidence and do not establish graph relationships."
+        except OPTIONAL_ERRORS as exc:
+            fallback = "knowledge" if backend == "notion" else "native"
+            label = {"graphify": "Graphify", "serena": "Serena", "notion": "Notion"}[backend]
+            selected = {"backend": fallback, "mode": "executable",
+                        "reason": _failure_reason(f"{label} retrieval", exc)}
+            if fallback == "knowledge":
+                hits, meta = _local(root, settings, term, intent, budget, args.limit)
+    if selected["backend"] == "native":
+        hits, meta = source.native(root, cfg, term_for_native, intent, args.limit, args.path, start=args.line)
+        if intent in GRAPH_INTENTS:
+            meta["limitation"] = "Native matches locate evidence and do not establish graph relationships."
     return _envelope(root, intent, selected, hits, meta, budget)

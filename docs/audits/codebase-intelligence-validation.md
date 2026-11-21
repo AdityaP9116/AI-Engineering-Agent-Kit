@@ -57,4 +57,39 @@ uv run --locked python examples/codebase_intelligence_benchmark.py --live
 
 Once both optional tools are installed, set `AEK_LIVE_GRAPHIFY=1` and `AEK_LIVE_SERENA=1` and run `uv run --locked pytest -q tests/test_intelligence_live.py`. The live benchmark records all 24 cases. The offline benchmark measured 12 cases with native evidence, including unified fallback, and reported 12 optional comparisons unavailable. See the [setup and troubleshooting guide](../codebase-intelligence.md).
 
-Native Claude discovery, Serena in the installed Codex host, optional tools on Ubuntu, non-Python language servers, and authenticated Notion retrieval remain unverified for this phase. No additional repository pilot was run. The upstream tools are optional and the regular CI run uses deterministic fixtures.
+The initial run used a dedicated Serena test client. The hardening review below adds verification through the installed Codex app server. The upstream tools are optional and the regular CI run uses deterministic fixtures.
+
+## PR #4 final hardening
+
+The hardening pass started from `62699bf3560bcdb7786af700e2ddf8a66a818ff2`. It preserves the benchmark measurements above.
+
+### Retrieval failures and recovery
+
+| Reproduction | Observed after the fix |
+|---|---|
+| A ready graph exceeds the configured corpus cap during freshness checking | Both `route` and `query` report the Graphify limit and advise narrowing `intelligence.include`. The query returns bounded native evidence. Explicit index, index preview, and refresh return exit status 2 and the scope diagnostic. |
+| Reading a private graph path raises a simulated access error | Routing reports the Graphify inspection failure and returns native evidence. Explicit index and refresh return exit status 2 with permissions guidance. The injected private path is absent from output. |
+| A previous attempt lists `--prior graphify` | Automatic routing skips Graphify before accessing its index. An explicit `--backend graphify` can check it again. |
+| Both graph inspection and native retrieval exceed the repository file limit | The CLI attempts native retrieval once and returns its failure with exit status 2. |
+| Serena discovery raises a simulated access error | The query reports the preflight failure and returns native evidence. |
+| An authorized Notion request encounters a simulated registration or remote read failure | The query reports which step failed and returns the local knowledge result. Each request runs the readiness check and the local knowledge lookup at most once. |
+
+### Live integration
+
+- **Windows upstream fixtures passed.** Both opt-in tests ran with the existing Graphify 0.9.114 and Serena 2.1.0 installations and disposable repositories.
+- **Windows native Codex passed.** Codex app server `0.169.0-alpha.11.1` used a temporary `CODEX_HOME`, a trusted synthetic Git repository, and the AEK-generated Serena command, arguments, environment and read-only context. `skills/list` reported 15 enabled AEK skills with zero parse errors. After `thread/start`, `mcpServerStatus/list` showed all four expected reads and zero write tools. The test sent AEK's generated argument objects through `mcpServer/tool/call`. AEK normalized the `find_symbol` response to `kernel.py` and the `find_referencing_symbols` response to `wrapper.py`. A restricted runner initially returned Windows access-denied status when spawning Serena. Running the isolated fixture with permission to launch that executable resolved it. The test used no model inference and made no changes to global configuration.
+- **Ubuntu live tools are blocked by missing dependencies.** In Ubuntu 24.04.4 LTS under WSL, neither `graphify` nor `serena` was on PATH and the installed `uv tool list` was empty. Repeating the live checks requires an approved Linux installation of the pinned Graphify and Serena releases and a working Serena Python language server. Ubuntu's deterministic checks ran using the existing environment.
+- Native Claude Code discovery, live non-Python language servers and authenticated Notion retrieval remain outside this run. Notion failure cases used injected errors and accessed no remote pages.
+
+### Final checks
+
+| Command | Windows, CPython 3.14.7 | Ubuntu under WSL, CPython 3.12.3 |
+|---|---|---|
+| `uv run --locked --offline --no-sync ruff check` | Passed | Passed |
+| `uv run --locked --offline --no-sync pytest -q -ra` | 77 passed, 3 skipped | 78 passed, 2 skipped |
+| `uv run --locked --offline --no-sync aek eval run` | 6 passed | 6 passed |
+| `uv build --offline` | Wheel and source distribution built | Wheel and source distribution built |
+| `openspec validate codebase-intelligence --strict` | Passed with OpenSpec 2.1.1. The AEK wrapper verified the approved fingerprint. | Checked once on Windows |
+| Both optional tests enabled in `tests/test_intelligence_live.py` | 2 passed | Blocked by missing Linux tools |
+
+Windows skipped the existing symlink test in the restricted process. Both standard runs skipped the two opt-in tests. The Ubuntu packaging command emitted the same uv version warning as the initial run and completed successfully.

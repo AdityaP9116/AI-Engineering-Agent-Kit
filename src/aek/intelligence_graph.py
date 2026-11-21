@@ -268,7 +268,15 @@ def build(root: Path, cfg: dict, *, force=False, import_path=None) -> dict:
                 "state": "stale" if import_path else "ready", "reused": False,
             }
     except (Error, OSError, ValueError) as exc:
-        reason = str(exc) if isinstance(exc, Error) else "Graphify artifact could not be built or read"
+        if isinstance(exc, Error):
+            reason = str(exc)
+        elif isinstance(exc, OSError):
+            reason = (
+                f"Graphify could not access input, artifact or temporary files. "
+                f"{type(exc).__name__}. Check filesystem permissions and available disk space"
+            )
+        else:
+            reason = "Graphify artifact could not be built or read"
         finish({"state": "failed", "reason": redact(reason)})
         raise Error(reason) from None
 

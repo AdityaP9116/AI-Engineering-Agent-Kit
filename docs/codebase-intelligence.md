@@ -33,7 +33,7 @@ exclude = ["src/experiments/**"]
 | Design rationale | Existing AEK knowledge first, then scoped Notion V2 if permitted |
 | Current state | Existing AEK context snapshot |
 
-Preview selection with `aek intelligence route`. Supply `--intent` for an explicit choice, or `--backend` to request a backend. Pass an exact name when looking up a symbol. `--prior BACKEND` reports an unsuccessful attempt so automatic routing can avoid it. `--limit`, `--depth`, and `--budget` bound the requested evidence. Session initialization and execution remain single-agent by default. The current engineering mode supplies the default context budget.
+Preview selection with `aek intelligence route`. Supply `--intent` for an explicit choice, or `--backend` to request a backend. Pass an exact name when looking up a symbol. `--prior BACKEND` skips an unsuccessful backend during automatic routing. An explicit `--backend` request can check it again. `--limit`, `--depth`, and `--budget` bound the requested evidence. Session initialization and execution remain single-agent by default. The current engineering mode supplies the default context budget.
 
 Notion reads require `intelligence.notion = true`, a verified local portfolio registration, the REST credential, and `--allow-notion`. The CLI queries the existing V2 decision database. The hosted Notion MCP remains available to authorized agents through the existing registration. Intelligence commands create no Notion content.
 

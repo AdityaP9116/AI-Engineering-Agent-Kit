@@ -1,4 +1,6 @@
+import errno
 import json
+import sqlite3
 import subprocess
 from pathlib import Path
 
@@ -132,6 +134,69 @@ def test_graph_lifecycle_reuse_and_dirty_changes(worktree, graph_tool, monkeypat
     assert graph.inspect(worktree, cfg)["state"] == "stale"
 
 
+@pytest.fixture
+def indexed_graph(worktree, graph_tool, capsys):
+    with (worktree / ".aek/project.toml").open("a", encoding="utf-8") as handle:
+        handle.write('\n[intelligence]\ngraphify = true\ninclude = ["*.py"]\n')
+    _call(worktree, capsys, "index")
+    return worktree
+
+
+def test_graph_corpus_limit_falls_back_and_index_commands_fail(indexed_graph, monkeypatch, capsys):
+    worktree = indexed_graph
+    monkeypatch.setattr(source, "MAX_TOTAL", (worktree / "driver.py").stat().st_size)
+
+    routed = _call(worktree, capsys, "route", "kernel", "--intent", "impact")
+    queried = _call(worktree, capsys, "query", "kernel", "--intent", "impact")
+    assert routed["backend"] == queried["backend"] == "native"
+    assert routed["reason"] == queried["reason"]
+    assert "Graph input exceeds" in queried["reason"] and "Narrow intelligence.include" in queried["reason"]
+    assert queried["truncated"] and any(row["path"] == "driver.py" for row in queried["records"])
+    for args in (("index",), ("index", "--dry-run"), ("refresh",)):
+        assert main(["--root", str(worktree), "intelligence", *args]) == 2
+        assert "Narrow intelligence.include" in capsys.readouterr().err
+
+
+def test_graph_filesystem_failure_and_prior_attempt(indexed_graph, monkeypatch, capsys):
+    worktree = indexed_graph
+    calls = []
+
+    def denied(*args):
+        calls.append(args)
+        raise PermissionError(errno.EACCES, "Permission denied", "private-graph-path")
+
+    monkeypatch.setattr(graph, "_loc", denied)
+    skipped = _call(worktree, capsys, "query", "kernel", "--intent", "impact", "--prior", "graphify")
+    assert skipped["backend"] == "native" and "already attempted" in skipped["reason"]
+    assert not calls
+    result = _call(worktree, capsys, "query", "kernel", "--intent", "impact", "--backend", "graphify")
+    assert result["backend"] == "native" and len(calls) == 1
+    assert "Graphify inspection" in result["reason"] and "PermissionError" in result["reason"]
+    assert "private-graph-path" not in result["reason"]
+    assert any(row["path"] == "driver.py" for row in result["records"])
+    for action in ("index", "refresh"):
+        assert main(["--root", str(worktree), "intelligence", action]) == 2
+        error = capsys.readouterr().err
+        assert "Graphify" in error and "permissions" in error
+        assert "private-graph-path" not in error
+
+
+def test_native_failure_is_reported_after_graph_fallback(indexed_graph, monkeypatch, capsys):
+    worktree = indexed_graph
+    monkeypatch.setattr(source, "MAX_FILES", 1)
+    native = source.native
+    calls = []
+
+    def record_native(*args, **kwargs):
+        calls.append(args)
+        return native(*args, **kwargs)
+
+    monkeypatch.setattr(source, "native", record_native)
+    assert main(["--root", str(worktree), "intelligence", "query", "kernel", "--intent", "impact"]) == 2
+    output = capsys.readouterr()
+    assert len(calls) == 1 and not output.out and "Repository exceeds the file limit" in output.err
+
+
 def test_graph_import_unverified_and_sanitizes(worktree):
     cfg = source.settings({"graphify": True})
     (worktree / "sample.json").write_text(json.dumps(GRAPH), encoding="utf-8")
@@ -146,7 +211,7 @@ def test_graph_import_unverified_and_sanitizes(worktree):
         graph.parse({"nodes": [{}], "links": []}, {"driver.py": ""})
 
 
-def test_graph_failure_and_timeout(worktree, monkeypatch):
+def test_graph_failure_and_timeout(worktree, monkeypatch, capsys):
     original = subprocess.run
     monkeypatch.setattr(graph, "version", lambda _root: ("fixture-graphify", graph.VERSION))
     monkeypatch.setattr(graph, "trusted_command", lambda *_: "fixture-graphify")
@@ -161,6 +226,10 @@ def test_graph_failure_and_timeout(worktree, monkeypatch):
     with pytest.raises(Error, match="timed out"):
         graph.build(worktree, cfg)
     assert graph.inspect(worktree, cfg)["state"] == "failed"
+    with (worktree / ".aek/project.toml").open("a", encoding="utf-8") as handle:
+        handle.write("\n[intelligence]\ngraphify = true\n")
+    route = _call(worktree, capsys, "route", "kernel", "--intent", "impact")
+    assert route["backend"] == "native" and "Graphify indexing timed out" in route["reason"]
 
 
 def test_exact_previous_skill_is_compatible_with_additive_install():
@@ -225,6 +294,59 @@ def test_serena_host_availability_and_scoped_import(worktree, monkeypatch, capsy
     parsed = _call(worktree, capsys, "query", "kernel", "--intent", "definition",
                    "--serena-result", "response.json")
     assert parsed["backend"] == "native"
+
+
+def test_serena_preflight_failure_keeps_native_retrieval(worktree, monkeypatch, capsys):
+    with (worktree / ".aek/project.toml").open("a", encoding="utf-8") as handle:
+        handle.write("\n[intelligence]\nserena = true\n")
+
+    def denied(*args):
+        raise PermissionError(errno.EACCES, "Permission denied", "private-tool-path")
+
+    monkeypatch.setattr(serena, "trusted_command", denied)
+    result = _call(worktree, capsys, "query", "kernel", "--intent", "definition", "--host-tool", "find_symbol")
+    assert result["backend"] == "native" and "Serena preflight" in result["reason"]
+    assert "private-tool-path" not in result["reason"]
+    assert any(row["path"] == "kernel.py" for row in result["records"])
+
+
+@pytest.mark.parametrize("backend", [[], ["--backend", "notion"]])
+def test_notion_readiness_failure_preserves_local_knowledge(worktree, monkeypatch, capsys, backend):
+    checks = []
+
+    def unavailable(*args):
+        checks.append(args)
+        raise sqlite3.OperationalError("private-registry-location")
+
+    def unexpected(*args):
+        pytest.fail("An unverified Notion registration must not be queried")
+
+    monkeypatch.setattr(intelligence, "_ready_notion", unavailable)
+    monkeypatch.setattr(intelligence, "_notion", unexpected)
+    result = _call(worktree, capsys, "query", "kernel", "--intent", "decision", "--allow-notion", *backend)
+    assert result["backend"] == "knowledge" and "Notion" in result["reason"]
+    assert len(checks) == 1 and "private-registry-location" not in result["reason"]
+
+
+@pytest.mark.parametrize("backend", [[], ["--backend", "notion"]])
+def test_notion_read_failure_returns_local_result_once(worktree, monkeypatch, capsys, backend):
+    calls = []
+    local = intelligence._local
+
+    def record_local(*args):
+        calls.append(args)
+        return local(*args)
+
+    def unavailable(*args):
+        raise Error("Notion read timed out")
+
+    monkeypatch.setattr(intelligence, "_local", record_local)
+    monkeypatch.setattr(intelligence, "_ready_notion", lambda *_: True)
+    monkeypatch.setattr(intelligence, "_notion", unavailable)
+    result = _call(worktree, capsys, "query", "kernel", "--intent", "decision", "--allow-notion", *backend)
+    assert len(calls) == 1
+    assert result["backend"] == "knowledge" and "Notion read timed out" in result["reason"]
+    assert result["records"] == []
 
 
 def test_notion_is_never_contacted_without_permission(worktree, capsys, monkeypatch):
