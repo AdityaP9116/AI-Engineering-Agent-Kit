@@ -27,3 +27,7 @@ The intent router chooses scoped native search, a verified Graphify artifact, a 
 ## Boundaries
 
 The CLI never executes commands taken from evidence, and generated skills inherit host permissions. The Notion REST client uses explicit authorization and a fixed endpoint. Hosted Notion MCP is a separate OAuth connection for the agent. A pending remote create is a reconciliation state after any ambiguous failure. AEK never treats successful local initialization as a successful remote write.
+
+## Skill management
+
+The skill registry separates canonical definitions, source revisions, approval manifests, installation receipts and native verification. Portable installs use the existing private Store and provider paths. [Design and CLI](skill-management.md).

@@ -34,3 +34,7 @@ AEK redistributes its own adapter documentation and code. Install optional proje
 ## Phase 3 native verification
 
 The [Phase 3 audit](audits/environment-coordination-validation.md) records separate Windows and Ubuntu results for Codex, Claude Code, optional tools, and native host skill discovery.
+
+## Skill management verification
+
+The [Phase 4 audit](audits/skill-management-validation.md) separates Windows and Ubuntu native discovery, provider fixtures, and optional upstream integration results.

@@ -46,3 +46,7 @@ Read the complete phase with `aek research show PHASE`. Follow-up phases may sha
 ## Assigned work in another environment
 
 Use an approved parent plan, check execution eligibility and shared resources, and prepare a native Git worktree for writable assignments. Record returned evidence and primary review in the existing lifecycle. See [workspace and delegation commands](environment-coordination.md).
+
+## Extending project skills
+
+Search the existing library before creating or importing a skill. Add evaluation evidence and an exact installation approval under the parent engineering workflow. [Skill lifecycle](skill-management.md).
