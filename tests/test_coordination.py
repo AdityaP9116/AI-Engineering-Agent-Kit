@@ -98,6 +98,7 @@ def test_probe_credential_presence_tool_paths_and_no_disclosure(checkout, monkey
     calls = []
 
     def exercise(argv, root, **kwargs):
+        assert not root.is_relative_to(checkout)
         calls.append((argv, kwargs))
         return 0, b"graphify 0.9.115"
 
@@ -109,7 +110,7 @@ def test_probe_credential_presence_tool_paths_and_no_disclosure(checkout, monkey
     assert snapshot["tools"]["graphify"]["state"] == "unsupported"
     assert snapshot["tools"]["claude"]["state"] == "not-installed"
     assert "ntn_synthetic" not in json.dumps(snapshot)
-    assert calls == [(["/fixture/graphify", "--version"], {"timeout": 3})]
+    assert calls == [(["/fixture/graphify", "--version"], {"timeout": 3, "env": {}})]
 
 
 def test_tool_timeout_and_wsl_listing(checkout, monkeypatch):

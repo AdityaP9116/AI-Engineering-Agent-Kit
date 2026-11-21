@@ -151,6 +151,19 @@ def _gpu_platform_environment():
     return {name: value for name, value in os.environ.items() if name.upper() in folders}
 
 
+def _probe(root, argv, *, name, timeout):
+    # Some native utilities initialize runtime caches even for a version query.
+    with tempfile.TemporaryDirectory(prefix="aek-environment-probe-", ignore_cleanup_errors=True) as directory:
+        scratch = Path(directory).resolve()
+        if scratch.is_relative_to(root.resolve()):
+            raise Error("Set the temporary directory outside the Git checkout before probing tools")
+        env = _gpu_platform_environment() if name == "nvidia-smi" else {}
+        if name in AGENTS or name == "serena":
+            key = {"codex": "CODEX_HOME", "claude": "CLAUDE_CONFIG_DIR", "serena": "SERENA_HOME"}[name]
+            env[key] = str(scratch)
+        return process(argv, scratch, timeout=timeout, env=env)
+
+
 def tool(root: Path, name: str, kind: str) -> Tool:
     actual = name
     if name == "python" and os.name != "nt" and not trusted_command("python", root):
@@ -174,10 +187,7 @@ def tool(root: Path, name: str, kind: str) -> Tool:
     }
     try:
         argv = [executable, *arguments.get(name, ["--version"])]
-        if name == "nvidia-smi":
-            code, raw = process(argv, root, timeout=3, env=_gpu_platform_environment())
-        else:
-            code, raw = process(argv, root, timeout=3)
+        code, raw = _probe(root, argv, name=name, timeout=3)
     except (OSError, subprocess.TimeoutExpired, Error) as exc:
         return entry | {"state": "blocked", "reason": type(exc).__name__}
     version = VERSION.search(raw.decode("utf-8", "replace")[:4096])
@@ -195,10 +205,10 @@ def _gpus(root, lookup: Tool) -> list[GPU]:
     if lookup["state"] != "callable":
         return []
     try:
-        code, raw = process([
+        code, raw = _probe(root, [
             lookup["path"], "--query-gpu=index,name,compute_cap,memory.total,memory.used",
             "--format=csv,noheader,nounits",
-        ], root, timeout=5, env=_gpu_platform_environment())
+        ], name="nvidia-smi", timeout=5)
     except (OSError, Error, subprocess.TimeoutExpired):
         return []
     result = []
