@@ -20,6 +20,12 @@ def test_live_graphify(tmp_path):
     hit = cli(tmp_path, "intelligence", "query", "tile_kernel", "--intent", "impact", "--depth", "4")
     assert hit["backend"] == "graphify"
     assert any(row["path"] == "wrapper.py" for row in hit["records"])
+    dependent = cli(tmp_path, "intelligence", "query", "launch", "--intent", "dependencies", "--depth", "3")
+    assert dependent["backend"] == "graphify"
+    assert any(row["path"] == "kernel.py" for row in dependent["records"])
+    path = tmp_path / "kernel.py"
+    path.write_text(path.read_text(encoding="utf-8").replace("value + 1", "value + 2"), encoding="utf-8")
+    assert cli(tmp_path, "intelligence", "status")["graphify"]["state"] == "stale"
 
 
 @pytest.mark.skipif(os.environ.get("AEK_LIVE_SERENA") != "1", reason="Requires installed Serena and Python LSP")

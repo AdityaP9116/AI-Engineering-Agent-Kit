@@ -16,6 +16,10 @@ A Markdown-only toolkit would be easy to install but could not enforce evidence 
 6. Install domain profiles and opt-in specialist roles.
 7. Exercise isolated five-profile installs, failure recovery, security controls and behavioral evaluations.
 
+## Environment coordination
+
+The environment registry records bounded host observations in the existing private project Store. Execution routing applies host constraints and shared resource accounting independently of model selection. Approved assignments refer to the existing engineering workflow and prepare task-owned native Git worktrees. Compact handoffs reuse local knowledge, and result review checks ancestry and scope before recording integration approval. See [environment coordination](environment-coordination.md).
+
 ## Codebase intelligence
 
 The intent router chooses scoped native search, a verified Graphify artifact, a host-mediated Serena read, or existing AEK knowledge. An explicitly authorized Notion read uses the current V2 gateway. File inventory and index freshness use Git and scoped content digests. Index construction takes place in an isolated temporary directory and publishes a validated private artifact after rechecking its inputs. Serena configuration is a manual host decision. Evidence carries source location and freshness and feeds the existing engineering lifecycle. See [codebase intelligence](codebase-intelligence.md).

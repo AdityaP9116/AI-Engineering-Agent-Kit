@@ -37,7 +37,7 @@ SHARED = (
     "project-initialization", "project-context", "engineering-workflow", "systematic-debugging",
     "research-orchestrator", "literature-review", "technical-investigation", "research-synthesis",
     "experiment-design", "session-handoff", "knowledge-sync", "model-routing", "usage-audit",
-    "learning-mode", "codebase-intelligence",
+    "learning-mode", "codebase-intelligence", "environment-coordination",
 )
 MCP_URL = "https://mcp.notion.com/mcp"
 
@@ -46,6 +46,13 @@ LEGACY_SKILLS = {
     "aek-project-context": "2a6ae111dfcb64d4851694d1cd0a24a0f7966247406649372ad7062c92154ec5",
     "aek-engineering-workflow": "36bd7fb80fa2399cf45d45f485f71b47ea055b8869fb57c0ddf46a616dbc90a7",
     "aek-systematic-debugging": "f77ce807cef7895dd441dc329a771bbfac14085f5b09ff7b4d4731dc9fde61ac",
+}
+PHASE2_SKILLS = {
+    "aek-engineering-workflow": "ebe22d8e464aa2d622875496bd5232a44c7d16747f63b848a5b2f399e7bb541b",
+    "aek-project-context": "f10ce2f9303ee379085ebd85d6cd9cdd1dc46b2b6a244de661c79ca93fa347ac",
+    "aek-model-routing": "db10a665bc5e88a15c180f9f6499e41e6d26904be36388082293b001634fa198",
+    "aek-session-handoff": "992264b78cd037664382efe11a843445d5b6bb6a5533deb92f3b237",
+    "aek-codebase-intelligence": "a43cda8ed5782597cd883641f160f411c9184b7a33e9ab4e54bc7dc6a5d13123",
 }
 
 
@@ -90,9 +97,10 @@ def _matches(name: str, contents: bytes, generated: str) -> bool:
     if (
         len(parts) == 4 and parts[0] in {".agents", ".claude"} and parts[1] == "skills"
         and parts[-1] == "SKILL.md"
-        and LEGACY_SKILLS.get(parts[2]) == hashlib.sha256(contents).hexdigest()
     ):
-        return True
+        checksum = hashlib.sha256(contents).hexdigest()
+        if checksum in {LEGACY_SKILLS.get(parts[2]), PHASE2_SKILLS.get(parts[2])}:
+            return True
     try:
         existing = contents.decode("utf-8")
         if name in {"AGENTS.md", "CLAUDE.md"}:

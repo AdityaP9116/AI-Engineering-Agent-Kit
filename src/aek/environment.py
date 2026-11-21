@@ -40,6 +40,18 @@ def doctor(root: Path) -> dict:
             except (OSError, subprocess.TimeoutExpired):
                 pass
         commands[name] = outcome
+    version = commands["openspec"]["version"]
+    return {
+        "os": platform.system(), "python": sys.version.split()[0],
+        "tools": commands, "project_notion_mcp": project_mcp(root),
+        "openspec_compatible": bool(version and version.startswith("2.")),
+        "integration_guides": REFERENCES,
+        "provider_authentication": "Check in the native host. AEK does not inspect credentials.",
+        "plugin_availability": "Verify in the native host. A binary probe cannot detect plugins.",
+    }
+
+
+def project_mcp(root: Path) -> dict:
     mcp = {}
     for provider, filename in (("codex", ".codex/config.toml"), ("claude", ".mcp.json")):
         path = project_path(root, filename)
@@ -57,12 +69,4 @@ def doctor(root: Path) -> dict:
             mcp[provider] = "configured" if "notion" in servers else "no-notion-entry"
         except (ValueError, TypeError, AttributeError, OSError):
             mcp[provider] = "unreadable"
-    version = commands["openspec"]["version"]
-    return {
-        "os": platform.system(), "python": sys.version.split()[0],
-        "tools": commands, "project_notion_mcp": mcp,
-        "openspec_compatible": bool(version and version.startswith("2.")),
-        "integration_guides": REFERENCES,
-        "provider_authentication": "Check in the native host. AEK does not inspect credentials.",
-        "plugin_availability": "Verify in the native host. A binary probe cannot detect plugins.",
-    }
+    return mcp
