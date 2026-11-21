@@ -213,6 +213,9 @@ def parser() -> argparse.ArgumentParser:
 
     intelligence.add_parser(commands)
     _commands(commands.add_parser("eval")).add_parser("run")
+    from aek.coordination import add_parsers
+
+    add_parsers(commands)
     return cli
 
 
@@ -407,6 +410,10 @@ def run(args):
     if name == "context" and args.action == "original":
         return knowledge.original(root, args.file, args.start, args.limit)
     cfg = settings(root)
+    if name in {"environments", "delegate", "workspace"}:
+        from aek import coordination
+
+        return coordination.run(root, cfg, args, document(root, getattr(args, "data", None)))
     if name == "intelligence":
         from aek import intelligence
 

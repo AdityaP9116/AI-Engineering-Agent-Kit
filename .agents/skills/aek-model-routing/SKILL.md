@@ -32,3 +32,5 @@ Continue in the current session if registration, availability or approval is una
 ## Resources and permissions
 
 Native handoff arguments are a preview. For a separately configured paid API request, use api-preview and get approval for the exact prompt and limits before api-run.
+
+Use environments route to choose an eligible execution host. Select the model separately inside that host.

@@ -32,3 +32,5 @@ Report missing or conflicting evidence. Keep unknown facts explicit.
 ## Resources and permissions
 
 Use existing evidence first. Read other projects only with authorization.
+
+Use the environment-coordination skill when the task moves to another host.

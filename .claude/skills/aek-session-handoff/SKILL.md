@@ -32,3 +32,5 @@ Record incomplete verification and known blockers explicitly.
 ## Resources and permissions
 
 Exclude secrets and sensitive data. Publishing to Notion requires write approval.
+
+For assigned work, use delegate handoff to carry the approved scope, pinned Git base, and verification requirements.

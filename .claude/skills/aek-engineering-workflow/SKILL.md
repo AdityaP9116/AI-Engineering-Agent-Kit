@@ -36,3 +36,5 @@ Return to diagnosis on failed verification. Record a resolution before resuming 
 ## Resources and permissions
 
 Use one primary agent in Balanced mode and keep host permission boundaries.
+
+Use the environment-coordination skill for an approved isolated assignment. The parent workflow retains its verification and review gates.
