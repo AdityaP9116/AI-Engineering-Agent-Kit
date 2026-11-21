@@ -1,5 +1,7 @@
 # Notion portfolios
 
+For relational databases and selective queries, use [Notion Knowledge System V2](notion-v2.md). This guide covers the original portfolio and shared authentication.
+
 A portfolio contains nine sections covering dashboard, research, design, engineering, experiments, roadmap, decisions, progress and deliverables. Initialization can work fully offline. A stored link or failed request is never reported as a verified remote write.
 
 ## Hosted MCP for agents

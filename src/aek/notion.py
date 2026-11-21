@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import re
+from time import monotonic, sleep
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, urlsplit
 from urllib.request import Request, build_opener
@@ -48,7 +49,7 @@ def page_id(value: str) -> str:
 
 
 class WriteRejected(Error):
-    """Notion confirmed a request was rejected before creating a page."""
+    """Notion rejected a mutation before applying it."""
 
 
 class NotionApi:
@@ -57,33 +58,43 @@ class NotionApi:
             raise Error("Set AEK_NOTION_TOKEN to an explicitly scoped integration token")
         self._token = token
         self._opener = build_opener(NoRedirect())
+        self._next_request = 0.0
 
     @classmethod
     def from_env(cls):
         return cls(os.environ.get("AEK_NOTION_TOKEN", ""))
 
-    def _request(self, target: str, body: dict | None = None) -> dict:
+    def _request(
+        self, target: str, body: dict | None = None, *, method=None, read_only=False,
+    ) -> dict:
         encoded = json.dumps(body).encode() if body is not None else None
         request = Request(
-            API + target, data=encoded,
+            API + target, data=encoded, method=method,
             headers={
                 "Authorization": f"Bearer {self._token}", "Notion-Version": API_VERSION,
                 "Content-Type": "application/json",
             },
         )
+        delay = self._next_request - monotonic()
+        if delay > 0:
+            sleep(delay)
+        self._next_request = monotonic() + 0.35
         try:
             with self._opener.open(request, timeout=15) as response:
                 raw = response.read(MAX_RESPONSE + 1)
         except HTTPError as exc:
             message = f"Notion API returned HTTP {exc.code}. Check access or reconcile pending writes"
-            if body is not None and exc.code in {400, 401, 403, 404, 429}:
+            if body is not None and not read_only and exc.code in {400, 401, 403, 404, 429}:
                 raise WriteRejected(message) from None
             raise Error(message) from None
         except (URLError, TimeoutError, OSError):
             raise Error("Notion API unavailable. Reconcile pending writes before attempting another create") from None
         if len(raw) > MAX_RESPONSE:
             raise Error("Notion response exceeded the reader limit")
-        result = json.loads(raw)
+        try:
+            result = json.loads(raw)
+        except ValueError:
+            raise Error("Notion returned invalid JSON") from None
         if not isinstance(result, dict):
             raise Error("Unexpected Notion response")
         return result
@@ -103,6 +114,35 @@ class NotionApi:
             "properties": {"title": {"type": "title", "title": rich_text(title)}},
             "children": children,
         })
+
+
+    def database(self, database: str) -> dict:
+        return self._request(f"/databases/{page_id(database)}")
+
+    def data_source(self, source: str) -> dict:
+        return self._request(f"/data_sources/{page_id(source)}")
+
+    def create_database(self, parent: str, title: str, marker: str, properties: dict) -> dict:
+        return self._request("/databases", {
+            "parent": {"type": "page_id", "page_id": page_id(parent)},
+            "title": rich_text(title), "description": rich_text(marker), "is_inline": True,
+            "initial_data_source": {"properties": properties},
+        })
+
+    def query_data_source(self, source: str, query: dict, *, properties=()) -> dict:
+        target = f"/data_sources/{page_id(source)}/query"
+        if properties:
+            target += "?" + urlencode([("filter_properties", name) for name in properties])
+        return self._request(target, query, read_only=True)
+
+    def create_row(self, source: str, properties: dict) -> dict:
+        return self._request("/pages", {
+            "parent": {"type": "data_source_id", "data_source_id": page_id(source)},
+            "properties": properties,
+        })
+
+    def update_row(self, page: str, properties: dict) -> dict:
+        return self._request(f"/pages/{page_id(page)}", {"properties": properties}, method="PATCH")
 
 
 def rich_text(text: str) -> list[dict]:
@@ -138,7 +178,7 @@ def identity(record: dict) -> tuple[str, str]:
     return key, url
 
 
-def _page_title(record: dict) -> str:
+def page_title(record: dict) -> str:
     for entry in record.get("properties", {}).values():
         if entry.get("type") == "title":
             return "".join(
@@ -151,7 +191,7 @@ def _page_title(record: dict) -> str:
 def _matches(response: dict, pending: dict) -> tuple[str, str]:
     key, url = identity(response)
     parent = response.get("parent", {})
-    if page_id(parent.get("page_id")) != pending["parent_id"] or _page_title(response) != pending["title"]:
+    if page_id(parent.get("page_id")) != pending["parent_id"] or page_title(response) != pending["title"]:
         raise Error("Notion page does not match the pending title and parent")
     return key, url
 

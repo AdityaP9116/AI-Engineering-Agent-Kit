@@ -29,7 +29,7 @@ aek --root $project init --profile ai-kernels
 aek --root $project validate
 ```
 
-For a local wheel, run `uv tool install /path/to/ai_engineering_agent_kit-0.2.0-py3-none-any.whl`. Existing Python 3.11 is sufficient. If the shell does not find `aek`, use the uv tool bin location shown by `uv tool dir --bin`.
+For a local wheel, run `uv tool install /path/to/ai_engineering_agent_kit-0.3.0-py3-none-any.whl`. Existing Python 3.11 is sufficient. If the shell does not find `aek`, use the uv tool bin location shown by `uv tool dir --bin`.
 
 ## Existing settings and reinstalling
 
