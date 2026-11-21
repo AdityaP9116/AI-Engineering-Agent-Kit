@@ -41,6 +41,10 @@ The project configuration is `.aek/project.toml`. Explicit values that disagree 
 
 The SQLite database and Notion links live under `.aek/local/`. Keep a private backup before removing or relocating this directory. To uninstall, use the inventory from `aek init --dry-run` and manually remove only reviewed AEK files and entries. Use `uv tool uninstall ai-engineering-agent-kit` to remove the CLI from uv's tool environment.
 
+## Optional codebase intelligence
+
+Native lookup works in a Git worktree. Graphify and Serena install separately, into the operating system where the tools will run. Run `aek intelligence status` to inspect availability. Use the [codebase intelligence guide](codebase-intelligence.md) to preview scoped index creation and explicit Serena host configuration. To add the new skill to an existing project, start with `aek init --dry-run`. Exact legacy generated copies are accepted without replacement.
+
 ## Registry
 
 Use a dedicated private directory and initialize the project with `--registry-directory /path/to/registry`. Refresh the mapping after research or Notion changes with `aek registry sync --directory /path/to/registry`. Inspect it using `aek registry list --directory /path/to/registry`. The registry associates project ID, name, repository, portfolio, mode, profile, status, owner metadata, phase statuses, and last verified transfer. It does not grant access to other repositories or portfolios.

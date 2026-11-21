@@ -21,6 +21,10 @@ Use aek workflow start and step. Understand, diagnose, plan, execute, verify, re
 
 A durable workflow with test evidence, review and a handoff.
 
+## Repository evidence
+
+Use aek-codebase-intelligence to identify affected paths and verify the proposed change against original source. Record verified findings using the existing workflow and knowledge records.
+
 ## Verification
 
 Check every criterion against a relevant test or artifact. Review unresolved findings before record.
