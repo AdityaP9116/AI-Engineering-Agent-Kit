@@ -1,8 +1,8 @@
 # Notion V2 live validation audit
 
-**November 21, 2026** · **Live validation blocked by missing integration credentials**
+**November 21, 2026** · **Authenticated live validation passed after a timestamp fix**
 
-This audit tested implementation commit `bf204b105e2c7eb11c0f7a79be80ebe3cc0347fe` (AEK 0.3.0) on `notion-knowledge-v2`. The working tree was clean at baseline. The checkout and open PR #1 agreed on the head commit. The authorized scope was the single disposable Notion sandbox supplied for this audit. The public report omits its identifier.
+The original offline baseline tested implementation commit `bf204b105e2c7eb11c0f7a79be80ebe3cc0347fe` (AEK 0.3.0) on `notion-knowledge-v2`. The working tree was clean at baseline. The checkout and open PR #1 agreed on the head commit. The authorized scope was the single disposable Notion sandbox supplied for this audit. The public report omits its identifier.
 
 ## Environment and automated checks
 
@@ -15,7 +15,7 @@ This audit tested implementation commit `bf204b105e2c7eb11c0f7a79be80ebe3cc0347f
 
 The automated baseline ran locked dependencies, `ruff check`, `pytest -q -ra`, and `aek eval run`. The six evaluation scenarios were CUDA debugging, NMR research, portfolio initialization, handoff context, failed verification, and the premium gate. Audited paths were the REST gateway, schema setup and recovery, row projection and synchronization, the CLI and its Notion guides, and the related tests.
 
-## Results by test
+## Original baseline results
 
 | Test | Outcome | Evidence |
 |---|---|---|
@@ -43,7 +43,7 @@ The automated baseline ran locked dependencies, `ruff check`, `pytest -q -ra`, a
 
 No CUDA kernel was run. Hypothesis and result records remain local research objects. The experiment projection carries the synthetic result and artifact citation. The decision preview reported links to the phase, technical source and experiment. [NVIDIA Compute Sanitizer documentation](https://docs.nvidia.com/compute-sanitizer/ComputeSanitizer/index.html#memcheck-tool)
 
-## Sanitized errors
+## Original baseline errors
 
 The local CLI emitted the following guards before reaching the HTTP transport. The audit captured no live HTTP status, request ID, or API error body.
 
@@ -60,10 +60,25 @@ aek: Remote managed fields differ from the last verified sync. Review the confli
 
 The credential inspection reported booleans only. The synthetic records and their local SQLite files were kept outside the repository.
 
-## Live verification pending
+## Authenticated live results
 
-Provide `AEK_NOTION_TOKEN` through an approved secret manager to the process that runs AEK. The Notion internal integration needs read, insert, and update capabilities and must be connected to the supplied disposable sandbox. The REST CLI uses this token. Hosted MCP authorization is separate. See the [Notion V2 setup guide](../notion-v2.md).
+The resumed audit started at PR #1 commit `913871b` under WSL Ubuntu with CPython 3.12, uv 0.13.6, and Codex CLI 0.171.0. The shell supplied the integration credential to AEK. The managed shell required network approval for the REST calls. The same isolated project and synthetic records were reused from a copy of the original fixture. All live reads and writes targeted the authorized sandbox or its fixture descendants. Resource IDs and receipts are kept with the private fixture.
 
-With that prerequisite met, run `aek notion setup --parent SANDBOX_PAGE_ID --approve-write` in the isolated project. Verify the six databases, property types, ownership markers, and relation targets in the live responses. Capture the portfolio, hub, database, and data-source IDs before and after a second run. Compare live row IDs on repeat sync, verify the updated row and the filtered queries from a fresh CLI process, and exercise a controlled conflicting edit only on the disposable row. Keep ambiguous network outcomes in the test fixtures.
+| Test | Live evidence |
+|---|---|
+| Provisioning | Created one portfolio, one V2 hub, and six databases using the approved CLI setup. The REST responses verified ownership markers, parents, one data source per database, the managed property types, and single-property relation targets. |
+| Setup idempotency | Repeat setup reused the portfolio, hub, six database IDs, and six data-source IDs. Gateway instrumentation counted zero write requests. |
+| Sync and relationships | Recovered one committed phase row and created the other five record kinds. Fresh CLI queries returned the six verified row IDs, the expected relation targets from each projection, and matching citations. Repeating all six syncs returned `unchanged` with the same row IDs and zero write requests. |
+| Retrieval and continuity | Filtered the experiment by `observed` status and the term `fixture`. A second synthetic source made a limited query return one row with `more_results=true`. Separate CLI processes resolved the remote handoff by key and reopened the local handoff and CUDA context. |
+| Updates and conflict detection | Advanced the phase from `EXPERIMENTS` to `SYNTHESIS` and verified the new status at the original row ID. A controlled edit to the remote summary was detected before any sync write. Restoring the summary returned the row to `unchanged`. |
+| Duplicate keys and project scope | Temporarily gave the second source the first source's stable key. Sync rejected the duplicate. Changing the second source's project excluded it from the scoped live query, and an unselected cross-project reference was rejected. Both original source rows returned `unchanged` after restoration. |
+| Permissions | The authenticated sandbox read succeeded. An intentionally invalid credential returned HTTP 401. Setup and sync without explicit write approval were rejected. |
+| Isolation | SHA-256 checks confirmed that the primary project configuration and SQLite state were unchanged. The synthetic validation portfolio and its records remain in the disposable sandbox. |
 
-Treat the current audit as an offline baseline. The live provisioning, idempotency, synchronization, retrieval, conflict handling, and authorization checks require the approved credential and sandbox connection before they can be signed off.
+### Timestamp mismatch and recovery
+
+The first phase create committed remotely, but AEK reported `Notion write did not return the expected row and values` and retained a pending receipt. The follow-up read compared every managed field. The only difference was `Local updated`, which went from `18:23:37.137+00:00` in the outgoing projection to `18:23:00.000+00:00` in Notion.
+
+AEK now sends UTC dates at minute precision. To reconcile a receipt created before the fix, AEK requires the original full-precision fingerprint to match the intended values and the normalized fingerprint to match the live row. The retry recovered the existing phase page without a second create. A regression case covers the normalized write, rejection of a conflicting legacy pending row, and successful reconciliation after the row is restored.
+
+The locked regression environment passed 53 pytest cases, Ruff, and all six local evaluations. Ambiguous transport outcomes and archived-row behavior remain covered by automated fixtures. The audit tested access within the sandbox and credential rejection. The one authorized parent did not provide a second, separately permissioned workspace for an integration ACL comparison.

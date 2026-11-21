@@ -11,7 +11,7 @@ V2 keeps your AEK project ID and portfolio mapping. It adds an `AEK Knowledge V2
 | Tasks | Workflow ID or milestone ID | Phase, decisions |
 | Agent Handoffs | Handoff ID | Phase, tasks, decisions, sources |
 
-Each row has an AEK key, project ID, status, summary, details, citations, and local update date. Additional fields include source URL, experiment result, reversal condition, task owner, or next action, depending on the row type. AEK supplies relations from the local record's phase, task, and direct research evidence when present.
+Each row has an AEK key, project ID, status, summary, details, citations, and local update date. AEK sends the update date in UTC at minute precision to match Notion's stored value. Additional fields include source URL, experiment result, reversal condition, task owner, or next action, depending on the row type. AEK supplies relations from the local record's phase, task, and direct research evidence when present.
 
 ## Inspect or link offline
 

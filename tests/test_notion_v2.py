@@ -330,6 +330,34 @@ def test_sync_replays_safely_preserves_unmanaged_fields_and_detects_conflict(rem
     assert [kind for kind, _ in service.writes[-2:]] == ["create", "update"]
 
 
+def test_sync_uses_minute_precision_and_recovers_an_old_pending_receipt(remote, monkeypatch):
+    store, service, setup = remote
+    full_timestamp = "2026-11-21T18:23:37.137+00:00"
+    monkeypatch.setattr(research, "now", lambda: full_timestamp)
+    _phase(store)
+    sync = notion_sync.sync
+    row = sync(store, "sample", "phase", "design", {}, service, approve=True)
+    page = row["page_id"]
+    properties = service.pages[page]["properties"]
+    assert properties["Local updated"]["date"]["start"] == "2026-11-21T18:23:00.000+00:00"
+    source = setup["databases"]["phase"]["data_source_id"]
+    _, _, values = notion_sync._snapshot(service.page(page), "sample", "phase", source)
+    old_values = values | {"Local updated": full_timestamp}
+    key = "sample/row/phase/design"
+    verified = notion_v2.receipt(store, key)
+    pending = verified | {"state": "pending", "fingerprint": notion_sync._digest(old_values)}
+    notion_v2._save(store, verified, pending)
+    writes = len(service.writes)
+    service._set(page, {"Summary": {"rich_text": notion.rich_text("Edited remotely")}})
+    with pytest.raises(Error, match="remains pending"):
+        sync(store, "sample", "phase", "design", {}, service, approve=True)
+    service._set(page, {"Summary": {"rich_text": notion.rich_text(values["Summary"])}})
+    recovered = sync(store, "sample", "phase", "design", {}, service, approve=True)
+    assert recovered["action"] == "recovered" and recovered["page_id"] == page
+    assert recovered["fingerprint"] == verified["fingerprint"]
+    assert len(service.writes) == writes
+
+
 def test_unconfirmed_row_create_never_replays(remote):
     store, service, _ = remote
     _phase(store)

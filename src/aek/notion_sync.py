@@ -3,6 +3,7 @@
 import hashlib
 import json
 from dataclasses import asdict
+from datetime import datetime
 
 from aek import notion, notion_records, notion_v2
 from aek.core import Error, Store, redact, require_public_text, web_url
@@ -178,14 +179,25 @@ def sync(store: Store, project: str, kind: str, key: str, data: dict, gateway, *
     current_digest = _digest(current[2]) if current else None
     if previous and previous.get("page_id") and (current is None or current[0] != previous["page_id"]):
         raise Error("The verified Notion row is missing or has a different page ID")
-    if previous and previous["state"] == "pending":
-        if current_digest != previous["fingerprint"]:
+    pending = previous and previous["state"] == "pending"
+    if pending and current is None:
+        raise Error("An earlier Notion write remains pending. Review the remote row before another write")
+    if not pending or current_digest != previous["fingerprint"]:
+        desired = _resolve(scope, kind, payload["record"], payload["references"], related)
+        original_digest = _digest(desired) if pending else None
+        # Notion date properties retain minute precision on a write.
+        updated = datetime.fromisoformat(desired["Local updated"]).replace(second=0, microsecond=0)
+        desired["Local updated"] = updated.isoformat(timespec="milliseconds")
+        digest = _digest(desired)
+    if pending:
+        # A receipt written before timestamp normalization may hold the original fingerprint.
+        if current_digest != previous["fingerprint"] and (
+            original_digest != previous["fingerprint"] or current_digest != digest
+        ):
             raise Error("An earlier Notion write remains pending. Review the remote row before another write")
         return notion_v2.verified(store, project, operation, previous, {
             "parent_id": source, "fingerprint": current_digest, "page_id": current[0], "url": current[1],
         }) | {"action": "recovered"}
-    desired = _resolve(scope, kind, payload["record"], payload["references"], related)
-    digest = _digest(desired)
     if current_digest == digest:
         if previous and previous["fingerprint"] == digest:
             return previous | {"action": "unchanged"}
