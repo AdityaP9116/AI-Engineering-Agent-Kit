@@ -1,0 +1,35 @@
+[build-system]
+requires = ["uv_build>=0.12.6,<0.13"]
+build-backend = "uv_build"
+
+[project]
+name = "ai-engineering-agent-kit"
+version = "0.2.0"
+description = "Local engineering and research workflows for Codex and Claude Code"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE"]
+dependencies = []
+
+[project.scripts]
+aek = "aek.cli:main"
+
+[project.optional-dependencies]
+dev = ["pytest>=8,<10", "ruff>=0.11,<1"]
+
+[tool.uv.build-backend]
+module-name = "aek"
+source-include = [
+  "docs/**", "openspec/**", "tests/**", "examples/**", ".github/**", ".gitignore", "uv.lock",
+  "AGENTS.md", "CLAUDE.md", ".agents/**", ".claude/**",
+  ".aek/project.toml", ".aek/PROFILE.md", ".aek/SPECIALISTS.md",
+]
+source-exclude = [".aek/local/**", "dist/**"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100

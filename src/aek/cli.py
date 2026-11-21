@@ -1,0 +1,398 @@
+"""Command-line entry points for AEK."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sqlite3
+import sys
+from pathlib import Path
+
+from aek import installation, knowledge, model_api, notion, research, routing, workflow
+from aek.core import (
+    LOCAL,
+    MODES,
+    PROFILES,
+    Error,
+    Store,
+    get,
+    identifier,
+    now,
+    put,
+    records,
+    redact,
+    required,
+    settings,
+)
+from aek.environment import doctor
+
+
+def document(root: Path, source: str | None) -> dict:
+    if source is None:
+        return {}
+    if source == "-":
+        raw = sys.stdin.buffer.read(1_000_001)
+    else:
+        with knowledge.evidence_path(root, source).open("rb") as handle:
+            raw = handle.read(1_000_001)
+    if len(raw) > 1_000_000:
+        raise Error("Input exceeds 1 MB")
+    try:
+        value = json.loads(raw)
+    except (ValueError, UnicodeError):
+        raise Error("Input must be a UTF-8 JSON object") from None
+    if not isinstance(value, dict):
+        raise Error("Input must be a JSON object")
+    return value
+
+
+def _commands(parent):
+    return parent.add_subparsers(dest="action", required=True)
+
+
+def _data(parser, *, required=False):
+    parser.add_argument("--data", required=required, help="Project-relative JSON file or - for stdin")
+    return parser
+
+
+def parser() -> argparse.ArgumentParser:
+    cli = argparse.ArgumentParser(prog="aek", description="Engineering and research workflow toolkit")
+    cli.add_argument("--root", type=Path, default=Path.cwd(), help="Project directory (default: cwd)")
+    commands = cli.add_subparsers(dest="command", required=True)
+    commands.add_parser("doctor", help="Check host compatibility")
+    commands.add_parser("validate", help="Verify generated files and registration")
+    init = commands.add_parser(
+        "init", aliases=["install", "new-project"], help="Apply or inspect a project installation"
+    )
+    init.add_argument("--id", dest="key")
+    init.add_argument("--name")
+    init.add_argument("--profile", choices=PROFILES)
+    init.add_argument("--mode", choices=MODES)
+    init.add_argument("--provider", dest="providers", action="append", choices=routing.PROVIDERS)
+    init.add_argument("--notion-mcp", action=argparse.BooleanOptionalAction, default=None)
+    init.add_argument("--github-url")
+    init.add_argument("--owner")
+    init.add_argument("--dry-run", action="store_true")
+    init.add_argument("--show-file", help="Preview one generated file without writing")
+    target = init.add_mutually_exclusive_group()
+    target.add_argument("--notion-link")
+    target.add_argument("--notion-parent")
+    init.add_argument("--approve-write", action="store_true")
+    init.add_argument("--registry-directory", type=Path)
+
+    _commands(commands.add_parser("profile")).add_parser("list")
+    models = _commands(commands.add_parser("models"))
+    models.add_parser("list")
+    route = _data(models.add_parser("recommend"))
+    route.add_argument("--host", choices=routing.PROVIDERS)
+    route.add_argument("--current")
+    route.add_argument("--allow-paid", action="store_true")
+    route.add_argument("--approval", help="User approval reference for a billable recommendation")
+    route.add_argument("--record", help="Save the recommendation by a local record ID")
+    for action in ("api-preview", "api-run"):
+        api = _data(models.add_parser(action), required=True)
+        api.add_argument("key", help="Unique request ID")
+        api.add_argument("model")
+        api.add_argument("--provider", choices=model_api.ENDPOINTS, required=True)
+        api.add_argument("--max-output-tokens", type=int, required=True)
+        if action == "api-run":
+            api.add_argument("--approved-digest", required=True)
+            api.add_argument("--approval-ref", required=True)
+    models.add_parser("api-status").add_argument("key")
+
+    work = _commands(commands.add_parser("workflow"))
+    start = _data(work.add_parser("start"))
+    start.add_argument("key")
+    start.add_argument("--objective", required=True)
+    start.add_argument("--criterion", action="append", required=True)
+    start.add_argument("--change")
+    show = work.add_parser("show")
+    show.add_argument("key")
+    step = _data(work.add_parser("step"), required=True)
+    step.add_argument("key")
+    step.add_argument("event", choices=[
+        "understand", "diagnose", "plan", "execute", "verify",
+        "review", "record", "block", "resume", "rediagnose",
+    ])
+    spec = _commands(commands.add_parser("openspec"))
+    approve = spec.add_parser("approve")
+    approve.add_argument("change")
+    approve.add_argument("--approved-by", required=True)
+    check = spec.add_parser("check")
+    check.add_argument("change")
+
+    context = _commands(commands.add_parser("context"))
+    brief = context.add_parser("brief")
+    brief.add_argument("query", nargs="?", default="")
+    brief.add_argument("--level", type=int, choices=[1, 2], default=2)
+    brief.add_argument("--budget", type=int)
+    brief.add_argument("--related", action="append", type=Path, default=[])
+    _data(context.add_parser("snapshot"), required=True)
+    context_show = context.add_parser("show")
+    context_show.add_argument("kind", choices=["knowledge", "handoff"])
+    context_show.add_argument("key")
+    for action in ("summarize", "original"):
+        evidence = context.add_parser(action)
+        evidence.add_argument("file")
+        evidence.add_argument("--limit", type=int, default=12 if action == "summarize" else 30)
+        if action == "original":
+            evidence.add_argument("--start", type=int, default=1)
+    _data(_commands(commands.add_parser("knowledge")).add_parser("add"), required=True).add_argument("key")
+    handoffs = _commands(commands.add_parser("handoff"))
+    _data(handoffs.add_parser("create"), required=True).add_argument("key")
+    handoffs.add_parser("list")
+
+    phases = _commands(commands.add_parser("research"))
+    for action in ("new-phase", "advance", "show"):
+        phase = phases.add_parser(action)
+        phase.add_argument("key")
+        if action != "show":
+            _data(phase, required=True)
+    phases.add_parser("list")
+    item = _data(phases.add_parser("add"), required=True)
+    item.add_argument("phase")
+    item.add_argument("kind", choices=research.ITEMS)
+    item.add_argument("key")
+    usage = _commands(commands.add_parser("usage"))
+    _data(usage.add_parser("record"), required=True).add_argument("key")
+    usage.add_parser("report")
+
+    sync = _commands(commands.add_parser("notion"))
+    sync.add_parser("status")
+    remote_brief = sync.add_parser("brief")
+    remote_brief.add_argument("query", nargs="?", default="")
+    remote_brief.add_argument("--page", help="Direct child page ID or URL")
+    remote_brief.add_argument("--budget", type=int, default=1200)
+    link = sync.add_parser("link")
+    link.add_argument("url")
+    link.add_argument("--verify", action="store_true")
+    create = sync.add_parser("create")
+    create.add_argument("--parent", required=True)
+    create.add_argument("--approve-write", action="store_true")
+    reconcile = sync.add_parser("reconcile")
+    reconcile.add_argument("operation")
+    reconcile.add_argument("url")
+    publish = sync.add_parser("publish")
+    publish.add_argument("kind", choices=["phase", "handoff"])
+    publish.add_argument("key")
+    publish.add_argument("--approve-write", action="store_true")
+    registry = _commands(commands.add_parser("registry"))
+    registry.add_parser("list").add_argument("--directory", type=Path)
+    registry.add_parser("sync").add_argument("--directory", type=Path, required=True)
+    _commands(commands.add_parser("eval")).add_parser("run")
+    return cli
+
+
+def _registry(root, directory, project):
+    if not directory.is_dir():
+        raise Error("Registry directory must already exist")
+    with Store(root).transaction(write=False) as conn:
+        entry = required(conn, "project", project)
+        entry["research_phases"] = [
+            {"id": phase["id"], "status": phase["stage"]} for phase in records(conn, "phase")
+        ]
+    installation.apply_files(
+        directory.resolve(), {f"{LOCAL}/.gitignore": "*\n!.gitignore\n"}, False,
+    )
+    with Store(directory.resolve(), create=True).transaction() as conn:
+        old = get(conn, "project", project)
+        if old and old["github_url"] != entry["github_url"]:
+            raise Error("Registry ID already maps to a different project")
+        if any(
+            item["id"] != project and entry["github_url"] and item["github_url"] == entry["github_url"]
+            for item in records(conn, "project")
+        ):
+            raise Error("GitHub repository is already registered under another project ID")
+        return put(conn, "project", project, entry | {"registered_at": now()}, replace=True)
+
+
+def _init(args, root):
+    if args.notion_link:
+        notion.page_id(args.notion_link)
+    if args.notion_parent:
+        notion.page_id(args.notion_parent)
+        if not args.approve_write and not args.dry_run and args.show_file is None:
+            raise Error("Notion portfolio creation requires --approve-write")
+    if args.registry_directory is not None and not args.registry_directory.is_dir():
+        raise Error("Registry directory must already exist")
+    result = installation.init(root, **{
+        name: getattr(args, name) for name in (
+            "key", "name", "profile", "mode", "providers", "notion_mcp",
+            "github_url", "owner", "dry_run", "show_file",
+        )
+    })
+    if args.show_file is not None:
+        return result
+    if args.dry_run:
+        if args.notion_link or args.notion_parent:
+            result["notion"] = "Would link or create the selected portfolio"
+        return result
+    key = result["project"]["id"]
+    if args.notion_link or args.notion_parent:
+        store = Store(root)
+        result["notion"] = (
+            notion.attach(store, key, args.notion_link) if args.notion_link else
+            notion.create_portfolio(
+                store, key, args.notion_parent, notion.NotionApi.from_env(), approve=True
+            )
+        )
+    if args.registry_directory is not None:
+        result["registry"] = _registry(root, args.registry_directory, key)
+    return result
+
+
+def _notion(args, store, project):
+    action = args.action
+    if action == "status":
+        with store.transaction(write=False) as conn:
+            return {
+                "project": project, "portfolio": get(conn, "notion", project),
+                "operations": [
+                    entry for entry in records(conn, "notion")
+                    if entry["id"].startswith(f"{project}/")
+                ],
+            }
+    if action == "link":
+        return notion.attach(
+            store, project, args.url, notion.NotionApi.from_env() if args.verify else None
+        )
+    if action in {"create", "publish"} and not args.approve_write:
+        raise Error("Notion writes require --approve-write")
+    gateway = notion.NotionApi.from_env()
+    if action == "brief":
+        return notion.brief(store, project, gateway, args.query, args.page, args.budget)
+    if action == "create":
+        return notion.create_portfolio(store, project, args.parent, gateway, approve=True)
+    if action == "reconcile":
+        return notion.reconcile(store, project, args.operation, args.url, gateway)
+    return notion.publish(store, project, args.kind, args.key, gateway, approve=True)
+
+
+def _related(roots, root):
+    output = []
+    for directory in dict.fromkeys(path.resolve() for path in roots):
+        if directory == root:
+            continue
+        project = settings(directory)["project"]["id"]
+        with Store(directory).transaction(write=False) as conn:
+            output.append((project, records(conn, "knowledge")))
+    return tuple(output)
+
+
+def _state_command(args, root, cfg):
+    name, action = args.command, args.action
+    project = cfg["project"]["id"]
+    if name == "registry" and action == "sync":
+        return _registry(root, args.directory, project)
+    if name == "registry" and args.directory is not None:
+        with Store(args.directory.resolve()).transaction(write=False) as conn:
+            return records(conn, "project")
+    store = Store(root)
+    if name == "notion":
+        return _notion(args, store, project)
+    data = document(root, getattr(args, "data", None))
+    if name == "context" and action == "brief" and args.level == 1 and args.related:
+        raise Error("Cross-project retrieval requires focused context level 2")
+    related = _related(args.related, root) if name == "context" and action == "brief" else ()
+    read_only = action in {"show", "list", "report", "brief"}
+    with store.transaction(write=not read_only) as conn:
+        if name == "workflow":
+            if action == "start":
+                return workflow.create(conn, args.key, args.objective, args.criterion, data, args.change)
+            if action == "step":
+                return workflow.advance(conn, root, args.key, args.event, data)
+            return required(conn, "workflow", identifier(args.key))
+        if name == "openspec":
+            return workflow.approve_plan(conn, root, args.change, args.approved_by)
+        if name == "context":
+            if action == "snapshot":
+                return knowledge.snapshot(conn, data)
+            if action == "show":
+                return required(conn, args.kind, identifier(args.key))
+            return knowledge.brief(cfg, conn, args.query, budget=args.budget, level=args.level, related=related)
+        if name == "knowledge":
+            return knowledge.knowledge(conn, args.key, data)
+        if name == "handoff":
+            return knowledge.handoff(conn, args.key, data) if action == "create" else records(conn, "handoff")
+        if name == "research":
+            if action == "new-phase":
+                return research.new_phase(conn, args.key, data)
+            if action == "advance":
+                return research.advance(conn, args.key, data)
+            if action == "add":
+                return research.add_item(conn, args.phase, args.kind, args.key, data)
+            if action == "show":
+                phase = required(conn, "phase", identifier(args.key))
+                return phase | {"records": research.phase_items(conn, args.key)}
+            return records(conn, "phase")
+        if name == "usage":
+            return knowledge.usage(conn, args.key, data) if action == "record" else knowledge.usage_report(conn)
+        return records(conn, "project")
+
+
+def run(args):
+    name, root = args.command, args.root.resolve()
+    if name == "doctor":
+        return doctor(root)
+    if name == "validate":
+        return installation.validate(root)
+    if name in {"init", "install", "new-project"}:
+        return _init(args, root)
+    if name == "profile":
+        return {"default_mode": "balanced", "modes": MODES, "profiles": PROFILES}
+    if name == "eval":
+        from aek.evaluation import run_evaluation
+
+        return run_evaluation()
+    if name == "openspec" and args.action == "check":
+        return workflow.check_openspec(root, args.change)
+    if name == "context" and args.action == "summarize":
+        return knowledge.summarize(root, args.file, args.limit)
+    if name == "context" and args.action == "original":
+        return knowledge.original(root, args.file, args.start, args.limit)
+    cfg = settings(root)
+    if name == "models":
+        models = cfg.get("models", [])
+        if args.action == "list":
+            return models
+        if args.action == "api-status":
+            with Store(root).transaction(write=False) as conn:
+                return required(conn, "api-request", identifier(args.key))
+        if args.action in {"api-preview", "api-run"}:
+            data = document(root, args.data)
+            fields = (cfg, args.key, args.provider, args.model, args.max_output_tokens, data)
+            if args.action == "api-preview":
+                return model_api.preview(*fields)
+            return model_api.dispatch(
+                Store(root), *fields, approval_digest=args.approved_digest, approval_ref=args.approval_ref,
+            )
+        task = document(root, args.data)
+        result = routing.recommend(
+            task, models, cfg["project"]["mode"], host=args.host,
+            current=args.current, allow_paid=args.allow_paid, approval=args.approval,
+        )
+        if args.record is not None:
+            key = identifier(args.record)
+            with Store(root).transaction() as conn:
+                put(conn, "routing", key, {
+                    "id": key, "recorded_at": now(), "task": routing.task_profile(task),
+                    "mode": cfg["project"]["mode"], "decision": result,
+                })
+        return result
+    return _state_command(args, root, cfg)
+
+
+def main(argv=None) -> int:
+    args = parser().parse_args(argv)
+    try:
+        result = run(args)
+    except (Error, ValueError, OSError, sqlite3.Error, TypeError) as exc:
+        message = str(exc) if isinstance(exc, Error) else f"{type(exc).__name__}. Inspect input or project state"
+        print(f"aek: {redact(message)}", file=sys.stderr)
+        return 2
+    print(json.dumps(result, indent=2, ensure_ascii=True))
+    if isinstance(result, dict) and (result.get("valid") is False or result.get("passed") is False):
+        return 1
+    if isinstance(result, dict) and "files" in result and "conflict" in result["files"].values():
+        return 1
+    return 0

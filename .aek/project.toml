@@ -1,0 +1,9 @@
+schema = 1
+
+[project]
+id = "aek"
+name = "AI Engineering Agent Kit"
+profile = "general"
+mode = "balanced"
+providers = ["codex", "claude"]
+notion_mcp = false

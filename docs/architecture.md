@@ -1,0 +1,21 @@
+# Architecture and implementation plan
+
+## Decision
+
+Keep workflow, research, routing and retrieval deterministic and local. Use SQLite transactions for project state and TOML for versioned configuration. Git owns source and OpenSpec artifacts. Notion is an optional project knowledge store scoped to a portfolio. Adapt Superpowers as procedures inside an existing plan, and validate approved OpenSpec artifacts against a recorded fingerprint. Avoid an agent runtime, hook-based enforcement and a proxy for subscription sessions.
+
+A Markdown-only toolkit would be easy to install but could not enforce evidence gates or handle partial writes. A hosted orchestrator would increase authentication, cost and operational requirements. A local CLI offers enforceable transitions and reviewable artifacts. The host retains control over model selection, agent invocation and permissions.
+
+## Ordered implementation
+
+1. Package the CLI, validate settings, inspect environment and add CI.
+2. Persist engineering states and bind approved plans to evidence.
+3. Route capability tiers, record observed usage and budget selected context.
+4. Generate provider files and portfolios, register projects and resume handoffs.
+5. Persist research phases and typed evidence with verified state transitions.
+6. Install domain profiles and opt-in specialist roles.
+7. Exercise isolated five-profile installs, failure recovery, security controls and behavioral evaluations.
+
+## Boundaries
+
+The CLI never executes commands taken from evidence, and generated skills inherit host permissions. The Notion REST client uses explicit authorization and a fixed endpoint. Hosted Notion MCP is a separate OAuth connection for the agent. A pending remote create is a reconciliation state after any ambiguous failure. AEK never treats successful local initialization as a successful remote write.

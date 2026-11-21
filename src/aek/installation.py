@@ -1,0 +1,253 @@
+"""Conflict-safe installer and deterministic host adapter generation."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import subprocess
+import tempfile
+import tomllib
+from importlib.resources import files
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from aek.core import (
+    CONFIG,
+    LOCAL,
+    MODES,
+    PROFILES,
+    Error,
+    Store,
+    get,
+    identifier,
+    line,
+    now,
+    project_path,
+    put,
+    require_public_text,
+    settings,
+    trusted_command,
+    web_url,
+)
+
+ASSETS = files("aek").joinpath("assets")
+SHARED = (
+    "project-initialization", "project-context", "engineering-workflow", "systematic-debugging",
+    "research-orchestrator", "literature-review", "technical-investigation", "research-synthesis",
+    "experiment-design", "session-handoff", "knowledge-sync", "model-routing", "usage-audit",
+    "learning-mode",
+)
+MCP_URL = "https://mcp.notion.com/mcp"
+
+
+def asset(path: str) -> str:
+    return ASSETS.joinpath(*path.split("/")).read_text(encoding="utf-8")
+
+
+def render_config(project: dict) -> str:
+    return "schema = 1\n\n[project]\n" + "".join(
+        f"{key} = {json.dumps(value, ensure_ascii=False)}\n" for key, value in project.items()
+    )
+
+
+def adapter_files(project: dict) -> dict[str, str]:
+    paths = {
+        "AGENTS.md": asset("AGENTS.md"),
+        f"{LOCAL}/.gitignore": "*\n!.gitignore\n",
+        ".aek/PROFILE.md": asset(f"profiles/{project['profile']}.md"),
+        ".aek/SPECIALISTS.md": asset("SPECIALISTS.md"),
+    }
+    if "claude" in project["providers"]:
+        paths["CLAUDE.md"] = "@AGENTS.md\n\nUse the AEK skills in .claude/skills as needed.\n"
+    for name in (*SHARED, *PROFILES[project["profile"]]):
+        body = asset(f"skills/{name}/SKILL.md")
+        for provider in project["providers"]:
+            folder = ".agents" if provider == "codex" else ".claude"
+            paths[f"{folder}/skills/aek-{name}/SKILL.md"] = body
+    if project["notion_mcp"]:
+        if "codex" in project["providers"]:
+            paths[".codex/config.toml"] = f'[mcp_servers.notion]\nurl = "{MCP_URL}"\n'
+        if "claude" in project["providers"]:
+            paths[".mcp.json"] = json.dumps(
+                {"mcpServers": {"notion": {"type": "http", "url": MCP_URL}}}, indent=2
+            ) + "\n"
+    return paths
+
+
+def _matches(name: str, contents: bytes, generated: str) -> bool:
+    if contents == generated.encode("utf-8"):
+        return True
+    try:
+        existing = contents.decode("utf-8")
+        if name in {"AGENTS.md", "CLAUDE.md"}:
+            return generated.rstrip() in existing
+        if name == ".codex/config.toml":
+            notion = tomllib.loads(existing).get("mcp_servers", {}).get("notion", {})
+            return notion.get("url") == MCP_URL and "command" not in notion
+        if name == ".mcp.json":
+            notion = json.loads(existing).get("mcpServers", {}).get("notion", {})
+            return notion.get("url") == MCP_URL and notion.get("type") == "http" and "command" not in notion
+    except (ValueError, AttributeError):
+        return False
+    return False
+
+
+def status(root: Path, paths: dict[str, str]) -> dict[str, str]:
+    results = {}
+    for name, text in sorted(paths.items()):
+        path = project_path(root, name)
+        if not path.exists():
+            if any(parent.exists() and not parent.is_dir() for parent in path.parents):
+                results[name] = "conflict"
+            else:
+                results[name] = "create"
+        elif not path.is_file() or path.stat().st_size > 2_000_000:
+            results[name] = "conflict"
+        else:
+            contents = path.read_bytes().replace(b"\r\n", b"\n")
+            results[name] = "unchanged" if _matches(name, contents, text) else "conflict"
+    return results
+
+
+def apply_files(root: Path, paths: dict[str, str], dry_run: bool) -> dict[str, str]:
+    results = status(root, paths)
+    conflicts = [name for name, result in results.items() if result == "conflict"]
+    if dry_run:
+        return results
+    if conflicts:
+        raise Error("Existing files differ. Review and merge manually: " + ", ".join(conflicts))
+    for name, result in results.items():
+        if result != "create":
+            continue
+        path = project_path(root, name)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        # Publish a complete file in one operation. A concurrent writer can never be replaced.
+        fd, temporary = tempfile.mkstemp(prefix=".aek-install-", dir=path.parent)
+        try:
+            with os.fdopen(fd, "wb") as handle:
+                handle.write(paths[name].encode("utf-8"))
+                handle.flush()
+                os.fsync(handle.fileno())
+            try:
+                if os.name == "nt":
+                    os.rename(temporary, path)
+                else:
+                    os.link(temporary, path)
+            except FileExistsError as exc:
+                if status(root, {name: paths[name]})[name] != "unchanged":
+                    raise Error(f"File appeared during installation: {name}") from exc
+        finally:
+            Path(temporary).unlink(missing_ok=True)
+        results[name] = "created"
+    return results
+
+
+def git_info(root: Path) -> dict:
+    git = trusted_command("git", root)
+    if git is None:
+        return {"checkout": False, "branch": None, "github_url": None}
+
+    def command(*args: str) -> str:
+        try:
+            result = subprocess.run(
+                [git, *args], cwd=root, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL, check=False, timeout=5,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            return ""
+        return result.stdout.decode("utf-8", errors="replace").strip() if result.returncode == 0 else ""
+
+    top = command("rev-parse", "--show-toplevel")
+    if not top:
+        return {"checkout": False, "branch": None, "github_url": None}
+    if Path(top).resolve() != root.resolve():
+        raise Error("Run initialization at the Git checkout root")
+    remote = command("config", "--local", "--get", "remote.origin.url")
+    match = re.fullmatch(
+        r"(?:https://github\.com/|(?:ssh://)?git@github\.com[:/])"
+        r"([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)", remote,
+    )
+    github_url = None
+    if match:
+        github_url = f"https://github.com/{match[1]}/{match[2].removesuffix('.git')}"
+    return {
+        "checkout": True, "branch": command("branch", "--show-current") or None,
+        "github_url": github_url,
+    }
+
+
+def init(
+    root: Path, *, key=None, name=None, profile=None, mode=None, providers=None,
+    notion_mcp=None, github_url=None, owner=None, dry_run=False, show_file=None,
+) -> dict:
+    if not root.is_dir():
+        raise Error("Target directory must exist")
+    git = git_info(root)
+    if github_url:
+        web_url(github_url, {"github.com"})
+        parsed = urlsplit(github_url)
+        if parsed.query or parsed.fragment or not re.fullmatch(
+            r"/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/?", parsed.path
+        ):
+            raise Error("Expected a GitHub repository URL")
+    explicit = {
+        "id": key, "name": name, "profile": profile, "mode": mode,
+        "providers": providers, "notion_mcp": notion_mcp,
+    }
+    defaults = {
+        "id": re.sub(r"[^a-z0-9]+", "-", root.name.casefold()).strip("-")[:64] or "project",
+        "name": root.name or "Project", "profile": "general", "mode": "balanced",
+        "providers": ["codex", "claude"], "notion_mcp": False,
+    }
+    config = project_path(root, CONFIG)
+    if config.exists():
+        project = settings(root)["project"]
+        if any(project[field] != value for field, value in explicit.items() if value is not None):
+            raise Error("Existing settings differ. Review changes in .aek/project.toml explicitly")
+        paths = adapter_files(project)
+    else:
+        project = defaults | {field: value for field, value in explicit.items() if value is not None}
+        identifier(project["id"])
+        line(project["name"], "Project name")
+        if project["profile"] not in PROFILES or project["mode"] not in MODES:
+            raise Error("Unknown project mode or profile")
+        selected = project["providers"]
+        if not selected or len(set(selected)) != len(selected) or set(selected) - {"codex", "claude"}:
+            raise Error("Configure codex, claude or both providers")
+        require_public_text(project, "Project configuration")
+        paths = adapter_files(project) | {CONFIG: render_config(project)}
+    require_public_text({"github_url": github_url, "owner": owner}, "Project metadata")
+    if show_file is not None:
+        if show_file not in paths:
+            raise Error("The selected settings do not generate that file")
+        return {"file": show_file, "content": paths[show_file]}
+    results = apply_files(root, paths, dry_run)
+    if not dry_run:
+        settings(root)
+        store = Store(root, create=True)
+        with store.transaction() as conn:
+            previous = get(conn, "project", project["id"]) or {}
+            updated = {
+                "id": project["id"], "name": project["name"], "profile": project["profile"],
+                "mode": project["mode"], "owner": owner or previous.get("owner"),
+                "github_url": github_url or git["github_url"] or previous.get("github_url"),
+                "status": previous.get("status", "active"),
+                "notion_url": previous.get("notion_url"),
+                "last_verified_sync": previous.get("last_verified_sync"),
+                "created_at": previous.get("created_at") or now(),
+            }
+            put(conn, "project", project["id"], updated, replace=True)
+    return {"project": project, "git": git, "dry_run": dry_run, "files": results}
+
+
+def validate(root: Path) -> dict:
+    project = settings(root)["project"]
+    results = status(root, adapter_files(project))
+    store = Store(root)
+    with store.transaction(write=False) as conn:
+        registration = get(conn, "project", project["id"])
+    return {
+        "valid": bool(registration) and all(state == "unchanged" for state in results.values()),
+        "registered": bool(registration), "project": project["id"], "files": results,
+    }

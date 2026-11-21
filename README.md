@@ -1,0 +1,64 @@
+# AI Engineering Agent Kit
+
+AEK gives Codex and Claude Code a shared engineering workflow, evidence-backed research records, capability-based model recommendations, and selective project memory. It runs locally with zero runtime dependencies. Notion and third-party plugins are opt-in.
+
+## Quick start
+
+Install from an unpacked source checkout with uv and Python 3.11 or newer. Python 3.12 is preferred for new setups.
+
+```sh
+cd AI-Engineering-Agent-Kit
+uv tool install .
+aek --root /path/to/project doctor
+aek --root /path/to/project init --profile ai-kernels --dry-run
+aek --root /path/to/project init --profile ai-kernels
+aek --root /path/to/project validate
+aek --root /path/to/project context brief --level 1
+```
+
+Supply an existing directory. `aek init`, `aek install`, and `aek new-project` use the same installer. It checks the checkout, generates project-local files, and reports conflicts before applying changes. Use [installation and recovery](docs/installation.md) for existing instructions and MCP configuration.
+
+## What works
+
+| Capability | Interface | Implementation |
+|---|---|---|
+| Engineering workflow | `aek workflow` | Transactional states, approval fingerprints, diagnostic retry gates, criterion-by-criterion verification, review, handoff |
+| Project profiles | `aek profile list` | Five domain profiles and a general profile, with Codex and Claude adapters generated from one skill library |
+| Routing and usage | `aek models`, `aek usage` | Capability routing, native handoff arguments, opt-in paid API requests, observed counters |
+| Project memory | `aek context`, `aek knowledge`, `aek handoff` | Ranked evidence, freshness, deduplication, conflict hints, explicit cross-project retrieval |
+| Research | `aek research` | Linked phases, sources, hypotheses, experiments, measured and theoretical findings, cited synthesis |
+| Notion | `aek notion` | Offline links and receipts, optional REST create/publish/read/reconcile, and host OAuth setup for official MCP |
+| OpenSpec and Superpowers | `aek openspec` and agent skills | Reuse an approved artifact fingerprint. Use installed OpenSpec for strict validation and Superpowers for execution practices |
+
+By default, the workflow, routing and research runtime runs locally. Native hosts control model selection and agent permissions. Paid API requests and Notion writes require explicit setup and approval. Live integration behavior needs verification with authorized credentials.
+
+## Execution modes
+
+| Mode | Routing priority | Suggested specialists | Snapshot / focused target |
+|---|---|---|---|
+| Economy | Lightweight for routine and moderate work | 0 | 350 / 1,000 estimated tokens |
+| Balanced (default) | Standard for moderate work, advanced when warranted | Up to 1 | 500 / 1,600 |
+| Deep Research | Frontier recommendation for difficult research when available | Up to 2 | 600 / 2,000 |
+
+The mode controls routing and retrieval targets. The engineering profile controls the installed skills and domain evidence requirements. Skill and delegation guidance runs under the host's permissions.
+
+## Try the workflow
+
+```sh
+uv run --no-dev python examples/demo.py
+uv run --no-dev aek eval run
+```
+
+The demo uses a temporary directory and a simulated kernel task. The evaluation exercises six reproducible scenarios, including a compact log retrieval measurement. It does not run a live model, GPU workload, or physical experiment.
+
+## Configuration and guides
+
+- [Installation, Windows and WSL setup, and conflict recovery](docs/installation.md)
+- [Engineering workflow, OpenSpec, and research](docs/workflows.md)
+- [Notion portfolios and synchronization](docs/notion.md)
+- [Model routing, context budgets, and usage](docs/routing-context.md)
+- [Architecture and implementation plan](docs/architecture.md)
+- [Compatibility and upstream integrations](docs/compatibility.md)
+- [Contribution and verification](docs/contributing.md)
+
+MIT licensed. Upstream integrations are installed separately.

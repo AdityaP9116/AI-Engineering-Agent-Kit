@@ -1,0 +1,11 @@
+{
+  "category": "debugging",
+  "complexity": 3,
+  "ambiguity": 2,
+  "novelty": 1,
+  "risk": 2,
+  "context_tokens": 1500,
+  "estimated_tokens": 5000,
+  "tools": [],
+  "previous_failures": 1
+}

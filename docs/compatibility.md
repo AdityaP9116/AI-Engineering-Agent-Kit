@@ -1,0 +1,32 @@
+# Compatibility and upstream integrations
+
+## Initial environment report
+
+Initial environment observed on November 20, 2026 in the Windows Codex workspace. The release verification also used Ubuntu under WSL2.
+
+| Component | Result |
+|---|---|
+| Target repository | GitHub connector reported a public repository of size zero, default branch main, with administrative access. The generated working directory had no checkout |
+| Git | Git for Windows 2.51.2. Direct remote lookup failed in the sandbox. The GitHub connector authenticated independently |
+| Python and uv | Windows CLI and wheel checked with Python 3.11.9 and uv 0.12.6. Locked development checks also ran on Windows Python 3.14.7 and Ubuntu Python 3.12.3 |
+| Node and npm | Node 24.11.0 and npm 11.8.0 |
+| Codex | Bundled CLI 0.169.0 available. Desktop configuration file present. Project adapter generation tested |
+| Claude Code and OpenSpec | Claude Code configuration file present and project adapters exercised with fixtures. Both change specifications passed native OpenSpec 2.1.1 validation from a workspace-local installation |
+| WSL2 | Ubuntu available for running the Linux tests, including filesystem link handling |
+| Plugins and MCP | Global skill locations and configuration file presence inspected without reading credentials. Live plugin enablement, Notion authorization, and model entitlements were not established. The one-shot model APIs were tested with simulated responses |
+| GitHub Actions | The workflow checks Ubuntu and Windows on Python 3.11–3.13 using the checked-in dependency lock |
+
+## Upstream decisions
+
+| Reference | Decision | Notes |
+|---|---|---|
+| [Superpowers](https://github.com/obra/superpowers) | Adopt as an optional native plugin (MIT) | Use upstream brainstorming, plan execution, debugging, TDD, verification and review procedures. Install through the Codex plugin catalog or Claude Code's documented marketplace path |
+| [OpenSpec](https://github.com/Fission-AI/OpenSpec) | Adopt CLI and spec artifact conventions (MIT) | Use the supported upstream installer. npm installation requires Node 22.20 or newer per upstream. Run `openspec init` in the project to generate native skills and settings. AEK validates 2.x through a narrow adapter |
+| [Notion MCP](https://developers.notion.com/guides/mcp/get-started-with-mcp) | Adopt official remote OAuth in the native host | Serve live agent reads through scoped workspace access. The optional CLI path uses the documented Notion REST API separately |
+| [Context Mode](https://github.com/mksglu/context-mode) | Optional native integration (Elastic License 2.0) | Install externally if supported by the host. Prefer local sandbox and indexed-tool-output features for large logs. Review its hook behavior and privacy documentation before granting access. AEK's retrieval works independently. The hosted gateway is outside the integration |
+| [Serena](https://github.com/oraios/serena) | Optional external MCP integration | Add using upstream setup where semantic navigation adds value. AEK never registers servers silently |
+| [Open Deep Research](https://github.com/langchain-ai/open_deep_research), [PaperQA](https://github.com/Future-House/paper-qa) | Defer | Their retrieval and agent execution stacks are independent of the local phase and evidence data model |
+| [SkillEvaluator](https://github.com/NVIDIA/SkillEvaluator) | Defer | Live host evaluation is a separate follow-up. AEK ships deterministic behavioral scenarios |
+| [LiteLLM](https://github.com/BerriAI/litellm), [RouteLLM](https://github.com/lm-sys/RouteLLM) | Defer | Provider proxies and learned routing add operational and billing dependencies. AEK uses a local capability registry |
+
+AEK redistributes its own adapter documentation and code. Install optional projects separately under their respective licenses.

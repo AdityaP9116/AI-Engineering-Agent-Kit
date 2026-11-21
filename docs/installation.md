@@ -1,0 +1,46 @@
+# Installation
+
+AEK supports Python 3.11 and newer. Use uv 0.12.6 for offline builds with the bundled build backend. A compatible `uv_build` version can also be obtained by online build frontends.
+
+## Ubuntu and WSL2
+
+Use uv and Git inside Ubuntu for projects developed in WSL. Prefer a checkout on the Linux filesystem. Install host clients inside that environment if you want to use their CLIs there.
+
+```sh
+cd /path/to/AI-Engineering-Agent-Kit
+uv python install 3.12
+uv tool install --python 3.12 .
+cd /path/to/project
+aek doctor
+aek init --id my-project --profile ml-research --dry-run
+aek init --id my-project --profile ml-research
+aek validate
+```
+
+## Windows PowerShell
+
+```powershell
+Set-Location 'C:/path/to/AI-Engineering-Agent-Kit'
+uv tool install .
+$project = 'C:/path/to/project'
+aek --root $project doctor
+aek --root $project init --profile ai-kernels --dry-run
+aek --root $project init --profile ai-kernels
+aek --root $project validate
+```
+
+For a local wheel, run `uv tool install /path/to/ai_engineering_agent_kit-0.2.0-py3-none-any.whl`. Existing Python 3.11 is sufficient. If the shell does not find `aek`, use the uv tool bin location shown by `uv tool dir --bin`.
+
+## Existing settings and reinstalling
+
+The installer copies portable skills into `.agents/skills/aek-*/` and `.claude/skills/aek-*/`. Select a single host with `--provider codex` or `--provider claude`. Select both by omitting the option. Shared instructions live in generated `AGENTS.md`. Claude loads the project policy through `CLAUDE.md`.
+
+`init --dry-run` reports creates, unchanged files and conflicts. `init --show-file AGENTS.md` returns the proposed content. To retain existing instructions, review and integrate the generated policy in the existing file. AEK recognizes the generated instructions inside that file. If Notion is enabled, merge the generated server entry into the existing provider configuration with `--show-file .codex/config.toml` or `--show-file .mcp.json`. AEK recognizes compatible server entries and preserves unrelated settings. Until conflicts are resolved, apply exits before writing files.
+
+The project configuration is `.aek/project.toml`. Explicit values that disagree with established settings fail. To change modes, profiles or providers, review the configuration and rerun dry-run. Remove or archive obsolete generated files after checking for user edits. Upgrades follow the same procedure. AEK never replaces existing files. If interrupted, rerun with the same options. Files published before interruption are recognized. Filesystems need atomic no-replace publication support (Windows rename or POSIX hard links within the project filesystem).
+
+The SQLite database and Notion links live under `.aek/local/`. Keep a private backup before removing or relocating this directory. To uninstall, use the inventory from `aek init --dry-run` and manually remove only reviewed AEK files and entries. Use `uv tool uninstall ai-engineering-agent-kit` to remove the CLI from uv's tool environment.
+
+## Registry
+
+Use a dedicated private directory and initialize the project with `--registry-directory /path/to/registry`. Refresh the mapping after research or Notion changes with `aek registry sync --directory /path/to/registry`. Inspect it using `aek registry list --directory /path/to/registry`. The registry associates project ID, name, repository, portfolio, mode, profile, status, owner metadata, phase statuses, and last verified transfer. It does not grant access to other repositories or portfolios.
