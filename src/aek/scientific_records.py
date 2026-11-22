@@ -9,11 +9,14 @@ from decimal import Decimal, InvalidOperation
 from aek import environment_registry as env
 from aek import knowledge, scholarly
 from aek import research_corpus as corpus
-from aek.core import Error, get, identifier, now, records, required
+from aek.core import Error, get, identifier, now, project_path, records, required
+from aek.workspace import _checkout_config
 
 CLAIM_TYPES = ("source-reported", "theoretical", "comparative", "observed", "independently-reproduced")
 CONDITIONS = ("dataset", "hardware", "baseline", "protocol", "metric")
 TIME_SCALE = {"ns": Decimal("1e-9"), "us": Decimal("1e-6"), "ms": Decimal("1e-3"), "s": Decimal(1)}
+CITABLE_STATES = {"discovered", "metadata-verified"}
+PUBLICATION_ALERTS = {"corrected", "notice", "retracted"}
 
 
 def bibliography(conn, phase, value, supplied):
@@ -92,9 +95,9 @@ def claim(root, conn, phase, finding, data):
             raise Error("Every document citation must reference a source linked to this finding")
         source = _item(conn, phase, located["source"], "source")
         citation = required_status(conn, source)
-        if relation == "supports" and citation in {"retracted", "notice", "metadata-mismatch"}:
+        if relation == "supports" and citation not in CITABLE_STATES:
             raise Error("Source identity or publication status requires resolution before supporting a claim")
-        linked.append(located | {"relation": relation})
+        linked.append(located | {"relation": relation, "source_status_at_review": citation})
     if not any(row["relation"] == "supports" for row in linked) and kind not in {"observed", "independently-reproduced"}:
         raise Error("A scientific claim requires reviewed supporting evidence at an exact location")
     return {"type": kind, "citations": linked, "state": "claim-support-reviewed",
@@ -106,28 +109,73 @@ def claim(root, conn, phase, finding, data):
 
 def required_status(conn, source):
     stored = get(conn, scholarly.CHECK, f"{source['phase']}/{source['id']}")
-    correction = (source.get("bibliography") or {}).get("correction")
-    if correction in {"corrected", "notice", "retracted"}:
-        return correction
-    if stored and stored["metadata"].get("correction") == "notice":
-        return "notice"
+    corrections = ((source.get("bibliography") or {}).get("correction"),
+                   (stored or {}).get("metadata", {}).get("correction"))
+    if "retracted" in corrections:
+        return "retracted"
+    for correction in corrections:
+        if correction in PUBLICATION_ALERTS:
+            return correction
     return stored["state"] if stored else "discovered"
+
+
+def _check_checkout(root, commit, paths, outputs):
+    if env.git(root, "rev-parse", "HEAD").strip() != commit:
+        raise Error("Experiment verification requires the exact planned Git commit")
+    # Inspect the index and worktree without executing external Git filters or diff drivers.
+    options = (*_checkout_config(root), "--literal-pathspecs")
+    entries = env.git(root, *options, "ls-files", "-v", "-z", "--", *paths).split("\0")
+    tracked = {entry[2:]: entry[0] for entry in entries if entry}
+    if set(paths) - tracked.keys():
+        raise Error("The declared experiment scope requires tracked files")
+    if any(state.islower() or state == "S" for path, state in tracked.items() if path not in outputs):
+        raise Error("Git hides tracked experiment files from normal verification. Inspect index flags")
+    for staged in ((), ("--cached",)):
+        changed = env.git(root, *options, "diff", "--name-only", "--no-ext-diff", "--no-textconv",
+                          "--no-renames", "--ignore-submodules=dirty", "-z", *staged, commit, "--", *paths)
+        if any(path and path not in outputs for path in changed.split("\0")):
+            raise Error("Unexpected changes to tracked experiment files. Restore the planned bytes or review a new manifest")
+
+
+def _paths(data, key):
+    return list(dict.fromkeys(_texts(data.get(key, []), 32, key)))
 
 
 def manifest(root, data):
     scholarly.fields(data, {"commit", "configs", "dependencies", "runtime", "hardware", "dataset", "seeds",
                             "commands", "verification_commands", "outputs", "nondeterminism", "variables",
-                            "repetitions", "acceptance", "failure", "environment", "numeric"}, "reproducibility manifest")
+                            "repetitions", "acceptance", "failure", "environment", "numeric",
+                            "implementation", "inputs", "output_paths"}, "reproducibility manifest")
     commit = scholarly.text(data.get("commit"), "exact Git commit", 64)
     if not env.GIT_REVISION.fullmatch(commit) or env.git(root, "rev-parse", "--verify", f"{commit}^{{commit}}").strip() != commit:
         raise Error("Reproducibility requires an available exact Git commit")
-    configs = [corpus.artifact(root, path) for path in _texts(data.get("configs", []), 8, "configuration paths")]
+    implementations = _paths(data, "implementation")
+    configs = _paths(data, "configs")
+    inputs = _paths(data, "inputs")
+    outputs = _paths(data, "output_paths")
+    for path in outputs:
+        project_path(root, path)
     seeds = [scholarly.integer(seed, 0, 2**32 - 1, "Random seed")
              for seed in scholarly.items(data.get("seeds", []), 16, "seeds")]
     variables = scholarly.fields(data.get("variables", {}), {"independent", "dependent", "controlled"}, "variables")
     dataset = knowledge.reference(scholarly.text(data.get("dataset"), "authorized input reference", 360))
     if dataset.startswith("https://"):
         dataset = scholarly.canonical_url(dataset)
+    if dataset.startswith("git:") and "#" in dataset:
+        revision, _, path = dataset[4:].partition("#")
+        if revision != commit:
+            raise Error("Git input references must identify the exact planned commit")
+        inputs = list(dict.fromkeys([*inputs, path]))
+    tracked = list(dict.fromkeys([*implementations, *configs, *inputs]))
+    if {p.casefold() for p in tracked} & {p.casefold() for p in outputs}:
+        raise Error("Declared outputs must be separate from implementation, configuration and input paths")
+    # Without an implementation list the check still covers all tracked changes, including staged changes.
+    _check_checkout(root, commit, tracked if implementations else [], set(outputs))
+    if tracked and not implementations:
+        # Exact paths establish tracked membership even when the broad check has no path filter.
+        entries = env.git(root, "--literal-pathspecs", "ls-files", "-z", "--", *tracked).split("\0")
+        if set(tracked) - set(entries):
+            raise Error("The declared implementation, configuration and input files must be tracked")
     commands = _texts(data.get("commands", []), 8, "recorded commands")
     verification = _texts(data.get("verification_commands", []), 8, "verification commands")
     if not commands or not verification:
@@ -141,7 +189,10 @@ def manifest(root, data):
         numeric = {"expected": str(expected), "tolerance": str(tolerance),
                    "unit": scholarly.text(acceptance.get("unit"), "planned unit", 50)}
     return {
-        "commit": commit, "configs": configs, "dataset": dataset, "seeds": seeds, "commands": commands,
+        "commit": commit, "configs": [corpus.artifact(root, path) for path in configs],
+        "implementation": [corpus.artifact(root, path, corpus.MAX_PDF) for path in implementations],
+        "inputs": [corpus.artifact(root, path, corpus.MAX_PDF) for path in inputs], "output_paths": outputs,
+        "dataset": dataset, "seeds": seeds, "commands": commands,
         "verification_commands": verification, "outputs": _texts(data.get("outputs", []), 8, "expected outputs"),
         "dependencies": _texts(data.get("dependencies", []), 16, "dependency versions"),
         "variables": {key: _texts(value, 8, key) for key, value in variables.items()},
@@ -174,11 +225,14 @@ def result_verification(root, conn, phase, result, data):
     recipe = planned.get("reproducibility")
     if not recipe or not recipe.get("numeric"):
         raise Error("Record planned numeric acceptance in the reproducibility manifest before verifying a result")
-    if env.git(root, "rev-parse", "HEAD").strip() != recipe["commit"]:
-        raise Error("Result verification requires the exact planned Git commit")
-    if any(corpus.artifact(root, row["path"]) != row for row in recipe["configs"]):
-        raise Error("A recorded experiment configuration changed")
+    files = [*recipe.get("implementation", []), *recipe["configs"], *recipe.get("inputs", [])]
+    paths = list(dict.fromkeys(row["path"] for row in files)) if recipe.get("implementation") else []
+    _check_checkout(root, recipe["commit"], paths, set(recipe.get("output_paths", [])))
+    if any(corpus.artifact_freshness(root, row, corpus.MAX_PDF) != "current" for row in files):
+        raise Error("A planned experiment file is unavailable or differs from its recorded hash")
     path = scholarly.text(data.get("artifact_path"), "numeric artifact path", 240)
+    if result["artifact"] != f"aek:artifact/{path}":
+        raise Error("The artifact reference must be aek:artifact/ followed by the exact numeric artifact path")
     raw = corpus._read(root, path, corpus.MAX_EXTRACT)
     artifact = {"path": path, "sha256": hashlib.sha256(raw).hexdigest(), "bytes": len(raw)}
     try:
@@ -201,8 +255,12 @@ def result_verification(root, conn, phase, result, data):
             or evidence["artifact"]["path"] == path or unit != evidence["unit"]
             or abs(number - _decimal(evidence["observed"])) > tolerance):
             raise Error("Independent reproduction requires a matching verified result and distinct operator and artifact")
+        if corpus.artifact_freshness(root, evidence["artifact"]) != "current":
+            raise Error("Prior result artifact is unavailable or its recorded hash changed")
         outcome = "independently-reproduced"
     return {"state": outcome, "runner": runner, "reviewer": reviewer, "artifact": artifact,
+            "artifact_reference": result["artifact"], "implementation_check": "scoped-tracked-files" if paths
+            else "tracked-worktree",
             "expected": str(expected), "observed": str(number), "tolerance": str(tolerance),
             "unit": unit, "reproduces": previous, "commit": recipe["commit"], "at": now(),
             "execution": "operator-reported", "numerical_check": "artifact value and tolerance"}

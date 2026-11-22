@@ -7,6 +7,7 @@ from aek import knowledge, research, scholarly, workflow
 from aek import research_corpus as corpus
 from aek import scientific_records as science
 from aek.core import MODES, Error, Store, get, identifier, now, put, records, required
+from aek.scientific_evidence import EvidenceReview
 from aek.workspace import digest
 
 LIMITS = {
@@ -103,10 +104,14 @@ def search(root, cfg, conn, phase, args, selected):
             matches.append({"id": key, "kind": "source", "title": row["title"], "reference": row["reference"],
                             "abstract": metadata.get("abstract", "")[:420], "citation_state": science.required_status(conn, row)})
     if not (args.author or args.year or args.document or args.source):
+        review = EvidenceReview(root, conn, phase["id"])
         for row in research.phase_items(conn, phase["id"]):
             if row["kind"] == "finding" and terms & set(knowledge.WORDS.findall(row["claim"].casefold())):
-                matches.append({"id": row["id"], "kind": "finding", "claim": row["claim"][:420],
-                                "basis": row["basis"], "evidence": row["evidence"]})
+                entry = {"id": row["id"], "kind": "finding", "claim": row["claim"][:420],
+                         "basis": row["basis"], "evidence": row["evidence"]}
+                if state := review.check(row):
+                    entry["evidence_freshness"] = state
+                matches.append(entry)
     memory_status = "not-requested"
     if args.memory and not any((args.source, args.author, args.year, args.document)):
         from aek.memory import LocalMemory
@@ -126,7 +131,8 @@ def search(root, cfg, conn, phase, args, selected):
         if args.document and not indexed:
             raise Error("Document is unavailable in this phase and source selection")
         excerpts, stale = corpus.match_passages(root, indexed, query, args.level)
-        matches.extend(excerpts)
+        matches.extend(row | {"source_citation_state": science.required_status(conn, sources[row["source"]])}
+                       for row in excerpts)
     result, cost = [], 0
     for match in matches:
         amount = knowledge.estimated_tokens(match) + 1
@@ -193,21 +199,33 @@ def implement(root, cfg, conn, phase, experiment, data, approval):
     return put(conn, "workflow", key, task | {"research": link, "research_approval": approval}, replace=True)
 
 
-def synthesize(conn, phase):
-    rows = research.phase_items(conn, phase["id"])
+def synthesize(root, conn, phase):
+    review = EvidenceReview(root, conn, phase["id"])
+    rows = [review.annotate(row) for row in research.phase_items(conn, phase["id"])]
+    selected = research.synthesis_references(phase)
+    states = {row["id"]: row["evidence_freshness"] for row in rows
+              if row["id"] in selected and "evidence_freshness" in row}
     result = {"phase": phase["id"], "stage": phase["stage"], "question": phase["questions"],
               "objective": phase["objective"], "plan": phase.get("research_plan"),
               "summary": phase.get("synthesis"), "limitations": phase.get("limitations"),
               "confidence": phase.get("confidence"), "evidence": phase.get("synthesis_evidence", []),
               "gaps": phase.get("research_gaps", []), "next_action": phase["next_action"],
-              "records": rows, "references": bibliography(conn, phase["id"], False)["sources"]}
+              "records": rows, "references": bibliography(conn, phase["id"], False)["sources"],
+              "evidence_freshness": states, "evidence_at_completion": phase.get("evidence_at_completion", {}),
+              "evidence_limitations": phase.get("evidence_limitations", {})}
     lines = [f"# {phase['objective']}", f"Stage {phase['stage']}", "", *phase["questions"]]
     if result["summary"]:
+        for key, state in states.items():
+            if state["state"] == "historical-only":
+                limitation = result["evidence_limitations"].get(key, "Review or replace the affected evidence.")
+                lines.append(f"- Historical evidence only ({key}). {limitation}")
         lines.extend(["", result["summary"], "", result["limitations"], f"Confidence {result['confidence']}"])
     for row in rows:
         if row["kind"] == "finding":
             linked = ", ".join(row["evidence"])
-            lines.append(f"- {row['claim']} ({row['basis']}, {row['confidence']}). Evidence {linked}.")
+            state = row.get("evidence_freshness", {}).get("state")
+            label = "Historical evidence only. " if state == "historical-only" else ""
+            lines.append(f"- {label}{row['claim']} ({row['basis']}, {row['confidence']}). Evidence {linked}.")
     for gap in result["gaps"]:
         lines.append(f"- Research gap ({gap['basis']}). {gap['statement']}")
     for ref in result["references"]:
@@ -278,7 +296,9 @@ def run(root, cfg, args, data):
         if action == "search":
             return search(root, cfg, conn, phase, args, selected)
         if action == "evidence":
-            return corpus.locate(root, conn, phase_id, args.document, args.location)
+            located = corpus.locate(root, conn, phase_id, args.document, args.location)
+            source = research._item(conn, phase_id, located["source"], {"source"})
+            return located | {"source_citation_state": science.required_status(conn, source)}
         if action == "compare":
             return science.compare(conn, phase_id, data)
         if action == "citations":
@@ -290,7 +310,7 @@ def run(root, cfg, args, data):
         if action == "implement":
             return implement(root, cfg, conn, phase, args.key, data, token)
         if action == "synthesize":
-            return synthesize(conn, phase)
+            return synthesize(root, conn, phase)
         requested = min(5, selected["sources"]) if args.limit is None else args.limit
         limit = 1 if args.doi else scholarly.integer(requested, 1, selected["sources"], "Discovery result limit")
         request = scholarly.preview(cfg["project"]["id"], phase_id, phase.get("research_plan", {}).get("digest"),

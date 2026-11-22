@@ -70,6 +70,8 @@ Level 1 returns metadata and approved abstract snippets. Levels 2 and 3 return s
 
 A finding's optional `scientific` object records a claim `type`, `reviewed_by`, `conditions`, `assumptions` and `citations`. Each citation contains `document`, `location`, an exact short `excerpt` and `relation` (`supports` or `contradicts`). Include the cited source IDs in the existing finding `evidence` list. The CLI checks exact excerpt and version. The reviewer assesses support and limitations. Keep source-reported, theoretical, comparative, observed and independently reproduced claims distinct.
 
+`research show`, `search` and `synthesize` report `evidence_freshness` separately from the saved review. A missing or changed document, an invalidated citation, or a linked result whose recorded artifact changed can leave a finding as historical evidence only. Completing synthesis with that evidence requires a specific explanation in the `evidence_limitations` object, keyed by each affected evidence ID. You can also update the selection to cite current evidence. Completed syntheses preserve the evidence state at completion and show a warning if evidence becomes historical later.
+
 ## Compare, design and reproduce
 
 Use `aek research compare PHASE --data .aek/local/comparison.json` with `left` and `right`. Each side records source ID, reported `value`, `unit`, and `conditions` with dataset, hardware, baseline, protocol and metric. Missing or differing conditions suppress numeric comparison. Matching comparisons preserve original values and normalize recognized time units separately.
@@ -79,7 +81,10 @@ Add hypotheses using existing claim, prediction and falsifier fields. Optional `
 ```json
 {
   "commit": "FULL_GIT_COMMIT",
-  "configs": ["inputs.txt"],
+  "implementation": ["scan.py"],
+  "inputs": ["inputs.txt"],
+  "configs": ["settings.toml"],
+  "output_paths": ["results/scan.json"],
   "dataset": "git:FULL_GIT_COMMIT#inputs.txt",
   "runtime": "Python standard library",
   "hardware": "CPU",
@@ -92,9 +97,9 @@ Add hypotheses using existing claim, prediction and falsifier fields. Optional `
 }
 ```
 
-The manifest can also supply `variables`, `outputs`, `dependencies`, `repetitions`, `seeds` and a registered `environment` ID. Use `aek research implement PHASE EXPERIMENT --data .aek/local/handoff.json` to preview a task. The input names `task`, an already approved OpenSpec `change`, `criteria`, `reviewed_by` and optional environment `requirements`. Review the environment recommendation and approve the digest to create the existing AEK workflow. Use normal workspace and delegation approvals for actual execution.
+The manifest can also supply `variables`, `outputs`, `dependencies`, `repetitions`, `seeds` and a registered `environment` ID. Declare exact tracked implementation, configuration and input paths to limit the Git check to those files. If implementation paths are omitted, AEK checks tracked changes in the current worktree. Staged changes and files hidden by Git index flags fail the check. Unrelated untracked files are allowed. Exact `output_paths` may change and must be separate from the declared implementation, configuration and input paths. Use `aek research implement PHASE EXPERIMENT --data .aek/local/handoff.json` to preview a task. The input names `task`, an already approved OpenSpec `change`, `criteria`, `reviewed_by` and optional environment `requirements`. Review the environment recommendation and approve the digest to create the existing AEK workflow. Use normal workspace and delegation approvals for actual execution.
 
-A result with optional `verification` names `runner`, `reviewer` and `artifact_path` for a local JSON file containing `value` and `unit`. The numeric check uses planned acceptance, the exact commit and unchanged configuration hashes. Execution remains operator-reported. A `reproduces` result must use a distinct runner and artifact and match the earlier measured value under the same plan. An independently reproduced result depends on the operators' attestations.
+A new result with optional `verification` names `runner`, `reviewer` and `artifact_path` for a local JSON file containing `value` and `unit`. Its `artifact` reference must identify that file exactly, for example `aek:artifact/results/scan.json` for `artifact_path` of `results/scan.json`. The check compares the planned Git scope, recorded file hashes, numerical tolerance and unit. Execution remains operator-reported. A `reproduces` result needs a distinct runner and artifact, the same experiment, an unchanged prior artifact hash, and a measured value that agrees with the prior result. Existing records retain their stored provenance.
 
 Advance the phase through the existing evidence gates. When completing synthesis, use `research_gaps` to declare basis, explicit evidence and limitations. Use `aek research synthesize PHASE` for structured JSON and a Markdown representation. A preliminary or inferred gap remains scoped to its search. Approved Notion V2 synchronization uses the existing phase, source, experiment, decision, task and handoff types. Detailed local corpus content and scientific metadata stay in AEK. Existing publication previews, receipts and conflicts apply.
 

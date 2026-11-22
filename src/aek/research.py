@@ -112,11 +112,14 @@ def _without_review_time(row):
         item = {name: detail for name, detail in value[field].items() if name != "at"}
         if "review" in item:
             item["review"] = {name: detail for name, detail in item["review"].items() if name != "at"}
+        if "citations" in item:
+            item["citations"] = [{name: detail for name, detail in citation.items() if name != "source_status_at_review"}
+                                 for citation in item["citations"]]
         value[field] = item
     return value
 
 
-def advance(conn, key: str, data: dict) -> dict:
+def advance(conn, key: str, data: dict, *, root=None) -> dict:
     phase = required(conn, "phase", identifier(key))
     index = STAGES.index(phase["stage"])
     if phase["stage"] == "COMPLETE":
@@ -152,6 +155,7 @@ def advance(conn, key: str, data: dict) -> dict:
             from aek.scientific_records import gaps
 
             phase["research_gaps"] = gaps(conn, key, data["research_gaps"])
+        _check_synthesis_evidence(root, conn, phase, data)
     phase["next_action"] = line(data.get("next_action"), "Next action")
     phase["stage"] = STAGES[index + 1]
     phase["updated_at"] = now()
@@ -159,3 +163,28 @@ def advance(conn, key: str, data: dict) -> dict:
         {"from": STAGES[index], "to": phase["stage"], "at": phase["updated_at"], **details}
     )
     return put(conn, "phase", key, phase, replace=True)
+
+
+def synthesis_references(phase):
+    refs = dict.fromkeys(phase.get("synthesis_evidence", []))
+    refs.update(dict.fromkeys(key for gap in phase.get("research_gaps", []) for key in gap["evidence"]))
+    return refs
+
+
+def _check_synthesis_evidence(root, conn, phase, data):
+    from aek import scholarly
+    from aek.scientific_evidence import EvidenceReview
+
+    selected = synthesis_references(phase)
+    review = EvidenceReview(root, conn, phase["id"])
+    states = {key: state for key in selected if (state := review.check(review.record(key)))}
+    limitations = {key: scholarly.text(value, "evidence limitation", 500)
+                   for key, value in scholarly.fields(data.get("evidence_limitations", {}), selected,
+                                                       "evidence_limitations").items()}
+    unresolved = [key for key, state in states.items() if state["state"] == "historical-only" and key not in limitations]
+    if unresolved:
+        raise Error("Resolve historical evidence or supply evidence_limitations for: " + ", ".join(unresolved))
+    if states:
+        phase["evidence_at_completion"] = states
+    if limitations:
+        phase["evidence_limitations"] = limitations

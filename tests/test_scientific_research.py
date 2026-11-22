@@ -299,7 +299,7 @@ def test_phase_experiment_and_engineering_handoff(root, capsys):
     artifact = root / "result.json"
     artifact.write_text(json.dumps({"value": 11, "unit": "integer"}), encoding="utf-8")
     payload = {"experiment": "integer-scan", "observed": "See exact fixture artifact", "limitations": "CPU only",
-               "artifact": "git:" + commit, "verification": {
+               "artifact": "aek:artifact/result.json", "verification": {
                    "runner": "Fixture runner", "reviewer": "Fixture reviewer", "artifact_path": "result.json",
                }}
     assert "failed the stated tolerance" in run(root, capsys, "add", PHASE, "result", "result", data=payload, code=2)
@@ -308,7 +308,7 @@ def test_phase_experiment_and_engineering_handoff(root, capsys):
     assert checked["verification"]["state"] == "numerically-verified"
     repeated_path = root / "independent.json"
     repeated_path.write_text(json.dumps({"value": 10, "unit": "integer"}), encoding="utf-8")
-    repeated = payload | {"verification": payload["verification"] | {
+    repeated = payload | {"artifact": "aek:artifact/independent.json", "verification": payload["verification"] | {
         "artifact_path": "independent.json", "reproduces": "result",
     }}
     assert "distinct operator" in run(root, capsys, "add", PHASE, "result", "repeated", data=repeated, code=2)
@@ -323,6 +323,193 @@ def test_phase_experiment_and_engineering_handoff(root, capsys):
     result = run(root, capsys, "synthesize", PHASE)
     assert result["stage"] == "COMPLETE" and "Fixture sums agreed." in result["markdown"]
     assert result["gaps"][0]["basis"] == "preliminary"
+
+
+def ready_synthesis(root, capsys):
+    phase(root, capsys)
+    source(root, capsys, doi=DOI)
+    corpus(root, capsys)
+    recorded = finding(root, capsys)
+    run(root, capsys, "advance", PHASE, data={"next_action": "Review"})
+    run(root, capsys, "add", PHASE, "hypothesis", "scope", data={
+        "claim": "Adjacent access changes traffic", "prediction": "Grouped reads differ", "falsifier": "Traffic agrees",
+    })
+    run(root, capsys, "advance", PHASE, data={"next_action": "Plan the experiment"})
+    run(root, capsys, "advance", PHASE, data={"next_action": "Write synthesis",
+                                           "experiment_disposition": "Only literature was reviewed"})
+    return recorded
+
+
+@pytest.mark.parametrize("change", ["modified", "removed", "mismatch", "retracted"])
+def test_scientific_findings_keep_historical_review_and_gate_synthesis(root, capsys, change):
+    recorded = ready_synthesis(root, capsys)
+    if change == "modified":
+        (root / "paper.txt").write_text("The reviewed edition changed.", encoding="utf-8")
+    elif change == "removed":
+        (root / "paper.txt").unlink()
+    else:
+        with Store(root).transaction() as conn:
+            from aek.core import put
+
+            put(conn, scholarly.CHECK, f"{PHASE}/scan-source", {
+                "metadata": {"correction": "retracted" if change == "retracted" else "unknown"},
+                "state": "metadata-mismatch" if change == "mismatch" else "metadata-verified",
+            })
+    draft = {"synthesis": "The study reports contiguous access.", "limitations": "Only one study was reviewed.",
+             "confidence": "medium", "evidence": ["scan-claim"], "next_action": "Review"}
+    error = run(root, capsys, "advance", PHASE, data=draft, code=2)
+    assert "evidence_limitations" in error and "scan-claim" in error
+    search = run(root, capsys, "search", PHASE, "contiguous", "--level", "1")
+    retrieved, = [row for row in search["matches"] if row["kind"] == "finding"]
+    assert retrieved["evidence_freshness"]["state"] == "historical-only"
+    reason = {"modified": "document-changed", "removed": "document-unavailable",
+              "mismatch": "metadata-mismatch", "retracted": "retracted"}[change]
+    assert reason in [issue["reason"] for issue in retrieved["evidence_freshness"]["issues"]]
+    explanation = "Preserved as historical context after the reviewed evidence changed."
+    completed = run(root, capsys, "advance", PHASE,
+                    data=draft | {"evidence_limitations": {"scan-claim": explanation}})
+    assert completed["stage"] == "COMPLETE"
+    summary = run(root, capsys, "synthesize", PHASE)
+    assert "Historical evidence only" in summary["markdown"] and explanation in summary["markdown"]
+    reviewed, = [row for row in summary["records"] if row["id"] == "scan-claim"]
+    assert reviewed["scientific"] == recorded["scientific"]
+    assert reviewed["evidence_freshness"]["state"] == "historical-only"
+    with Store(root).transaction(write=False) as conn:
+        saved, = [row for row in records(conn, "research") if row["id"] == "scan-claim"]
+    assert saved == recorded
+
+
+def test_completed_synthesis_warns_when_evidence_later_becomes_historical(root, capsys):
+    stored = ready_synthesis(root, capsys)
+    fresh = run(root, capsys, "show", PHASE)
+    record, = [row for row in fresh["records"] if row["id"] == "scan-claim"]
+    assert record["evidence_freshness"]["state"] == "current"
+    done = run(root, capsys, "advance", PHASE, data={"synthesis": "The excerpt reports contiguous access.",
+        "limitations": "One study", "confidence": "medium", "evidence": ["scan-claim"], "next_action": "Review"})
+    assert done["evidence_at_completion"]["scan-claim"]["state"] == "current"
+    (root / "paper.txt").unlink()
+    summary = run(root, capsys, "synthesize", PHASE)
+    assert summary["evidence_at_completion"] == done["evidence_at_completion"]
+    assert summary["evidence_freshness"]["scan-claim"]["state"] == "historical-only"
+    assert "Historical evidence only" in summary["markdown"]
+    record, = [row for row in summary["records"] if row["id"] == "scan-claim"]
+    assert record["scientific"] == stored["scientific"]
+
+
+@pytest.fixture
+def experiment_fixture(root, capsys):
+    phase(root, capsys)
+    source(root, capsys, doi=DOI)
+    run(root, capsys, "advance", PHASE, data={"next_action": "Prepare experiment"})
+    run(root, capsys, "add", PHASE, "hypothesis", "same-value", data={
+        "claim": "The result equals ten", "prediction": "The recorded result is ten", "falsifier": "A mismatch",
+    })
+    git(root, "init")
+    git(root, "config", "user.email", "fixture@example.test")
+    git(root, "config", "user.name", "Fixture")
+    git(root, "config", "commit.gpgsign", "false")
+    for path, content in {"compute.py": "print(10)", "config.txt": "value=10", "input.txt": "10",
+                          "unrelated.txt": "notes", "result.json": "{}"}.items():
+        (root / path).write_text(content, encoding="utf-8")
+    git(root, "add", "compute.py", "config.txt", "input.txt", "unrelated.txt", "result.json")
+    git(root, "commit", "-m", "Pin implementation and inputs")
+    commit = git(root, "rev-parse", "HEAD")
+    plan = {"hypothesis": "same-value", "method": "Run compute.py", "baseline": "Integer reference",
+            "metric": "Exact integer", "configuration": "Fixture inputs", "stop_condition": "One repetition",
+            "reproducibility": {
+                "commit": commit, "implementation": ["compute.py"], "configs": ["config.txt"],
+                "inputs": ["input.txt"], "dataset": f"git:{commit}#input.txt", "runtime": "Python",
+                "hardware": "CPU", "commands": ["python compute.py"], "verification_commands": ["inspect artifact"],
+                "output_paths": ["result.json", "previous.json", "repeat.json"],
+                "nondeterminism": "None", "acceptance": "Equals ten", "failure": "Mismatch",
+                "numeric": {"expected": 10, "tolerance": 0, "unit": "integer"},
+            }}
+    return plan
+
+
+def numeric_result(path, **changes):
+    return {"experiment": "scoped", "observed": "Ten", "limitations": "Fixture only",
+            "artifact": f"aek:artifact/{path}", "verification": {
+                "runner": "Fixture runner", "reviewer": "Fixture reviewer", "artifact_path": path, **changes,
+            }}
+
+
+@pytest.mark.parametrize("path", ["compute.py", "config.txt", "input.txt"])
+def test_verification_rejects_scoped_changes_at_same_head(root, capsys, experiment_fixture, path):
+    recipe = experiment_fixture["reproducibility"]
+    run(root, capsys, "add", PHASE, "experiment", "scoped", data=experiment_fixture)
+    (root / path).write_text("Unexpected change", encoding="utf-8")
+    (root / "result.json").write_text('{"value":10,"unit":"integer"}', encoding="utf-8")
+    assert git(root, "rev-parse", "HEAD") == recipe["commit"]
+    assert "tracked experiment" in run(root, capsys, "add", PHASE, "result", "result",
+        data=numeric_result("result.json"), code=2)
+    assert "tracked experiment" in run(root, capsys, "add", PHASE, "experiment", "dirty-plan",
+        data=experiment_fixture, code=2)
+
+
+def test_verification_rejects_index_flags_hiding_changes(root, capsys, experiment_fixture):
+    run(root, capsys, "add", PHASE, "experiment", "scoped", data=experiment_fixture)
+    git(root, "update-index", "--assume-unchanged", "compute.py")
+    (root / "compute.py").write_text("print(20)", encoding="utf-8")
+    (root / "result.json").write_text('{"value":10,"unit":"integer"}', encoding="utf-8")
+    assert "Git hides tracked experiment" in run(root, capsys, "add", PHASE, "result", "result",
+        data=numeric_result("result.json"), code=2)
+
+
+@pytest.mark.parametrize("change", ["modified", "removed"])
+def test_independent_reproduction_rechecks_prior_artifact(root, capsys, experiment_fixture, change):
+    recipe = experiment_fixture["reproducibility"]
+    experiment_fixture["reproducibility"] = {key: value for key, value in recipe.items()
+                                            if key not in {"implementation", "inputs", "output_paths"}}
+    run(root, capsys, "add", PHASE, "experiment", "scoped", data=experiment_fixture)
+    data = '{"value":10,"unit":"integer"}'
+    original = root / "previous.json"
+    original.write_text(data, encoding="utf-8")
+    prior = run(root, capsys, "add", PHASE, "result", "original", data=numeric_result("previous.json"))
+    if change == "modified":
+        original.write_text(data + " ", encoding="utf-8")
+    else:
+        original.unlink()
+    (root / "repeat.json").write_text(data, encoding="utf-8")
+    error = run(root, capsys, "add", PHASE, "result", "repeated", code=2,
+                data=numeric_result("repeat.json", runner="Other runner", reproduces="original"))
+    assert "Prior result artifact" in error
+    with Store(root).transaction(write=False) as conn:
+        original_row, = [row for row in records(conn, "research") if row["id"] == "original"]
+    assert original_row == prior
+
+
+def test_default_manifest_checks_tracked_changes_and_artifact_reference(root, capsys, experiment_fixture):
+    recipe = experiment_fixture["reproducibility"]
+    experiment_fixture["reproducibility"] = {key: value for key, value in recipe.items()
+                                            if key not in {"implementation", "inputs", "output_paths"}}
+    run(root, capsys, "add", PHASE, "experiment", "scoped", data=experiment_fixture)
+    (root / "compute.py").write_text("print(20)", encoding="utf-8")
+    (root / "untracked.json").write_text('{"value":10,"unit":"integer"}', encoding="utf-8")
+    assert "tracked experiment" in run(root, capsys, "add", PHASE, "result", "result",
+        data=numeric_result("untracked.json"), code=2)
+    git(root, "restore", "--", "compute.py")
+    wrong = numeric_result("untracked.json") | {"artifact": "git:" + recipe["commit"]}
+    assert "artifact reference" in run(root, capsys, "add", PHASE, "result", "result", data=wrong, code=2)
+    result = run(root, capsys, "add", PHASE, "result", "result", data=numeric_result("untracked.json"))
+    assert result["verification"]["state"] == "numerically-verified"
+
+
+@pytest.mark.parametrize("scoped", [True, False], ids=["declared-scope", "default-tracked-scope"])
+def test_declared_output_can_change_and_numeric_reference_must_match(root, capsys, experiment_fixture, scoped):
+    if not scoped:
+        experiment_fixture["reproducibility"].pop("implementation")
+    run(root, capsys, "add", PHASE, "experiment", "scoped", data=experiment_fixture)
+    unrelated = "unrelated.txt" if scoped else "notes.txt"
+    (root / unrelated).write_text("Unrelated change outside experiment scope", encoding="utf-8")
+    (root / "result.json").write_text('{"value":10,"unit":"integer"}', encoding="utf-8")
+    payload = numeric_result("result.json")
+    bad = payload | {"artifact": "aek:artifact/some-other.json"}
+    assert "artifact reference" in run(root, capsys, "add", PHASE, "result", "result", data=bad, code=2)
+    result = run(root, capsys, "add", PHASE, "result", "result", data=payload)
+    assert result["verification"]["execution"] == "operator-reported"
+    assert result["verification"]["artifact"]["path"] == "result.json"
+    assert result["verification"]["state"] == "numerically-verified"
 
 
 def test_comparative_retrieval_fixture(root, capsys):

@@ -386,12 +386,15 @@ def _state_command(args, root, cfg):
             if action == "new-phase":
                 return research.new_phase(conn, args.key, data)
             if action == "advance":
-                return research.advance(conn, args.key, data)
+                return research.advance(conn, args.key, data, root=root)
             if action == "add":
                 return research.add_item(conn, args.phase, args.kind, args.key, data, root=root, cfg=cfg)
             if action == "show":
                 phase = required(conn, "phase", identifier(args.key))
-                return phase | {"records": research.phase_items(conn, args.key)}
+                from aek.scientific_evidence import EvidenceReview
+
+                review = EvidenceReview(root, conn, args.key)
+                return phase | {"records": [review.annotate(row) for row in research.phase_items(conn, args.key)]}
             return records(conn, "phase")
         if name == "usage":
             return knowledge.usage(conn, args.key, data) if action == "record" else knowledge.usage_report(conn)

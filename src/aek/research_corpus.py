@@ -144,15 +144,25 @@ def _warnings(value):
     return value
 
 
-def current(root, document):
+def artifact_freshness(root, recorded, maximum=MAX_EXTRACT):
+    if root is None:
+        return "unavailable"
     try:
-        extracted = artifact(root, document["extract"]["path"])
-        if extracted != document["extract"]:
-            return False
-        original = document.get("original_pdf")
-        return not original or artifact(root, original["path"], MAX_PDF) == original
+        observed = artifact(root, recorded["path"], maximum)
     except (Error, OSError):
-        return False
+        return "unavailable"
+    return "current" if observed == recorded else "changed"
+
+
+def document_freshness(root, document):
+    state = artifact_freshness(root, document["extract"])
+    if state == "current" and document.get("original_pdf"):
+        state = artifact_freshness(root, document["original_pdf"], MAX_PDF)
+    return state
+
+
+def current(root, document):
+    return document_freshness(root, document) == "current"
 
 
 def metadata(row):

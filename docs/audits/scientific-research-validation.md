@@ -73,3 +73,22 @@ The published package adds no dependency. Reviewed PDF extracts were tested with
 | `aek openspec check scientific-research` and `openspec validate scientific-research --strict` | Passed with OpenSpec 2.1.1 | Shared specification validated on Windows |
 
 Both suites skipped the two opt-in Graphify and Serena live cases. Windows also skipped two symlink tests under the process's permissions. Ubuntu exercised those tests and built both artifacts, with the same existing uv invocation advisory. The Ubuntu environment has no native OpenSpec runtime. Regular CI uses no research credentials, GPU, native agent, external model or live Notion service.
+
+## Final evidence-integrity hardening for PR #8
+
+The hardening started at `eec533e2fd4081be2cf4fe08fb96a08fc80fbf09`. The original CLI completed synthesis after an approved extract changed or disappeared and after supporting citation metadata became mismatched or retracted. With the existing manifest shape, verification also accepted changed implementation under the same HEAD and accepted reproductions after the prior numeric artifact was edited or deleted.
+
+- Scientific search, phase display and synthesis now compute current evidence status separately from saved reviews, source references, excerpts and hashes. The checks cover approved document bytes and locations, publication and citation status, and linked result evidence. New completion requires resolution or a per-record limitation for historical-only evidence. A completed synthesis retains its completion snapshot and flags affected evidence when displayed later.
+- Planning and numeric verification check staged and working-tree changes in the declared tracked scope. With no declared implementation scope, they check tracked worktree changes. Exact declared output paths can change. The tests exercised dirty implementation, configuration and inputs with unchanged HEAD, Git index flags, tracked output changes and edits outside an explicitly scoped experiment.
+- The numeric artifact reference must name the file actually checked. Reproduction compares the prior file against its recorded hash before accepting the new result. Legacy records and saved reviews remain readable. The audit separates operator-reported execution from AEK's Git, hash, unit and tolerance checks.
+- The original public pilot and comparative measurements remain documented above. The hardening used local fixtures and made zero research-runtime, model, embedding or live Notion calls.
+
+| Final hardening check | Windows, CPython 3.14.7 | Ubuntu/WSL, CPython 3.12.3 |
+|---|---|---|
+| `uv run --locked --offline --no-sync pytest -q -ra --tb=short` | 155 passed, 4 skipped | 157 passed, 2 skipped |
+| `uv run --locked --offline --no-sync ruff check` | Passed | Passed |
+| `uv run --locked --offline --no-sync aek eval run` | 6 passed | 6 passed |
+| `uv build --offline` | Wheel and source distribution built | Wheel and source distribution built |
+| `aek openspec check scientific-research` and `openspec validate scientific-research --strict` | Passed with OpenSpec 2.1.1 | Shared specification validated through Windows |
+
+The full run included 14 new regression cases. Both hosts skipped the opt-in Graphify and Serena checks. Windows also skipped two symlink tests under the process's permissions. Ubuntu exercised both symlink tests and built both artifacts with the existing uv invocation advisory.
