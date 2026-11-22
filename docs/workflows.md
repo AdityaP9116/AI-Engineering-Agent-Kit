@@ -50,3 +50,7 @@ Use an approved parent plan, check execution eligibility and shared resources, a
 ## Extending project skills
 
 Search the existing library before creating or importing a skill. Add evaluation evidence and an exact installation approval under the parent engineering workflow. [Skill lifecycle](skill-management.md).
+
+## Resuming with session memory
+
+Start with the project snapshot, workflow and validated knowledge. In projects with approved memory, use `aek memory context` to recover relevant episodes and `aek memory resume` for a prior session. Check historical failures against the current revision and preserve the existing re-diagnosis gate. Record the actual outcome at session close. [Session memory](session-memory.md).

@@ -38,3 +38,7 @@ The [Phase 3 audit](audits/environment-coordination-validation.md) records separ
 ## Skill management verification
 
 The [Phase 4 audit](audits/skill-management-validation.md) separates Windows and Ubuntu native discovery, provider fixtures, and optional upstream integration results.
+
+## Session memory verification
+
+The local memory CLI and generated skills support independent native Windows and Ubuntu checkouts. The Phase 5 audit separates native-host source review, provider fixtures, real cross-OS portable transfer, and live runtime prerequisites. [Phase 5 audit](audits/session-memory-validation.md).
