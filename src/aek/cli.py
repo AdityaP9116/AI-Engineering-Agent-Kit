@@ -213,11 +213,12 @@ def parser() -> argparse.ArgumentParser:
 
     intelligence.add_parser(commands)
     _commands(commands.add_parser("eval")).add_parser("run")
-    from aek import skills
+    from aek import memory_cli, skills
     from aek.coordination import add_parsers
 
     add_parsers(commands)
     skills.add_parsers(commands)
+    memory_cli.add_parsers(commands, _data)
     return cli
 
 
@@ -354,12 +355,17 @@ def _state_command(args, root, cfg):
         raise Error("Cross-project retrieval requires focused context level 2")
     related = _related(args.related, root) if name == "context" and action == "brief" else ()
     read_only = action in {"show", "list", "report", "brief"}
+    if name == "workflow" and action == "step":
+        from aek.memory import capture_workflow
+
+        with store.transaction() as conn:
+            result = workflow.advance(conn, root, args.key, args.event, data)
+        capture = capture_workflow(root, cfg, store, args.event, result)
+        return result | {"memory_capture": capture} if capture else result
     with store.transaction(write=not read_only) as conn:
         if name == "workflow":
             if action == "start":
                 return workflow.create(conn, args.key, args.objective, args.criterion, data, args.change)
-            if action == "step":
-                return workflow.advance(conn, root, args.key, args.event, data)
             return required(conn, "workflow", identifier(args.key))
         if name == "openspec":
             return workflow.approve_plan(conn, root, args.change, args.approved_by)
@@ -412,6 +418,15 @@ def run(args):
     if name == "context" and args.action == "original":
         return knowledge.original(root, args.file, args.start, args.limit)
     cfg = settings(root)
+    if name == "memory":
+        from aek import memory_cli
+        from aek.memory_records import check_input_path
+
+        def memory_data(selected):
+            check_input_path(root, args.data, selected)
+            return document(root, args.data)
+
+        return memory_cli.run(root, cfg, args, memory_data)
     if name == "skills":
         from aek import skills
 
@@ -466,6 +481,6 @@ def main(argv=None) -> int:
     print(json.dumps(result, indent=2, ensure_ascii=True))
     if isinstance(result, dict) and (result.get("valid") is False or result.get("passed") is False):
         return 1
-    if isinstance(result, dict) and "files" in result and "conflict" in result["files"].values():
+    if isinstance(result, dict) and isinstance(result.get("files"), dict) and "conflict" in result["files"].values():
         return 1
     return 0

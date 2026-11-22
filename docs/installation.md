@@ -56,3 +56,7 @@ Use the same AEK project ID in native clones on Windows and Ubuntu. Discover eac
 ## Managed skill extensions
 
 Preview an exact provider-local installation with aek skills. Obtain approval for the preview digest and verify native discovery independently after installation. [Skill installation](skill-management.md#install-update-and-roll-back).
+
+## Optional session memory
+
+The local adapter needs only the installed AEK CLI and Git. It is disabled by default. Initialize separate native checkouts on Windows and Ubuntu, show the project policy with `aek memory status`, and approve only the desired capture scope. A portable import uses JSON reviewed in the receiving checkout. [Setup and privacy controls](session-memory.md#enable-and-capture).

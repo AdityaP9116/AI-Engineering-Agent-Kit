@@ -31,3 +31,7 @@ The CLI never executes commands taken from evidence, and generated skills inheri
 ## Skill management
 
 The skill registry separates canonical definitions, source revisions, approval manifests, installation receipts and native verification. Portable installs use the existing private Store and provider paths. [Design and CLI](skill-management.md).
+
+## Session memory
+
+Host working context stays in the native agent. Project memory adds approved episodic capture and reviewed portable imports in the existing Store. The layered context builder loads validated AEK records before bounded historical references. Evidence moves to validated knowledge through an explicit promotion, and Notion V2 maintains its separate authorization. [Session memory design and CLI](session-memory.md).
