@@ -22,6 +22,7 @@ Supply an existing directory. `aek init`, `aek install`, and `aek new-project` u
 
 | Capability | Interface | Implementation |
 |---|---|---|
+| Central management | `aek config`, `aek projects`, `aek upgrade` | User defaults, checkout references, approved adapter updates and recovery |
 | Engineering workflow | `aek workflow` | Transactional states, approval fingerprints, diagnostic retry gates, criterion-by-criterion verification, review, handoff |
 | Project profiles | `aek profile list` | Five domain profiles and a general profile, with Codex and Claude adapters generated from one skill library |
 | Routing and usage | `aek models`, `aek usage` | Capability routing, native handoff arguments, opt-in paid API requests, observed counters |
@@ -55,6 +56,7 @@ The demo uses a temporary directory and a simulated kernel task. The evaluation 
 ## Configuration and guides
 
 - [Installation, Windows and WSL setup, and conflict recovery](docs/installation.md)
+- [Central configuration, project registration, and safe upgrades](docs/central-management.md)
 - [Engineering workflow, OpenSpec, and research](docs/workflows.md)
 - [Notion Knowledge System V2 setup, sync and recovery](docs/notion-v2.md)
 - [Legacy Notion portfolios and OAuth setup](docs/notion.md)

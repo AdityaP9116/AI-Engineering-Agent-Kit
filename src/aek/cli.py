@@ -67,10 +67,13 @@ def _data(parser, *, required=False):
 
 
 def parser() -> argparse.ArgumentParser:
+    from aek import management_cli, project_upgrade
+
     cli = argparse.ArgumentParser(prog="aek", description="Engineering and research workflow toolkit")
+    cli.add_argument("--version", action="version", version=f"AEK {project_upgrade.release()}")
     cli.add_argument("--root", type=Path, default=Path.cwd(), help="Project directory (default: cwd)")
     commands = cli.add_subparsers(dest="command", required=True)
-    commands.add_parser("doctor", help="Check host compatibility")
+    doctor_parser = commands.add_parser("doctor", help="Check host compatibility")
     commands.add_parser("validate", help="Verify generated files and registration")
     init = commands.add_parser(
         "init", aliases=["install", "new-project"], help="Apply or inspect a project installation"
@@ -90,6 +93,7 @@ def parser() -> argparse.ArgumentParser:
     target.add_argument("--notion-parent")
     init.add_argument("--approve-write", action="store_true")
     init.add_argument("--registry-directory", type=Path)
+    management_cli.add_parsers(commands, doctor_parser, init)
 
     _commands(commands.add_parser("profile")).add_parser("list")
     models = _commands(commands.add_parser("models"))
@@ -251,7 +255,10 @@ def _registry(root, directory, project):
         return put(conn, "project", project, entry | {"registered_at": now()}, replace=True)
 
 
-def _init(args, root):
+def _init(args):
+    from aek import environment_registry, management_cli
+
+    root = environment_registry.safe_path(args.root.absolute())
     if args.notion_link:
         notion.page_id(args.notion_link)
     if args.notion_parent:
@@ -260,7 +267,7 @@ def _init(args, root):
             raise Error("Notion portfolio creation requires --approve-write")
     if args.registry_directory is not None and not args.registry_directory.is_dir():
         raise Error("Registry directory must already exist")
-    result = installation.init(root, **{
+    result = management_cli.initialize(args, root, {
         name: getattr(args, name) for name in (
             "key", "name", "profile", "mode", "providers", "notion_mcp",
             "github_url", "owner", "dry_run", "show_file",
@@ -268,7 +275,7 @@ def _init(args, root):
     })
     if args.show_file is not None:
         return result
-    if args.dry_run:
+    if result["dry_run"]:
         if args.notion_link or args.notion_parent:
             result["notion"] = "Would link or create the selected portfolio"
         return result
@@ -405,15 +412,22 @@ def _state_command(args, root, cfg):
 
 
 def run(args):
-    name, root = args.command, args.root.resolve()
+    from aek import management_cli
+
+    name = args.command
+    if name in management_cli.COMMANDS or (name == "doctor" and args.global_status):
+        return management_cli.run(args)
+    if name in {"init", "install", "new-project"}:
+        return _init(args)
+    root = args.root.resolve()
     if name == "doctor":
+        if args.inspect:
+            raise Error("Use --global to inspect a selected checkout")
         return doctor(root)
     if name == "notion" and args.action == "schema":
         return notion_v2.info()
     if name == "validate":
         return installation.validate(root)
-    if name in {"init", "install", "new-project"}:
-        return _init(args, root)
     if name == "profile":
         return {"default_mode": "balanced", "modes": MODES, "profiles": PROFILES}
     if name == "eval":

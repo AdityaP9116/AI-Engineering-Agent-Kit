@@ -43,3 +43,7 @@ The existing research phase owns its approved plan and typed findings, hypothese
 ## Context selection
 
 The context CLI selects an intent and delegates source questions to the existing intelligence router. Local logs, documentation, scientific evidence and episodic history keep their existing scope and trust checks. A single budget applies to the returned orientation and selected evidence. Receipts retain fingerprints and bounded local expansion references. [Context optimization](context-optimization.md).
+
+## Central management
+
+The user home stores declarative preferences and bounded checkout references. Project schema 1 settings remain local. The installer owns canonical templates and atomic file publication. A project-local inventory and journal bind adapter changes to hashes, preserve customizations and support recovery and rollback. Existing skill and environment records remain the authority for their roles. [Central management](central-management.md).

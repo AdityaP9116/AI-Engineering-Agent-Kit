@@ -181,8 +181,8 @@ def settings(root: Path) -> dict:
 
 
 class Store:
-    def __init__(self, root: Path, *, create: bool = False):
-        self.path = project_path(root, f"{LOCAL}/state.sqlite3")
+    def __init__(self, root: Path, *, create: bool = False, location: str = f"{LOCAL}/state.sqlite3"):
+        self.path = project_path(root, location)
         if create:
             self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
             with self.transaction() as conn:
