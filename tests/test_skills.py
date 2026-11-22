@@ -1,6 +1,8 @@
 import json
+import os
 import platform
 import subprocess
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -10,7 +12,7 @@ from aek import installation
 from aek import skill_content as content
 from aek import skill_registry as registry
 from aek.cli import main
-from aek.core import Error, Store, get, settings
+from aek.core import Error, Store, get, now, put, settings
 
 NAME = "spectral-calibration"
 KEY = "spectral"
@@ -53,7 +55,7 @@ def source(root, path=f"staging/{NAME}", body="Check spectral calibration agains
     return path
 
 
-def prepared(root, capsys, path=None, *, provider="codex", action="install", metadata=None):
+def prepared(root, capsys, path=None, *, provider="codex", action="install", metadata=None, environment=None):
     folder = path or source(root)
     args = ["--data", datafile(root, "inspection", metadata)] if metadata else []
     reviewed = run(root, capsys, "inspect", KEY, "--source", folder, *args)
@@ -61,11 +63,13 @@ def prepared(root, capsys, path=None, *, provider="codex", action="install", met
                  "--data", datafile(root, "cases", {"cases": CASES}))
     assert checks["passed"] and checks["provider_input_tokens"] is None
     assert checks["behavioral_verification"] == "unverified"
-    return reviewed, operation(root, capsys, action, reviewed["id"], provider)
+    return reviewed, operation(root, capsys, action, reviewed["id"], provider, environment=environment)
 
 
-def operation(root, capsys, action, selected=None, provider="codex"):
+def operation(root, capsys, action, selected=None, provider="codex", *, environment=None):
     select = ["--revision", selected] if selected else []
+    if environment:
+        select.extend(["--environment", environment])
     preview = run(root, capsys, action, KEY, "--provider", provider, *select)
     approval = run(root, capsys, "approve", KEY, "--action", action, "--provider", provider, *select,
                    "--approve", preview["digest"], "--approved-by", "Fixture owner")
@@ -74,7 +78,8 @@ def operation(root, capsys, action, selected=None, provider="codex"):
 
 
 def install(root, capsys, action, preview, provider="codex"):
-    return run(root, capsys, action, KEY, "--provider", provider, "--approve", preview["digest"])
+    scope = ["--environment", preview["environment"]] if preview["environment"] else []
+    return run(root, capsys, action, KEY, "--provider", provider, "--approve", preview["digest"], *scope)
 
 
 @pytest.mark.parametrize("header", [
@@ -294,6 +299,189 @@ def test_exact_git_pin_reads_only_reviewed_blobs(project, tmp_path, capsys):
 def test_case_conflicting_bundle_paths_are_rejected():
     with pytest.raises(Error, match="case-conflicting"):
         content._bounded({"references/A.md": b"a", "References/B.md": b"b"})
+
+
+def skill_environment(root, key="local", *, os_name=None, kind=None, checkout=None, stale=False):
+    os_name = os_name or platform.system().lower()
+    kind = kind or env.active_kind()
+    checkout = checkout or str(root)
+    payload = {
+        "schema": 1, "id": key, "provenance": "local-probe", "os": os_name, "kind": kind,
+        "resource_group": "fixture", "verified_at": (
+            (datetime.now(UTC) - timedelta(days=8)).isoformat() if stale else now()
+        ),
+        "repository": {"project": "skill-fixture", "path": checkout, "git_common": checkout, "revision": None,
+                       "identity": None, "storage": "native", "read": True, "write": True},
+        "tools": {host: {"state": "callable", "path": None, "version": "1.0", "reason": None}
+                  for host in registry.PROVIDERS},
+        "gpus": [], "credentials": {}, "integrations": {},
+    }
+    with Store(root).transaction() as conn:
+        return env.register(conn, "skill-fixture", key, payload, observed=True, replace=True)
+
+
+def find_skill(root, capsys, provider="codex", environment=None):
+    args = ["--environment", environment] if environment else []
+    result = run(root, capsys, "find", "spectral calibration", "--provider", provider, *args)
+    return {group["tier"]: [row for row in group["matches"] if row.get("id") == KEY] for group in result["groups"]}
+
+
+def native_note(root, capsys, revision, environment="local", state="discoverable"):
+    data = {"provider": "codex", "environment": environment, "state": state,
+            "revision": revision, "evidence": "Fixture native host observation"}
+    return run(root, capsys, "verify", KEY, "--data", datafile(root, "native-note", data))
+
+
+def test_windows_receipt_does_not_imply_ubuntu_availability(project, capsys, monkeypatch):
+    original = registry.host_slot
+
+    def windows_slot(os_name=None, kind=None):
+        return "windows-native" if os_name is None else original(os_name, kind)
+
+    monkeypatch.setattr(registry, "host_slot", windows_slot)
+    first, preview = prepared(project, capsys)
+    install(project, capsys, "install", preview)
+    skill_environment(project, "ubuntu", os_name="linux", kind="wsl", checkout="/fixture/other-checkout")
+    groups = find_skill(project, capsys, environment="ubuntu")
+    assert groups["approved-managed"] == []
+    candidate = groups["unreviewed"][0]
+    assert candidate["revision"] == first["id"] and candidate["compatibility"]["state"] == "eligible"
+    result = candidate["availability"]["codex"]
+    assert result["installation"] == "unverified" and result["integrity"] == "unverified"
+    monkeypatch.setattr(registry, "host_slot", lambda: "linux-wsl")
+    ubuntu_local = find_skill(project, capsys)
+    assert ubuntu_local["approved-managed"] == []
+    assert ubuntu_local["unreviewed"][0]["availability"]["codex"]["installation"] == "not-installed"
+
+
+def test_managed_availability_is_provider_specific(project, capsys):
+    skill_environment(project)
+    _, preview = prepared(project, capsys, environment="local")
+    before = find_skill(project, capsys, environment="local")["approved-managed"][0]["availability"]["codex"]
+    assert before["approval"] == "approved" and before["installation"] == "not-installed"
+    install(project, capsys, "install", preview)
+    codex = find_skill(project, capsys, environment="local")["approved-managed"][0]["availability"]["codex"]
+    assert codex["installation"] == "installed" and codex["integrity"] == "matches-receipt"
+    assert codex["approval"] == "none" and codex["behavioral_verification"] == "unverified"
+    claude = find_skill(project, capsys, "claude", environment="local")
+    assert claude["approved-managed"] == []
+    assert claude["unreviewed"][0]["availability"]["claude"]["installation"] == "not-installed"
+
+    skill_environment(project, "separate")
+    scoped = run(project, capsys, "status", KEY, "--provider", "codex", "--environment", "separate")
+    assert scoped["revisions"][0]["availability"]["codex"]["installation"] == "unverified"
+
+
+def test_native_observation_requires_current_file_integrity(project, capsys, monkeypatch):
+    skill_environment(project)
+    item, preview = prepared(project, capsys)
+    receipt = install(project, capsys, "install", preview)
+    native_note(project, capsys, item["id"])
+    active = find_skill(project, capsys, environment="local")["approved-managed"][0]["availability"]["codex"]
+    assert active["native_discovery"] == "discoverable"
+    assert active["native_discovery_provenance"] == "operator-attested native observation"
+    path = project / receipt["target"] / "SKILL.md"
+    original, stamp = path.read_bytes(), path.stat().st_mtime_ns
+    path.write_bytes(original + b"\nCustom instructions.\n")
+    groups = find_skill(project, capsys, environment="local")
+    assert groups["approved-managed"] == []
+    changed = groups["unreviewed"][0]["availability"]["codex"]
+    assert changed["integrity"] == "drifted" and changed["native_discovery"] == "unverified"
+    observation = run(project, capsys, "status", KEY)["native_observations"][0]
+    assert not observation["current"] and observation["state"] == "discoverable"
+    path.write_bytes(original)
+    os.utime(path, ns=(stamp, stamp + 2_000_000_000))
+    restored = find_skill(project, capsys, environment="local")["approved-managed"][0]["availability"]["codex"]
+    assert restored["integrity"] == "matches-receipt" and restored["native_discovery"] == "unverified"
+    earlier = (datetime.now(UTC) - timedelta(minutes=1)).isoformat()
+    monkeypatch.setattr(registry, "now", lambda: earlier)
+    native_note(project, capsys, item["id"])
+    native_note(project, capsys, item["id"], state="blocked")
+    latest = find_skill(project, capsys, environment="local")["approved-managed"][0]["availability"]["codex"]
+    assert latest["native_discovery"] == "blocked"
+
+    expired = (datetime.now(UTC) - timedelta(days=8)).isoformat()
+    monkeypatch.setattr(registry, "now", lambda: expired)
+    native_note(project, capsys, item["id"])
+    availability = find_skill(project, capsys, environment="local")["approved-managed"][0]["availability"]["codex"]
+    assert availability["native_discovery"] == "unverified"
+
+
+def test_native_observation_history_survives_update_rollback_and_disable(project, capsys):
+    skill_environment(project)
+    original, preview = prepared(project, capsys)
+    install(project, capsys, "install", preview)
+    native_note(project, capsys, original["id"])
+    update_source = source(project, body="Second version.")
+    updated, update = prepared(project, capsys, path=update_source, action="update")
+    scoped_update = operation(project, capsys, "update", updated["id"], environment="local")
+    install(project, capsys, "update", update)
+    status = run(project, capsys, "status", KEY, "--provider", "codex", "--environment", "local")
+    assert next(op for op in status["operations"] if op["id"] == scoped_update["digest"])["state"] == "approved"
+    current_rev = next(rev for rev in status["revisions"] if rev["id"] == updated["id"])
+    assert current_rev["availability"]["codex"]["approval"] == "invalidated"
+    row = find_skill(project, capsys, environment="local")["approved-managed"][0]["availability"]["codex"]
+    assert row["native_discovery"] == "unverified"
+    native_note(project, capsys, updated["id"])
+
+    install(project, capsys, "rollback", operation(project, capsys, "rollback", original["id"]))
+    rolled_back = find_skill(project, capsys, environment="local")["approved-managed"][0]
+    assert rolled_back["revision"] == original["id"]
+    assert rolled_back["availability"]["codex"]["native_discovery"] == "unverified"
+    native_note(project, capsys, original["id"])
+    before = run(project, capsys, "status", KEY)["native_observations"]
+    assert len(before) == 3 and sum(note["current"] for note in before) == 1
+    install(project, capsys, "disable", operation(project, capsys, "disable"))
+    observations = run(project, capsys, "status", KEY)["native_observations"]
+    assert len(observations) == 3 and not any(note["current"] for note in observations)
+    assert find_skill(project, capsys, environment="local")["approved-managed"] == []
+
+
+def test_stale_approval_and_unverified_environment_are_not_promoted(project, capsys):
+    source_dir = source(project)
+    _, preview = prepared(project, capsys, path=source_dir)
+    source(project, body="Source edited after approval.")
+    row = find_skill(project, capsys)["unreviewed"][0]["availability"]["codex"]
+    assert row["approval"] == "invalidated"
+    assert find_skill(project, capsys)["approved-managed"] == []
+    assert run(project, capsys, "catalog")["approved_candidates"] == []
+    source(project)
+    install(project, capsys, "install", preview)
+    skill_environment(project, stale=True)
+    for label in ("local", "missing"):
+        groups = find_skill(project, capsys, environment=label)
+        assert groups["approved-managed"] == []
+        assert groups["unreviewed"][0]["availability"]["codex"]["installation"] == "unverified"
+
+
+def test_missing_install_receipt_evidence_and_legacy_native_note_fall_back(project, capsys, monkeypatch):
+    from aek import skill_install
+    skill_environment(project)
+    item, preview = prepared(project, capsys)
+    installed = install(project, capsys, "install", preview)
+    with Store(project).transaction() as conn:
+        put(conn, registry.OBSERVATION, f"{KEY}/codex/local", {
+            "skill": KEY, "provider": "codex", "environment": "local", "revision": item["id"],
+            "state": "discoverable", "at": now(),
+        })
+    state = run(project, capsys, "status", KEY)["native_observations"][0]
+    assert not state["current"]
+    native_note(project, capsys, item["id"])
+
+    def denied(*args):
+        raise PermissionError("Private fixture path")
+
+    with monkeypatch.context() as isolated:
+        isolated.setattr(skill_install, "_installed_stamp", denied)
+        unreadable = find_skill(project, capsys, environment="local")
+        assert not unreadable["approved-managed"]
+        assert unreadable["unreviewed"][0]["availability"]["codex"]["native_discovery"] == "unverified"
+    with Store(project).transaction() as conn:
+        put(conn, registry.INSTALL, installed["id"],
+            installed | {"operation": "f" * 64, "revision": "a" * 64}, replace=True)
+    groups = find_skill(project, capsys, environment="local")
+    assert groups["approved-managed"] == []
+    assert groups["unreviewed"][0]["availability"]["codex"]["installation"] == "unverified"
 
 
 def test_behavioral_outcomes_require_separate_evidence(project, capsys):

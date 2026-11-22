@@ -263,33 +263,29 @@ def relevance(task, item):
     return len(strong) * 2 + len(match - strong)
 
 
-def find(conn, task, *, provider=None, environment=None, external=None, public=None):
+def find(root, cfg, conn, task, *, provider=None, environment=None, external=None, public=None):
+    from aek.skill_install import Availability
+
     task = _text(task, "skill search task", 400)
+    availability = Availability(root, cfg, conn, provider=provider, environment=environment)
     catalog = list(canonical())
     managed, native, candidates = [], [], []
-    installations = records(conn, INSTALL)
-    approvals = records(conn, OPERATION)
     for item in records(conn, KIND):
         if item["latest"]:
-            approved_versions = {
-                row["revision"] for row in installations
-                if row["skill"] == item["id"] and row["state"] == "installed"
-                and (not provider or row["provider"] == provider)
-            } | {
-                row["manifest"]["revision"] for row in approvals
-                if row["skill"] == item["id"] and row["state"] == "approved"
-                and (not provider or row["manifest"]["provider"] == provider)
-                and row["manifest"]["action"] != "disable"
-            }
-            for release in sorted(approved_versions | {item["latest"]}):
+            for release in availability.releases(item):
                 rev = revision(conn, item["id"], release)
                 row = item | {key: rev[key] for key in (
                     "description", "activation", "providers", "environments", "instruction_bytes",
                     "profiles", "tools", "integrations"
                 )}
-                row |= {"revision": release, "state": rev["state"]}
-                tier = managed if release in approved_versions and rev["state"] != "rejected" else candidates
-                tier.append(row)
+                if not relevance(task, row):
+                    continue
+                evidence = availability.for_revision(rev)
+                row |= {"revision": release, "state": rev["state"], "availability": evidence}
+                if availability.current(evidence) and rev["state"] != "rejected":
+                    managed.append(row)
+                elif release == item["latest"]:
+                    candidates.append(row)
         elif item["source_type"] in {"native", "plugin"}:
             native.append(item)
         else:
@@ -326,7 +322,9 @@ def compatibility(conn, item, provider=None, environment=None):
         return {"state": "blocked", "missing": [f"Supported provider {provider}"]}
     if not environment:
         return {"state": "unverified", "missing": ["A registered environment observation"]}
-    target = required(conn, env.KIND, identifier(environment))
+    target = get(conn, env.KIND, identifier(environment))
+    if target is None:
+        return {"state": "unverified", "missing": ["A registered environment observation"]}
     allowed = item.get("environments", env.OS)
     if target["os"] not in allowed and target["kind"] not in allowed:
         return {"state": "blocked", "missing": ["Supported operating environment"]}
@@ -451,31 +449,51 @@ def record_trial(conn, item, data):
     return put(conn, TRIAL, key, evidence | {"id": key, "recorded_at": now()})
 
 
-def note(conn, key, data):
+def latest_observations(conn):
+    latest = {}
+    for note in records(conn, OBSERVATION):
+        scope = note["skill"], note["provider"], note["environment"]
+        prior = latest.get(scope)
+        if prior is None or (note.get("sequence", 0), note["at"]) > (prior.get("sequence", 0), prior["at"]):
+            latest[scope] = note
+    return latest
+
+
+def note(root, cfg, conn, key, data):
+    from aek.skill_install import Availability
+
     item = required(conn, KIND, identity(key))
     if set(data) - {"provider", "environment", "state", "evidence", "revision"}:
         raise Error("Unknown native observation field")
     provider, host = data.get("provider"), identifier(data.get("environment"))
     if provider not in PROVIDERS:
         raise Error("Use codex or claude for the native host")
-    target = required(conn, env.KIND, host)
+    required(conn, env.KIND, host)
     state = data.get("state")
     if state not in {"configured", "discoverable", "callable", "blocked"}:
         raise Error("Invalid native skill observation state")
-    selected = data.get("revision")
+    selected, binding = data.get("revision"), {}
     if item["latest"]:
-        rev = revision(conn, key, selected)
-        selected = rev["id"]
-        install_key = f"{provider}/{host_slot(target['os'], target['kind'])}/{key}"
-        managed = get(conn, INSTALL, install_key)
-        if not managed or managed["revision"] != selected:
-            raise Error("Verify the managed install for this provider and environment first")
-    elif selected is not None:
-        selected = _text(selected, "observed native revision")
+        availability = Availability(root, cfg, conn, provider=provider, environment=host)
+        observations = availability.observations
+        receipt, problem, stamp = availability.installation(key, provider)
+        if problem or not receipt or not stamp:
+            raise Error("Verify matching installed files in this provider and environment before recording native evidence")
+        if selected is not None and selected != receipt["revision"]:
+            raise Error("Native evidence must name the currently installed revision")
+        selected = receipt["revision"]
+        binding = {"installation_operation": receipt["operation"], "file_stamp": stamp}
+    else:
+        observations = latest_observations(conn)
+        if selected is not None:
+            selected = _text(selected, "observed native revision")
+    prior = observations.get((key, provider, host))
     value = {"skill": key, "provider": provider, "environment": host, "state": state, "at": now(),
+             "sequence": (prior or {}).get("sequence", 0) + 1,
              "revision": selected, "evidence": _text(data.get("evidence"), "native evidence", 500),
-             "provenance": "operator-attested native observation"}
-    return put(conn, OBSERVATION, f"{key}/{provider}/{host}", value, replace=True)
+             "provenance": "operator-attested native observation", **binding}
+    event = content.digest(value)
+    return put(conn, OBSERVATION, f"{key}/{provider}/{host}/{event}", value | {"id": event})
 
 
 def host_slot(os_name=None, kind=None):

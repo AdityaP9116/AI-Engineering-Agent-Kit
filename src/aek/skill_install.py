@@ -10,7 +10,7 @@ from aek import environment_registry as env
 from aek import installation
 from aek import skill_content as content
 from aek import skill_registry as registry
-from aek.core import Error, get, now, project_path, put, records, required
+from aek.core import Error, get, identifier, now, project_path, put, records, required
 
 PROVIDER_PATHS = {"codex": ".agents/skills", "claude": ".claude/skills"}
 ACTIONS = ("install", "update", "rollback", "disable")
@@ -293,3 +293,173 @@ def health(root, receipt):
     except (Error, OSError):
         return "drifted"
     return "matches-receipt" if exists == (receipt["state"] == "installed") else "drifted"
+
+
+def _installed_stamp(root, receipt):
+    def stamps():
+        values = {}
+        for name in receipt["files"]:
+            info = project_path(root, f"{receipt['target']}/{name}").stat()
+            values[name] = [info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns]
+        return content.digest(values)
+
+    before = stamps()
+    _verified(root, receipt["target"], receipt["files"])
+    if before != stamps():
+        raise Error("Installed files changed during inspection")
+    return before
+
+
+class Availability:
+    """Read project-local receipts without conflating recorded and current evidence."""
+
+    def __init__(self, root, cfg, conn, *, provider=None, environment=None):
+        self.root, self.cfg, self.conn = root, cfg, conn
+        self.host = registry.host_slot()
+        self.providers = (provider,) if provider else tuple(cfg["project"]["providers"])
+        self.environment = identifier(environment) if environment is not None else None
+        target = get(conn, env.KIND, self.environment) if self.environment else None
+        repo = target.get("repository", {}) if target else {}
+        self.local = self.environment is None or bool(
+            target and env.fresh(target) and registry.host_slot(target["os"], target["kind"]) == self.host
+            and repo.get("project") == cfg["project"]["id"] and Path(repo.get("path", "")) == root
+        )
+        self.operations = {operation["id"]: operation for operation in records(conn, registry.OPERATION)}
+        self.installations = {receipt["id"]: receipt for receipt in records(conn, registry.INSTALL)}
+        self.pending = {op["manifest"]["target"] for op in self.operations.values() if op["state"] == "pending"}
+        self.observations = registry.latest_observations(conn)
+        self._inspected = {}
+
+    def _scoped(self, manifest, provider):
+        return (
+            self.local and manifest["project"] == self.cfg["project"]["id"]
+            and manifest["checkout"] == str(self.root) and manifest["provider"] == provider
+            and manifest["host"] == self.host
+            and (self.environment is None or manifest["environment"] in {None, self.environment})
+        )
+
+    def _requests(self, key, provider):
+        return (
+            op for op in self.operations.values()
+            if op["skill"] == key and op["state"] == "approved" and op["manifest"]["action"] != "disable"
+            and self._scoped(op["manifest"], provider)
+        )
+
+    def releases(self, skill):
+        key, latest = skill["id"], skill["latest"]
+        versions = {latest}
+        if self.local:
+            for provider in self.providers:
+                receipt = self.installations.get(f"{provider}/{self.host}/{key}")
+                if receipt and receipt["state"] == "installed":
+                    versions.add(receipt["revision"])
+                versions.update(op["manifest"]["revision"] for op in self._requests(key, provider))
+        return sorted(version for version in versions if version == latest
+                      or get(self.conn, registry.REVISION, f"{key}/{version}"))
+
+    def installation(self, key, provider):
+        index = f"{provider}/{self.host}/{key}"
+        if index not in self._inspected:
+            self._inspected[index] = self._inspect(self.installations.get(index), key, provider)
+        return self._inspected[index]
+
+    def _inspect(self, receipt, key, provider):
+        if not self.local or provider not in self.cfg["project"]["providers"]:
+            return receipt, "unverified", None
+        if receipt is None:
+            return None, None, None
+        operation = self.operations.get(receipt["operation"])
+        if not operation or operation["state"] != "complete":
+            return receipt, "unverified", None
+        manifest = operation["manifest"]
+        item = get(self.conn, registry.REVISION, f"{key}/{receipt['revision']}")
+        if (
+            not item or not self._scoped(manifest, provider)
+            or operation["id"] != content.digest({name: value for name, value in manifest.items() if name != "digest"})
+            or manifest["digest"] != operation["id"]
+            or receipt["provider"] != provider or receipt["host"] != self.host
+            or receipt["skill"] != key or manifest["skill"] != key or manifest["revision"] != receipt["revision"]
+            or manifest["target"] != receipt["target"] or manifest["inventory"] != receipt["files"]
+            or manifest["scope"] != "project"
+            or receipt["state"] != ("disabled" if manifest["action"] == "disable" else "installed")
+            or receipt["target"] != f"{PROVIDER_PATHS[provider]}/{item['name']}"
+            or (receipt["state"] == "installed" and item["files"] != receipt["files"])
+        ):
+            return receipt, "unverified", None
+        if receipt["target"] in self.pending:
+            return receipt, "pending", None
+        try:
+            stamp = _installed_stamp(self.root, receipt) if receipt["state"] == "installed" else None
+            if stamp is None and health(self.root, receipt) != "matches-receipt":
+                return receipt, "drifted", None
+        except (Error, OSError):
+            return receipt, "drifted", None
+        return receipt, None, stamp
+
+    def native_current(self, note):
+        if (
+            not self.environment or note["environment"] != self.environment
+            or note != self.observations.get((note["skill"], note["provider"], self.environment))
+            or not env.fresh({"verified_at": note["at"]})
+        ):
+            return False
+        receipt, problem, stamp = self.installation(note["skill"], note["provider"])
+        if (
+            not receipt or problem or not stamp or note["revision"] != receipt["revision"]
+            or note.get("installation_operation") != receipt["operation"] or note.get("file_stamp") != stamp
+        ):
+            return False
+        item = get(self.conn, registry.REVISION, f"{note['skill']}/{receipt['revision']}")
+        return item is not None and item["state"] != "rejected"
+
+    def _approval(self, item, provider):
+        if not self.local:
+            return "unverified"
+        state = "none"
+        for op in self._requests(item["skill"], provider):
+            manifest = op["manifest"]
+            if manifest["revision"] != item["id"]:
+                continue
+            state = "invalidated"
+            if manifest["target"] in self.pending:
+                continue
+            try:
+                current = preview(self.root, self.cfg, self.conn, item["skill"], provider, manifest["action"],
+                                  item["id"], manifest["environment"])
+            except (Error, OSError):
+                continue
+            if op["id"] == current["digest"] and manifest == current:
+                return "approved"
+        return state
+
+    def for_revision(self, item):
+        evidence = {}
+        for provider in self.providers:
+            receipt, problem, _ = self.installation(item["skill"], provider)
+            state, integrity = "not-installed", "unverified"
+            if not self.local or problem == "unverified":
+                state = "unverified"
+            elif receipt and receipt["revision"] == item["id"]:
+                if problem == "drifted":
+                    state, integrity = "recorded", "drifted"
+                elif problem == "pending":
+                    state = "pending"
+                else:
+                    state, integrity = receipt["state"], "matches-receipt"
+            note = self.observations.get((item["skill"], provider, self.environment))
+            current_note = note and state == "installed" and self.native_current(note)
+            evidence[provider] = {
+                "environment": self.environment, "host": self.host if self.local else None,
+                "approval": self._approval(item, provider), "installation": state, "integrity": integrity,
+                "native_discovery": note["state"] if current_note else "unverified",
+                "native_discovery_provenance": note["provenance"] if current_note else None,
+                "behavioral_verification": "unverified",
+            }
+        return evidence
+
+    @staticmethod
+    def current(evidence):
+        return any(
+            row["approval"] == "approved" or (row["installation"] == "installed" and row["integrity"] == "matches-receipt")
+            for row in evidence.values()
+        )

@@ -27,7 +27,9 @@ def add_parsers(commands):
 
     item("list")
     item("catalog")
-    item("status", key=True)
+    status = item("status", key=True)
+    status.add_argument("--provider", choices=registry.PROVIDERS)
+    status.add_argument("--environment")
     item("compare", key=True, selection=True).add_argument("--previous", required=True)
     item("doctor")
     finder = item("find")
@@ -70,56 +72,72 @@ def _external(root, name):
         raise Error("Discovery output must be UTF-8 text") from None
 
 
-def _status(root, conn, key):
+def _status(root, cfg, conn, key, *, provider=None, environment=None):
     item = get(conn, registry.KIND, key)
     if item is None:
         for row in registry.canonical():
             if row["id"] == key:
                 return row
         raise Error("Unknown skill")
+    view = install.Availability(root, cfg, conn, provider=provider, environment=environment)
     revisions = [r for r in records(conn, registry.REVISION) if r["skill"] == key]
-    receipts = [r | {"integrity": install.health(root, r)}
-                for r in records(conn, registry.INSTALL) if r["skill"] == key]
-    observations = [r for r in records(conn, registry.OBSERVATION) if r["skill"] == key]
-    operations = [r for r in records(conn, registry.OPERATION) if r["skill"] == key]
+    receipts, observations = [], []
+    operations = [op for op in view.operations.values() if op["skill"] == key]
+    for receipt in view.installations.values():
+        if receipt["skill"] != key:
+            continue
+        integrity = "unverified"
+        if receipt["provider"] in view.providers:
+            inspected, problem, _ = view.installation(key, receipt["provider"])
+            if receipt == inspected and not problem:
+                integrity = "matches-receipt"
+            elif receipt == inspected and problem == "drifted":
+                integrity = "drifted"
+        receipts.append(receipt | {"integrity": integrity})
+    views = {environment: view}
+    for note in records(conn, registry.OBSERVATION):
+        if note["skill"] != key:
+            continue
+        requested = environment or note["environment"]
+        if requested not in views:
+            views[requested] = install.Availability(root, cfg, conn, provider=provider, environment=requested)
+        current = note["provider"] in view.providers and views[requested].native_current(note)
+        observations.append(note | {"current": current})
     for row in revisions:
-        current = [receipt for receipt in receipts if receipt["revision"] == row["id"]]
-        previous = [receipt for receipt in receipts if row["id"] in receipt["history"]]
-        pending = [op for op in operations if op["manifest"]["revision"] == row["id"] and op["state"] == "pending"]
-        approvals = [op for op in operations if op["manifest"]["revision"] == row["id"] and op["state"] == "approved"]
+        evidence = view.for_revision(row)
+        row["availability"] = evidence
+        states = {value["installation"] for value in evidence.values()}
         lifecycle = row["state"]
         if lifecycle != "rejected":
-            if any(rc["state"] == "installed" for rc in current):
-                lifecycle = "installed"
-            elif current:
-                lifecycle = "disabled"
-            elif pending:
-                lifecycle = "pending"
-            elif approvals:
-                lifecycle = "approved"
-            elif previous:
-                lifecycle = "superseded"
+            lifecycle = next((state for state in ("installed", "disabled", "pending") if state in states), lifecycle)
+            if lifecycle == row["state"]:
+                if install.Availability.current(evidence):
+                    lifecycle = "approved"
+                elif any(row["id"] != r["revision"] and row["id"] in r["history"] for r in receipts):
+                    lifecycle = "superseded"
         row["lifecycle"] = lifecycle
     trials = [r for r in records(conn, registry.TRIAL) if r["skill"] == key]
     return item | {"revisions": revisions, "installations": receipts, "native_observations": observations,
                    "operations": operations, "behavioral_trials": trials}
 
 
-def _catalog(conn):
-    approved = {(row["skill"], row["manifest"]["revision"]) for row in records(conn, registry.OPERATION)
-                if row["state"] in {"approved", "complete"} and row["manifest"]["action"] != "disable"}
+def _catalog(root, cfg, conn):
+    view = install.Availability(root, cfg, conn)
     contents = []
-    for key, version in sorted(approved):
-        rev = registry.revision(conn, key, version)
-        if rev["state"] == "rejected":
+    for item in records(conn, registry.KIND):
+        if not item["latest"]:
             continue
-        contents.append({
-            "id": key, "name": rev["name"], "description": rev["description"], "source_type": rev["source_type"],
-            "upstream": rev.get("upstream"), "source_commit": rev["source"].get("commit"),
-            "bundle": rev["bundle"], "license": rev["license"], "providers": rev["providers"],
-            "environments": rev["environments"], "profiles": rev["profiles"], "tools": rev["tools"],
-            "integrations": rev["integrations"],
-        })
+        for version in view.releases(item):
+            rev = registry.revision(conn, item["id"], version)
+            if rev["state"] == "rejected" or not view.current(view.for_revision(rev)):
+                continue
+            contents.append({
+                "id": item["id"], "name": rev["name"], "description": rev["description"], "source_type": rev["source_type"],
+                "upstream": rev.get("upstream"), "source_commit": rev["source"].get("commit"),
+                "bundle": rev["bundle"], "license": rev["license"], "providers": rev["providers"],
+                "environments": rev["environments"], "profiles": rev["profiles"], "tools": rev["tools"],
+                "integrations": rev["integrations"],
+            })
     return {"schema": 1, "approved_candidates": contents, "use": "Reinspect and approve in the receiving project"}
 
 
@@ -143,13 +161,13 @@ def run(root, cfg, args, data):
         if action == "list":
             return {"canonical": list(registry.canonical()), "registered": records(conn, registry.KIND)}
         if action == "catalog":
-            return _catalog(conn)
+            return _catalog(root, cfg, conn)
         if action == "find":
-            return registry.find(conn, args.task, provider=args.provider, environment=args.environment,
+            return registry.find(root, cfg, conn, args.task, provider=args.provider, environment=args.environment,
                                  external=_external(root, args.external_result), public=args.public_query)
         key = identifier(args.key)
         if action == "status":
-            return _status(root, conn, key)
+            return _status(root, cfg, conn, key, provider=args.provider, environment=args.environment)
         if action == "register":
             return registry.register(conn, key, data)
         if action == "inspect":
@@ -160,18 +178,7 @@ def run(root, cfg, args, data):
             return install.approve(root, cfg, conn, key, args.provider, args.operation,
                                    args.revision, args.environment, args.approve, args.approved_by)
         if action == "verify":
-            item = required(conn, registry.KIND, key)
-            if item["latest"]:
-                if data.get("provider") not in registry.PROVIDERS:
-                    raise Error("Select codex or claude for native verification")
-                target = required(conn, env.KIND, identifier(data.get("environment")))
-                slot = registry.host_slot(target["os"], target["kind"])
-                if slot != registry.host_slot() or Path(target.get("repository", {}).get("path", "")) != root:
-                    raise Error("Record native verification from its local OS and checkout")
-                receipt = required(conn, registry.INSTALL, f"{data['provider']}/{slot}/{key}")
-                if receipt["state"] != "installed" or install.health(root, receipt) != "matches-receipt":
-                    raise Error("Installed files differ from the approved receipt")
-            return registry.note(conn, key, data)
+            return registry.note(root, cfg, conn, key, data)
         item = registry.revision(conn, key, args.revision)
         if action == "compare":
             return install.compare(root, registry.revision(conn, key, args.previous), item)

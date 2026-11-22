@@ -53,3 +53,22 @@ The standard suites skip the two upstream codebase-intelligence opt-in tests. Wi
 Run `uv run --locked ruff check`, `uv run --locked pytest -q -ra`, `uv run --locked aek eval run`, `uv build`, and `openspec validate skill-management --strict`. The focused `tests/test_skills.py` suite captures hostile metadata and paths, source pinning, publisher identity, installation approvals, scope, recovery and verification. The [skill guide](../skill-management.md) contains the supported staging, discovery, comparison, approval and verification commands.
 
 For native Claude checks, install the supported host in the relevant OS and sign in there. User-level or plugin installation remains subject to native approval. Run the pinned portable sample first and verify native discovery and any approved comparative model runs in a fresh disposable project. For broader SkillEvaluator checks, follow upstream's scanner and live-tier prerequisites. The Vercel search and NVIDIA advisory checks were run in the Windows test environment. Ubuntu native verification used the same reviewed Git bytes and its own Codex executable.
+
+## Final hardening for PR #6
+
+The hardening pass began at `937854a778909ddaef87d1d2ee46f93cfd2f3887` on `skill-management`. Regression fixtures exercised the actual AEK CLI with private stores and real files in disposable projects. They supplied controlled environment and native observations so the same cases could run offline on Windows and Ubuntu.
+
+- Discovery keeps compatibility, actionable approval, installation, file integrity, native discovery and behavioral verification distinct. Windows receipts do not satisfy Ubuntu queries. A Codex receipt does not satisfy Claude Code queries. A receipt bound to a named environment cannot verify an install for another label. Unknown or stale environment observations, unreadable files, and missing receipt evidence return without promoting the managed candidate.
+- Approval evidence is evaluated against the current preview. The fixtures cover source edits and an unused approval superseded by another completed operation. Completed approvals stay in history. Catalog exports require an actionable approval or verified local installation.
+- The native discovery tests cover local edits, restoring approved bytes after an edit, updating, rolling back to a previously observed revision, disabling, and expiry. Prior and legacy observations remain visible with `current: false` when they cannot verify the active installation. An initial Ubuntu run caught a clock-ordering failure. The regression now records observations with identical and backward timestamps and checks that recording order determines the latest observation.
+- Native observations in these regressions are operator-attested fixtures. The native host results above remain the earlier live checks. This pass made no model API calls.
+
+| Hardening check | Windows, CPython 3.14.7 | Ubuntu/WSL, CPython 3.12.3 |
+|---|---|---|
+| `uv run --locked --offline --no-sync pytest -q -ra --tb=short` | 116 passed, 4 skipped | 118 passed, 2 skipped |
+| `uv run --locked --offline --no-sync ruff check` | Passed | Passed |
+| `uv run --locked --offline --no-sync aek eval run` | 6 passed | 6 passed |
+| `uv build --offline` | Wheel and source distribution built | Wheel and source distribution built |
+| `aek openspec check skill-management` and `openspec validate skill-management --strict` | Passed with OpenSpec 2.1.1 | Shared specification validated through Windows |
+
+Both suites skipped the opt-in Graphify and Serena cases. Windows also skipped two tests because the process lacked symlink creation permissions. Ubuntu covered both symlink cases. The Ubuntu build reported the existing advisory warning about the invoking uv version and produced both artifacts. Ubuntu has no native Node.js or OpenSpec executable.
