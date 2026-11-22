@@ -69,3 +69,7 @@ MIT licensed. Upstream integrations are installed separately.
 ## Environment coordination
 
 Use aek environments, aek delegate and aek workspace for verified host recommendations and isolated, manually approved assignments. [Setup and commands](docs/environment-coordination.md).
+
+## Skill management
+
+Use aek skills to search existing capabilities and review, evaluate, install or roll back explicitly approved skills. [Skill management guide](docs/skill-management.md).

@@ -52,3 +52,7 @@ Use a dedicated private directory and initialize the project with `--registry-di
 ## Environment coordination
 
 Use the same AEK project ID in native clones on Windows and Ubuntu. Discover each host from its own shell and keep runtime dependencies separate. See [registration and setup](environment-coordination.md).
+
+## Managed skill extensions
+
+Preview an exact provider-local installation with aek skills. Obtain approval for the preview digest and verify native discovery independently after installation. [Skill installation](skill-management.md#install-update-and-roll-back).

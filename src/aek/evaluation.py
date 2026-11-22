@@ -5,10 +5,11 @@ from __future__ import annotations
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from time import perf_counter
 from uuid import UUID
 
 from aek import installation, knowledge, notion, research, routing, workflow
-from aek.core import Error, Store, settings
+from aek.core import Error, Store, require_public_text, settings
 
 
 def _start(conn, root):
@@ -172,6 +173,45 @@ def premium(root, store):
     return {
         "passed": choice["model"] == "fixture-standard" and choice["blocked_model"] == "fixture-premium",
         "route": choice, "tool_calls": 0,
+    }
+
+
+def skill_selection(candidate, canonical, cases, relevance):
+    """Compare deterministic metadata selection with and without a candidate."""
+    if not isinstance(cases, list) or not 2 <= len(cases) <= 20:
+        raise Error("Provide two to twenty comparable skill evaluation cases")
+    goals, checked = set(), []
+    started = perf_counter()
+    for case in cases:
+        if not isinstance(case, dict) or set(case) != {"task", "expected_activate"}:
+            raise Error("Each case requires a task and expected_activate")
+        prompt, expected = case["task"], case["expected_activate"]
+        if not isinstance(prompt, str) or not 1 <= len(prompt.strip()) <= 400 or type(expected) is not bool:
+            raise Error("Skill evaluation requires a bounded task and boolean activation expectation")
+        require_public_text(prompt, "Skill evaluation task")
+        goals.add(expected)
+        baseline = min(canonical, key=lambda row: (-relevance(prompt, row), row["id"]), default=None)
+        baseline_score = relevance(prompt, baseline) if baseline else 0
+        selected = relevance(prompt, candidate)
+        activates = selected > baseline_score and selected >= 2
+        baseline_bytes = baseline["instruction_bytes"] if baseline_score >= 2 else 0
+        with_skill = candidate["instruction_bytes"] if activates else baseline_bytes
+        checked.append({
+            "task": prompt, "expected_activate": expected, "matched": activates,
+            "passed": expected == activates, "without_candidate": baseline["id"] if baseline_score >= 2 else None,
+            "without_selected_bytes": baseline_bytes, "with_selected_bytes": with_skill,
+            "estimated_context_tokens_without": (baseline_bytes + 3) // 4,
+            "estimated_context_tokens_with": (with_skill + 3) // 4,
+        })
+    if goals != {True, False}:
+        raise Error("Include both activation and non-activation cases")
+    return {
+        "passed": candidate["installable"] and all(row["passed"] for row in checked),
+        "provenance": "deterministic metadata selection and static inspection",
+        "behavioral_verification": "unverified",
+        "cases": checked, "static_findings": len(candidate["findings"]),
+        "selection_tool_calls": 0, "selection_elapsed_ms": round((perf_counter() - started) * 1000, 3),
+        "provider_input_tokens": None,
     }
 
 
