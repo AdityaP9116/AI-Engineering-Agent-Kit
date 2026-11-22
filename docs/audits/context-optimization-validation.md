@@ -27,7 +27,7 @@ AEK's intelligence router still owns native search, Graphify, Serena and registe
 | Claude Code | Generated provider fixture passed. Native launcher and authentication unavailable. | Generated provider fixture passed. Native launcher and authentication unavailable. |
 | Context Mode runtime | Blocked. Available Node is 24.11.0. The pin requires 24.15.0 or newer. A separate isolated setup needs approval. | Blocked. Requires native Node 24.15.0 or newer and an approved disposable host setup. |
 | Context7 API and native MCP | API key unavailable. A live public lookup needs a reviewed request and process-local credential. A native MCP run also needs an independently approved host configuration. | Same prerequisite. The standard MCP package additionally needs native Node 20.18.1 or newer. |
-| Repomix runtime | Available Node meets the minimum. The isolated installation was pending approval during validation. | Native Node 22 or newer and approved isolated installation required. |
+| Repomix runtime | Approved disposable Repomix 1.19.0 comparison completed with Node 24.11.0. See the results below. | Native Node 22 or newer and approved isolated installation required. |
 
 The Codex test called `skills/list` in two disposable configurations. Both reported the exact canonical skill bytes with SHA-256 `171fff6977334062b3c0b9262f0d7d8f1288bca2b42af326534cbd46091f6b94`. The app server logged a temporary PATH helper warning on both hosts and still completed discovery. No model-driven activation was tested.
 
@@ -47,9 +47,33 @@ Baseline A is the existing AEK retrieval command. B is the unified context layer
 | Documentation | B read the installed AEK 0.3.0 distribution in a live local lookup and recovered a matching entry from the installation guide, marked operator-reported for the local document's version. The offline fixture labeled a 1.0.0 guide mismatched against installed 2.0.0. The approved Context7 response fixture served 2.1.0 for 2.0.0 and was labeled mismatch. A version-pinned canonical URL fixture was labeled exact. Context7 authentication, the wire response and live service retrieval remain unverified. |
 | Scientific and historical retrieval | The existing scientific phase still shows its original finding after the source is removed. Focused selection excludes the stale claim and passage, and reports the missing document. A deleted memory observation could no longer be selected within an existing receipt. |
 | Cross-environment handoff | The explicit native package returned the requested source file with SHA-256 and Git status, and the diff fixture returned the exact changed implementation. Git-ignored files, private file names, link traversal and out-of-budget packages were rejected. |
-| Context Mode and Repomix comparison | Context Mode source and policy review plus native AEK measurements were feasible. Repomix's file scope and output contract were compared through source review. Repomix packing was not executed. |
+| Context Mode and Repomix comparison | Context Mode remains a source and policy review. The approved Windows Repomix run selected the same two files as AEK, removed a trailing newline from each, and retained the synthetic credential-like sample in its broader run. See the separate results below. |
 
 In the log fixture, A's serialized summary estimates 136 tokens. B's five evidence items and orientation used 3,976 bytes and an estimated 995 tokens. The raw log is approximately 4,416 tokens by the same byte heuristic before framing. B's extra metadata preserves provenance and allows checked expansion. The first B lookup missed the offset cache and the second hit with identical evidence. One final Ubuntu fixture measured 51.9 ms cold and 18.0 ms warm. Timings are one sample and include local file validation. The cache avoids recomputing offsets but still reads the original file to verify the hash. There were zero external lookups. Provider-reported tokens, actual host context consumption, remote indexing resource use and CPU/RSS for the optional runtimes were unmeasured.
+
+## Approved Windows Repomix comparison
+
+The follow-up used AEK commit `07a90ee9646afa2937e941576272f305ac040e1d`, Node 24.11.0 and npm 11.8.0. The isolated npm install used `--save-exact --ignore-scripts --no-audit --no-fund`. The lockfile verified Repomix 1.19.0 against the registry integrity `sha512-MzzbJjbZ4OmcBDzMFNM41FxtMxQANsEcjnOpJB9X4fYJZVxuU70t3v8rRXwOqSTj9629ZOQqi9k7zEsBCPElSA==`. Both packers ran locally on a synthetic Git checkout. The test ran zero model calls and used no remote clone or sharing operation. [Pinned npm metadata](https://registry.npmjs.org/repomix/1.19.0).
+
+For the exact-path run, both tools selected `src/driver.py` and `src/kernel.py`. AEK returned all 108 source bytes and the corresponding SHA-256 hashes. Repomix returned 106 source bytes. Both excerpts matched after restoring one final LF per file.
+
+| File | Original and AEK SHA-256 | Repomix excerpt SHA-256 |
+|---|---|---|
+| `src/driver.py` | `0ead9c765433b4d348d08c6187211b9c9bec0700a09c9f42a846e712a5adc421` | `8845f508f6987ecc5bab6d892a3e60441489824da2c22e32c121b1c3357e8f6e` |
+| `src/kernel.py` | `833556db828032d49efc4c58a380411c53465c917da89bf613a607a10cee2ba6` | `f8a2170255279b00fcffb4e6ec1dae50abb342c8b01b552378293e8c82af1bd0` |
+
+The complete JSON artifacts were 921 bytes for AEK and 1,824 bytes for Repomix with their respective default report metadata. AEK estimated 100 tokens for its selected files. These figures describe one tiny fixture and two different output formats.
+
+For the broader Repomix run, `--include "src/**/*.py" --ignore "src/extra.py"` omitted the Git-ignored file, the explicitly ignored file and the target of a Windows directory junction. The CLI ran its default scanner and retained the synthetic AWS access-key-shaped marker. A follow-up also retained a dummy PEM block. Direct calls to the installed scanner reported zero findings on both samples with Secretlint 13.1.0. AEK rejected an explicit request for the credential-like file, the Git-ignored file and the junction path. The Windows process could create a directory junction in the disposable test environment. File symlink creation remained unavailable.
+
+Reproduce the exact-path comparison in a disposable Git checkout with two UTF-8, LF-terminated Python files. Use an empty Repomix configuration and leave its scanner enabled.
+
+```console
+aek context package src/driver.py src/kernel.py --why "Compare two synthetic source files"
+node <isolated-install>/node_modules/repomix/bin/repomix.cjs <fixture-root> --config <fixture-config> --include "src/driver.py,src/kernel.py" --style json --no-git-sort-by-changes --output <local-output>
+```
+
+Hash the original files and the decoded file contents in each JSON result. Repomix remains an optional tool for staged, already approved files. AEK's native package remains the default for byte-for-byte evidence and file-scope enforcement.
 
 ## Security and storage results
 
