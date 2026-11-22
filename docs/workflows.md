@@ -54,3 +54,7 @@ Search the existing library before creating or importing a skill. Add evaluation
 ## Resuming with session memory
 
 Start with the project snapshot, workflow and validated knowledge. In projects with approved memory, use `aek memory context` to recover relevant episodes and `aek memory resume` for a prior session. Check historical failures against the current revision and preserve the existing re-diagnosis gate. Record the actual outcome at session close. [Session memory](session-memory.md).
+
+## Scientific evidence and experiment handoff
+
+Review the research question, source selection and stopping conditions in the phase plan. Check original provenance before using an excerpt as claim evidence. Where an experiment needs implementation, use the research handoff preview to start the existing engineering workflow with a linked manifest and approved OpenSpec change. [Scientific research workflow](scientific-research.md).
