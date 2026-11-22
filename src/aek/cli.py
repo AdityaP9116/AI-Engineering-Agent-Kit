@@ -164,6 +164,9 @@ def parser() -> argparse.ArgumentParser:
     item.add_argument("phase")
     item.add_argument("kind", choices=research.ITEMS)
     item.add_argument("key")
+    from aek import scientific
+
+    scientific.add_parsers(phases, _data)
     usage = _commands(commands.add_parser("usage"))
     _data(usage.add_parser("record"), required=True).add_argument("key")
     usage.add_parser("report")
@@ -385,7 +388,7 @@ def _state_command(args, root, cfg):
             if action == "advance":
                 return research.advance(conn, args.key, data)
             if action == "add":
-                return research.add_item(conn, args.phase, args.kind, args.key, data)
+                return research.add_item(conn, args.phase, args.kind, args.key, data, root=root, cfg=cfg)
             if action == "show":
                 phase = required(conn, "phase", identifier(args.key))
                 return phase | {"records": research.phase_items(conn, args.key)}
@@ -418,6 +421,11 @@ def run(args):
     if name == "context" and args.action == "original":
         return knowledge.original(root, args.file, args.start, args.limit)
     cfg = settings(root)
+    if name == "research":
+        from aek import scientific
+
+        if args.action in scientific.ACTIONS:
+            return scientific.run(root, cfg, args, document(root, getattr(args, "data", None)))
     if name == "memory":
         from aek import memory_cli
         from aek.memory_records import check_input_path

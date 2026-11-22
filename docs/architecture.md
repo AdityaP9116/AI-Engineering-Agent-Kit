@@ -35,3 +35,7 @@ The skill registry separates canonical definitions, source revisions, approval m
 ## Session memory
 
 Host working context stays in the native agent. Project memory adds approved episodic capture and reviewed portable imports in the existing Store. The layered context builder loads validated AEK records before bounded historical references. Evidence moves to validated knowledge through an explicit promotion, and Notion V2 maintains its separate authorization. [Session memory design and CLI](session-memory.md).
+
+## Scientific evidence
+
+The existing research phase owns its approved plan and typed findings, hypotheses and experiments. A bounded local corpus links exact locations and hashes to source versions. Bibliographic checks, excerpt checks, operator review and numeric verification are separate records. Public Crossref requests require exact previews. The scientific handoff creates an existing AEK workflow with an approved OpenSpec change. [Scientific research](scientific-research.md).

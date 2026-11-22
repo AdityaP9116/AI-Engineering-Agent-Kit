@@ -25,7 +25,7 @@ Initial environment observed on November 20, 2026 in the Windows Codex workspace
 | [Notion MCP](https://developers.notion.com/guides/mcp/get-started-with-mcp) | Adopt official remote OAuth in the native host | Serve live agent reads through scoped workspace access. The optional CLI path uses the documented Notion REST API separately |
 | [Context Mode](https://github.com/mksglu/context-mode) | Optional native integration (Elastic License 2.0) | Install externally if supported by the host. Prefer local sandbox and indexed-tool-output features for large logs. Review its hook behavior and privacy documentation before granting access. AEK's retrieval works independently. The hosted gateway is outside the integration |
 | [Serena](https://github.com/oraios/serena) | Optional external MCP integration | Add using upstream setup where semantic navigation adds value. AEK never registers servers silently |
-| [Open Deep Research](https://github.com/langchain-ai/open_deep_research), [PaperQA](https://github.com/Future-House/paper-qa) | Defer | Their retrieval and agent execution stacks are independent of the local phase and evidence data model |
+| [Open Deep Research](https://github.com/langchain-ai/open_deep_research), [PaperQA](https://github.com/Future-House/paper-qa) | Scoped adoption | Planning and synthesis patterns stay in AEK. PaperQA evidence enters through a reviewed local import. Both standalone runtimes remain optional. |
 | [SkillEvaluator](https://github.com/NVIDIA/SkillEvaluator) | Defer | Live host evaluation is a separate follow-up. AEK ships deterministic behavioral scenarios |
 | [LiteLLM](https://github.com/BerriAI/litellm), [RouteLLM](https://github.com/lm-sys/RouteLLM) | Defer | Provider proxies and learned routing add operational and billing dependencies. AEK uses a local capability registry |
 
@@ -42,3 +42,7 @@ The [Phase 4 audit](audits/skill-management-validation.md) separates Windows and
 ## Session memory verification
 
 The local memory CLI and generated skills support independent native Windows and Ubuntu checkouts. The Phase 5 audit separates native-host source review, provider fixtures, real cross-OS portable transfer, and live runtime prerequisites. [Phase 5 audit](audits/session-memory-validation.md).
+
+## Scientific research verification
+
+The native science CLI and generated provider skills use the existing cross-platform package. The Phase 6 audit separates live Crossref responses, public-source excerpts, CPU verification, provider adapter fixtures and upstream setup limitations. [Phase 6 audit](audits/scientific-research-validation.md).

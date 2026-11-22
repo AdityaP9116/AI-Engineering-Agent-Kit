@@ -1,6 +1,6 @@
 """Resumable research phases with cited evidence and experiment gates."""
 
-from aek.core import Error, identifier, line, now, put, records, required, strings
+from aek.core import Error, get, identifier, line, now, put, records, required, strings
 from aek.knowledge import reference, source_list
 
 STAGES = ("DISCOVERY", "ANALYSIS", "EXPERIMENTS", "SYNTHESIS", "COMPLETE")
@@ -44,7 +44,7 @@ def _item(conn, phase: str, key, kinds: set[str]) -> dict:
     return item
 
 
-def add_item(conn, phase_key: str, kind: str, key: str, data: dict) -> dict:
+def add_item(conn, phase_key: str, kind: str, key: str, data: dict, *, root=None, cfg=None) -> dict:
     phase = required(conn, "phase", identifier(phase_key))
     if phase["stage"] == "COMPLETE":
         raise Error("Start a linked phase to extend completed research")
@@ -74,7 +74,46 @@ def add_item(conn, phase_key: str, kind: str, key: str, data: dict) -> dict:
             if value["basis"] == "empirical" and not any(item["kind"] == "result" for item in linked):
                 raise Error("An empirical finding requires an observed result with an artifact")
         value["evidence"] = links
+    extensions = {"source": "bibliography", "hypothesis": "details", "finding": "scientific",
+                  "experiment": "reproducibility", "result": "verification"}
+    extension = extensions.get(kind)
+    if extension and extension in data:
+        from aek import scientific_records as science
+
+        if kind == "source":
+            value[extension] = science.bibliography(conn, phase_key, value, data[extension])
+            if cfg is not None:
+                from aek.scientific import budget
+
+                current = [item for item in phase_items(conn, phase_key) if item["kind"] == "source"]
+                if len(current) >= budget(cfg, phase)["sources"] and not any(row["id"] == key for row in current):
+                    raise Error("The phase source budget is exhausted")
+        elif kind == "hypothesis":
+            value[extension] = science.hypothesis(data[extension])
+        elif root is None:
+            raise Error("Use the scientific research CLI for local artifact verification")
+        elif kind == "finding":
+            value[extension] = science.claim(root, conn, phase_key, value, data[extension])
+        elif kind == "experiment":
+            value[extension] = science.manifest(root, data[extension])
+        else:
+            value[extension] = science.result_verification(root, conn, phase_key, value, data[extension])
+        prior = get(conn, "research", f"{phase_key}/{key}")
+        if prior and _without_review_time(prior) == _without_review_time(value):
+            return prior
     return put(conn, "research", f"{phase_key}/{key}", value)
+
+
+def _without_review_time(row):
+    value = {name: item for name, item in row.items() if name != "recorded_at"}
+    for field in ("scientific", "verification"):
+        if field not in value:
+            continue
+        item = {name: detail for name, detail in value[field].items() if name != "at"}
+        if "review" in item:
+            item["review"] = {name: detail for name, detail in item["review"].items() if name != "at"}
+        value[field] = item
+    return value
 
 
 def advance(conn, key: str, data: dict) -> dict:
@@ -109,6 +148,10 @@ def advance(conn, key: str, data: dict) -> dict:
         for evidence in cited:
             _item(conn, key, evidence, {"finding", "result"})
         phase["synthesis_evidence"] = cited
+        if "research_gaps" in data:
+            from aek.scientific_records import gaps
+
+            phase["research_gaps"] = gaps(conn, key, data["research_gaps"])
     phase["next_action"] = line(data.get("next_action"), "Next action")
     phase["stage"] = STAGES[index + 1]
     phase["updated_at"] = now()
