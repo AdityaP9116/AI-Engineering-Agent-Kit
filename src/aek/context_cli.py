@@ -9,7 +9,7 @@ from aek import context_artifacts as artifacts
 from aek import context_docs, intelligence, knowledge
 from aek import context_selection as selection
 from aek import intelligence_source as source
-from aek.core import Error, Store, identifier, records, redact, trusted_command
+from aek.core import Error, Store, get, identifier, records, redact, trusted_command
 from aek.environment_registry import active_kind, storage
 
 PINS = {"context-mode": "2.2.1", "context7": "4.7.3", "repomix": "1.19.0"}
@@ -118,12 +118,7 @@ def collect(root, cfg, store, args, budget, attempted, reserve):
     plan = selection.intelligence_args(args, budget, attempted)
     if args.serena_result:
         knowledge.evidence_path(root, args.serena_result)
-    if args.allow_notion:
-        preflight = intelligence._notion_route(root, source.settings(cfg.get("intelligence", {})),
-                                              cfg["project"]["id"], True)
-        if preflight["backend"] == "notion":
-            reserve()
-    result = intelligence.run(root, cfg, plan)
+    result = intelligence.run(root, cfg, plan, before_notion=reserve)
     backend = result["backend"]
     detail = {key: result[key] for key in ("backend", "reason", "operation", "mode", "truncated", "limitation", "freshness")
               if key in result}
@@ -166,16 +161,18 @@ def retrieve(root, cfg, args):
     store = Store(root)
     project = cfg["project"]["id"]
     owner = selection.scope(root, cfg)
-    try:
-        current = source.revision(root)
-    except Error:
-        if args.intent not in {"project", "history", "handoff", "documentation", "failure", "science"}:
-            raise
-        current = {}
-    tracked = None
+    snapshot = tracked = None
     with store.transaction(write=False) as conn:
         if args.receipt:
-            tracked = selection.receipt(conn, identifier(args.receipt), owner, caps["total"])
+            key = identifier(args.receipt)
+            snapshot = get(conn, selection.RECEIPT, key)
+            tracked = selection.receipt(snapshot, key, owner, caps["total"])
+        try:
+            current = source.revision(root)
+        except Error:
+            if args.intent not in {"project", "history", "handoff", "documentation", "failure", "science"}:
+                raise
+            current = {}
         orient, omitted_orientation = selection.orientation(conn, cfg, args, caps["orientation"], current)
     orient_key = selection.digest(["orientation", orient])
     if tracked and orient_key in tracked["items"]:
@@ -187,44 +184,55 @@ def retrieve(root, cfg, args):
         omitted_orientation.append("remaining receipt budget")
     available = caps["total"] - spent - orientation_cost
     previously = tracked["attempted"] if tracked else []
-    def reserve():
-        if tracked:
-            selection.reserve_external(store, tracked, owner, caps["total"])
-            tracked["requests"] += 1
+    reserved = None
 
-    if available < 80:
-        candidates, detail = [], {"reason": "Shared budget exhausted or too small for another result"}
-    else:
-        candidates, detail = collect(root, cfg, store, args, max(100, available), previously, reserve)
-    already = ()
-    if tracked:
-        already = tracked["focused"] if args.level == 2 else tracked["items"]
-    chosen, omitted = selection.selection(candidates, args.query, args.path, project, current, args.level, available,
-                                           args.limit, already)
-    chosen_cost = knowledge.estimated_tokens(chosen) if chosen else 0
-    used = orientation_cost + chosen_cost
-    metrics = {"items_retrieved": len(candidates), "items_selected": len(chosen),
-               "items_deduplicated": omitted["duplicate"], "items_excluded": sum(omitted.values()) - omitted["duplicate"],
-               "selected_bytes": (selection.selected_bytes(chosen) if chosen else 0) +
-               (selection.selected_bytes(orient) if orient else 0),
-               "selected_tokens_estimate": used, "retrieval_operations": int(available >= 80 and args.level > 0),
-               "external_requests": detail.get("external_requests", 0) if not detail.get("external_operations") else None,
-               "external_operations": detail.get("external_operations", detail.get("external_requests", 0)),
-               "raw_bytes": detail.get("raw_bytes", 0),
-               "cache_hits": detail.get("cache_hits", 0), "cache_misses": detail.get("cache_misses", 0)}
-    if tracked:
-        with store.transaction() as conn:
-            actual = selection.receipt(conn, tracked["id"], owner, caps["total"])
-            if actual["saved"] != tracked["saved"] and actual["operations"] != tracked["operations"]:
-                raise Error("Receipt changed during retrieval. Rerun the local selection")
-            actual["requests"] = max(actual["requests"], tracked["requests"])
-            if orient:
-                actual["items"][orient_key] = None
-            if len(actual["items"]) + len(chosen) > 128 or actual["operations"] >= 64:
-                raise Error("Receipt reached its operation or item limit. Use a new receipt")
-            if args.level == 2:
-                actual["focused"] = sorted(set(actual["focused"]) | {item["id"] for item in chosen})
-            selection.remember(conn, actual, chosen, used, metrics, detail.get("optional_attempts", []))
+    def reserve(register=None):
+        nonlocal reserved
+        if tracked or register is not None:
+            with store.transaction() as conn:
+                pending = selection.reserve_external(conn, tracked, snapshot) if tracked else None
+                if register is not None:
+                    register(conn)
+            reserved = pending
+
+    try:
+        if available < 80:
+            candidates, detail = [], {"reason": "Shared budget exhausted or too small for another result"}
+        else:
+            candidates, detail = collect(root, cfg, store, args, max(100, available), previously, reserve)
+        already = ()
+        if tracked:
+            already = tracked["focused"] if args.level == 2 else tracked["items"]
+        chosen, omitted = selection.selection(candidates, args.query, args.path, project, current, args.level, available,
+                                               args.limit, already)
+        chosen_cost = knowledge.estimated_tokens(chosen) if chosen else 0
+        used = orientation_cost + chosen_cost
+        upstream_omitted = detail.get("historical_matches_omitted", 0)
+        omitted["historical"] += upstream_omitted
+        metrics = {"items_retrieved": len(candidates) + upstream_omitted, "items_selected": len(chosen),
+                   "items_deduplicated": omitted["duplicate"], "items_excluded": sum(omitted.values()) - omitted["duplicate"],
+                   "selected_bytes": (selection.selected_bytes(chosen) if chosen else 0) +
+                   (selection.selected_bytes(orient) if orient else 0),
+                   "selected_tokens_estimate": used, "retrieval_operations": int(available >= 80 and args.level > 0),
+                   "external_requests": detail.get("external_requests", 0) if not detail.get("external_operations") else None,
+                   "external_operations": detail.get("external_operations", detail.get("external_requests", 0)),
+                   "raw_bytes": detail.get("raw_bytes", 0),
+                   "cache_hits": detail.get("cache_hits", 0), "cache_misses": detail.get("cache_misses", 0)}
+        if tracked:
+            with store.transaction() as conn:
+                actual = selection.unchanged_receipt(conn, tracked["id"], reserved or snapshot) or tracked
+                actual.pop("external_reservation", None)
+                if orient:
+                    actual["items"][orient_key] = None
+                if len(actual["items"]) + len(chosen) > 128:
+                    raise Error("Receipt reached its item limit. Use a new receipt")
+                if args.level == 2:
+                    actual["focused"] = sorted(set(actual["focused"]) | {item["id"] for item in chosen})
+                selection.remember(conn, actual, chosen, used, metrics, detail.get("optional_attempts", []))
+        reserved = None
+    finally:
+        if reserved is not None:
+            selection.release_external(store, reserved)
     return {"intent": args.intent, "level": args.level, "orientation": orient, "omitted_orientation": omitted_orientation,
             "items": chosen, "omitted": omitted, "limits": caps, "receipt": args.receipt, "metrics": metrics | {
                 "retrieval_ms": round((perf_counter() - started) * 1000, 3),

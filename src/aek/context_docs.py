@@ -11,7 +11,7 @@ from urllib.parse import urlencode, urlsplit
 from urllib.request import ProxyHandler, Request, build_opener
 
 from aek import intelligence_source as source
-from aek.core import Error, NoRedirect, Store, identifier, now, project_path, put, redact, web_url
+from aek.core import Error, NoRedirect, identifier, now, project_path, put, redact, web_url
 from aek.workspace import digest
 
 ENDPOINT = "https://context7.com/api/v2/context"
@@ -193,9 +193,10 @@ def retrieve(root, cfg, args, reserve):
     key = os.environ.get("CONTEXT7_API_KEY")
     if not key or not re.fullmatch(r"[A-Za-z0-9_-]{16,400}", key):
         return "official-manual", [], {"documentation": doc, "reason": "Set CONTEXT7_API_KEY for the approved call"}
-    reserve()
-    with Store(root).transaction() as conn:
+    def register(conn):
         put(conn, "context7-request", request["request_id"], {"fingerprint": request["approval_digest"], "at": now()})
+
+    reserve(register)
     try:
         payload, size = fetch(request, key)
         hits, detail = normalize(payload, args.library_id, doc, args.limit)

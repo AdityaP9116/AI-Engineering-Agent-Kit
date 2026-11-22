@@ -26,7 +26,7 @@ AEK's intelligence router still owns native search, Graphify, Serena and registe
 | Native AEK skill discovery | Codex 0.169.0-alpha.11.1 found the canonical skill, zero parse errors | Codex 0.171.0 found the canonical skill, zero parse errors |
 | Claude Code | Generated provider fixture passed. Native launcher and authentication unavailable. | Generated provider fixture passed. Native launcher and authentication unavailable. |
 | Context Mode runtime | Blocked. Available Node is 24.11.0. The pin requires 24.15.0 or newer. A separate isolated setup needs approval. | Blocked. Requires native Node 24.15.0 or newer and an approved disposable host setup. |
-| Context7 API and native MCP | API key unavailable. A live public lookup needs a reviewed request and process-local credential. A native MCP run also needs an independently approved host configuration. | Same prerequisite. The standard MCP package additionally needs native Node 20.18.1 or newer. |
+| Context7 API and native MCP | The REST request, approval and response handling passed locally with fixtures. The live service requires a reviewed public lookup and process-local credential. Native MCP also needs an approved host configuration. | The same fixtures passed. A live MCP run additionally needs native Node 20.18.1 or newer. |
 | Repomix runtime | Approved disposable Repomix 1.19.0 comparison completed with Node 24.11.0. See the results below. | Native Node 22 or newer and approved isolated installation required. |
 
 The Codex test called `skills/list` in two disposable configurations. Both reported the exact canonical skill bytes with SHA-256 `171fff6977334062b3c0b9262f0d7d8f1288bca2b42af326534cbd46091f6b94`. The app server logged a temporary PATH helper warning on both hosts and still completed discovery. No model-driven activation was tested.
@@ -83,6 +83,18 @@ Hash the original files and the decoded file contents in each JSON result. Repom
 - Source expansion revalidates checkout policy, Git identity and exact bytes. The cache keeps local log offsets keyed by artifact hash, query and scope. Research, Notion and memory excerpts are not copied into cache. Receipts keep hashes and local expansion metadata and provide an explicit purge path.
 - Existing Notion tests cover registration, authorization and retrieval scope using fixtures. The Phase 7 test did not open a live Notion workspace.
 - The local budget applies to orientation and selected evidence. The wrapper and host can add overhead. Metrics distinguish a known Context7 HTTP request count from a logical Notion retrieval whose underlying HTTP count is unavailable.
+
+## Final hardening for PR #9
+
+The pre-fix reproduction used `465944962b65fdb8dc67f3aa582e3f2e9f9aa5ae` and failed seven targeted cases. An expansion returned successfully after the 64-operation ceiling both when every line had already been returned and when the budget was exhausted. Focused scientific context returned source entries with metadata mismatches, corrections or publication notices, and returned entries and excerpts from a source whose access was later restricted. Retracted evidence was already excluded from focused context, while explicit research search lacked a shared historical annotation on its source and passage records.
+
+Retrieval and expansion now enforce one operation ceiling. Successful empty responses use an operation and spend zero evidence tokens. A concurrent retrieval must match its original receipt state before dispatch or commit. A reserved external read holds its receipt until completion. Context7 registers the one-use request ID and reserves the receipt in one database transaction. Notion reserves immediately before a scoped read. Tests race two expansions at operation 63, approve one mocked Context7 call while another operation competes for the same receipt, and verify that an expansion taking place before dispatch cannot spend an older approval against a changed budget.
+
+Phase 6's `EvidenceReview` applies its existing `CITABLE_STATES`, source access and version checks to source entries and corpus passages as well as findings. Focused context excludes historical-only results before applying its candidate budget. Explicit research search, show and evidence commands retain historical records and report applicable limitations. Fixtures cover mismatched, retracted, corrected, notice and newly restricted sources. The same fixtures verify that a valid candidate can fill a request limited to one result after older evidence becomes historical.
+
+The hardening suite passed 187 tests with five skipped on Windows and 190 tests with two skipped on Ubuntu under WSL2. Ruff, all six AEK evaluations, the wheel and source distribution builds, and strict OpenSpec 2.1.1 validation passed. The standard suites retained the earlier symlink and opt-in live-test skips.
+
+The native Codex discovery, live Graphify and Ubuntu Serena results, Windows Serena language-server initialization failure and Windows Repomix comparison above are from the earlier native runs. Context7 remains fixture-tested. The reviewed Context Mode runtime remains unavailable for live validation in the tested environments. Native AEK remains the default for source packaging.
 
 ## Reproduction
 

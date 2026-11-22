@@ -225,7 +225,7 @@ def _envelope(root, intent, route, hits, metadata, budget):
     }
 
 
-def run(root: Path, settings: dict, args) -> dict:
+def run(root: Path, settings: dict, args, *, before_notion=None) -> dict:
     cfg = source.settings(settings.get("intelligence", {}))
     if args.action in {"status", "doctor"}:
         available = bool(trusted_command("serena", root))
@@ -269,6 +269,8 @@ def run(root: Path, settings: dict, args) -> dict:
         if not hits and intent == "decision" and args.allow_notion and "notion" not in args.prior and args.backend != "notion":
             selected = _notion_route(root, cfg, project, allowed=True)
             if selected["backend"] == "notion":
+                if before_notion is not None:
+                    before_notion()
                 try:
                     hits, meta = _notion(root, project, term, args.limit)
                     selected["reason"] = "No matching local decision"
@@ -276,6 +278,8 @@ def run(root: Path, settings: dict, args) -> dict:
                     selected = {"backend": "knowledge", "mode": "executable",
                                 "reason": _failure_reason("Notion retrieval", exc)}
     elif backend != "native":
+        if backend == "notion" and before_notion is not None:
+            before_notion()
         try:
             if backend == "graphify":
                 hits, meta = graph.query(

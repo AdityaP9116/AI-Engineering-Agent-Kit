@@ -38,6 +38,17 @@ class EvidenceReview:
                 return "source-verification-unavailable"
         return None
 
+    def passage(self, passage, source):
+        """Annotate an excerpt whose current artifact bytes have already been checked."""
+        issue = self._source_issue(source, passage)
+        return passage | {
+            "source_citation_state": science.required_status(self.conn, source),
+            "evidence_freshness": {
+                "state": "historical-only" if issue else "current",
+                "issues": [{"source": source["id"], "reason": issue}] if issue else [],
+            },
+        }
+
     def _document_issue(self, citation):
         key = citation["document"]
         row = get(self.conn, corpus.DOCUMENT, f"{self.phase}/{key}")

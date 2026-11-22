@@ -76,12 +76,13 @@ def connected_sources(conn, phase):
     return {row["id"]: row for row in research.phase_items(conn, phase) if row["kind"] == "source"}
 
 
-def search(root, cfg, conn, phase, args, selected):
+def search(root, cfg, conn, phase, args, selected, *, current_only=False):
     query = scholarly.text(args.query, "research query", 240)
     requested = min(8, selected["expansions"]) if args.limit is None else args.limit
     limit = scholarly.integer(requested, 1, selected["expansions"], "Result limit")
     terms = set(knowledge.WORDS.findall(query.casefold()))
     sources = connected_sources(conn, phase["id"])
+    review = EvidenceReview(root, conn, phase["id"])
     matches = []
     if not any((args.source, args.author, args.year, args.document)):
         base = knowledge.brief(cfg, conn, query, budget=max(100, selected["context_tokens"]))
@@ -101,10 +102,12 @@ def search(root, cfg, conn, phase, args, selected):
         fields = (row["title"], row["method"], row["limitations"], metadata.get("abstract", ""),
                   metadata.get("venue", ""), *metadata.get("authors", []))
         if terms & set(knowledge.WORDS.findall(" ".join(fields).casefold())) or args.source:
-            matches.append({"id": key, "kind": "source", "title": row["title"], "reference": row["reference"],
-                            "abstract": metadata.get("abstract", "")[:420], "citation_state": science.required_status(conn, row)})
+            match = {"id": key, "kind": "source", "title": row["title"], "reference": row["reference"],
+                     "abstract": metadata.get("abstract", "")[:420], "citation_state": science.required_status(conn, row)}
+            if state := review.check(row):
+                match["evidence_freshness"] = state
+            matches.append(match)
     if not (args.author or args.year or args.document or args.source):
-        review = EvidenceReview(root, conn, phase["id"])
         for row in research.phase_items(conn, phase["id"]):
             if row["kind"] == "finding" and terms & set(knowledge.WORDS.findall(row["claim"].casefold())):
                 entry = {"id": row["id"], "kind": "finding", "claim": row["claim"][:420],
@@ -131,8 +134,12 @@ def search(root, cfg, conn, phase, args, selected):
         if args.document and not indexed:
             raise Error("Document is unavailable in this phase and source selection")
         excerpts, stale = corpus.match_passages(root, indexed, query, args.level)
-        matches.extend(row | {"source_citation_state": science.required_status(conn, sources[row["source"]])}
-                       for row in excerpts)
+        matches.extend(review.passage(row, sources[row["source"]]) for row in excerpts)
+    omitted = 0
+    if current_only:
+        current = [row for row in matches if row.get("evidence_freshness", {}).get("state") != "historical-only"]
+        omitted = len(matches) - len(current)
+        matches = current
     result, cost = [], 0
     for match in matches:
         amount = knowledge.estimated_tokens(match) + 1
@@ -143,7 +150,8 @@ def search(root, cfg, conn, phase, args, selected):
             break
     return {"phase": phase["id"], "matches": result, "stale_documents": stale,
             "context_tokens_estimate": knowledge.estimated_tokens(result), "context_limit": selected["context_tokens"],
-            "memory": memory_status, "external_requests": 0, "trust": corpus.TRUST}
+            "memory": memory_status, "external_requests": 0, "trust": corpus.TRUST,
+            **({"historical_matches_omitted": omitted} if current_only else {})}
 
 
 def bibliography(conn, phase, bibtex):
@@ -298,7 +306,7 @@ def run(root, cfg, args, data):
         if action == "evidence":
             located = corpus.locate(root, conn, phase_id, args.document, args.location)
             source = research._item(conn, phase_id, located["source"], {"source"})
-            return located | {"source_citation_state": science.required_status(conn, source)}
+            return EvidenceReview(root, conn, phase_id).passage(located, source)
         if action == "compare":
             return science.compare(conn, phase_id, data)
         if action == "citations":

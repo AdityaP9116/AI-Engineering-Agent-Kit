@@ -2,18 +2,19 @@
 
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
+from uuid import uuid4
 
 from aek import context_artifacts as artifacts
 from aek import intelligence, knowledge, scientific
 from aek import intelligence_source as source
 from aek.core import MODES, Error, Store, get, identifier, now, put, records, redact, required
 from aek.memory import LocalMemory
-from aek.scientific_records import CITABLE_STATES
 from aek.workspace import digest
 
 INTENTS = ("project", "source", "architecture", "symbol", "failure", "documentation", "history", "science", "handoff")
 BACKENDS = (*intelligence.BACKENDS, "log", "local-docs", "context7", "official-manual", "memory", "science", "git")
 RECEIPT = "context-receipt"
+MAX_RECEIPT_OPERATIONS = 64
 TRUST = {
     "native": "local-source", "graphify": "derived-relationship", "serena": "host-reported-symbol",
     "knowledge": "project-record", "notion": "external-project-record", "log": "untrusted-tool-output",
@@ -142,9 +143,10 @@ def local_candidates(root, cfg, conn, args, budget):
                                   level=2, memory=False, limit=None)
         limits = scientific.budget(cfg, phase)
         request.limit = min(limit, limits["expansions"])
-        result = scientific.search(root, cfg, conn, phase, request, limits)
+        result = scientific.search(root, cfg, conn, phase, request, limits, current_only=True)
         return [("science", row | {"_phase": phase["id"]}) for row in result["matches"]], {
             "stale_documents": result["stale_documents"], "phase": phase["id"],
+            "historical_matches_omitted": result["historical_matches_omitted"],
         }
     hits, details = [], {}
     if args.backend in {None, "knowledge"}:
@@ -203,8 +205,6 @@ def normalize(backend, row, project, git_state, level):
     text = redact(extract)
     extract, title = text[:480], redact(title)[:180]
     freshness = row.get("evidence_freshness", {}).get("state") or row.get("freshness") or row.get("citation_state")
-    if backend == "science" and row.get("source_citation_state") not in {None, *CITABLE_STATES}:
-        freshness = "historical-only"
     if not freshness:
         freshness = {"native": "current-snapshot", "graphify": "current-index", "serena": "host-reported",
                      "log": "artifact-verified", "notion": "live-read", "local-docs": "current-local-copy"
@@ -302,13 +302,20 @@ def scope(root, cfg):
     return digest([str(root.resolve()), cfg["project"], cfg.get("intelligence", {}), cfg.get("context", {}), 1])
 
 
-def receipt(conn, key, owner, budget):
-    prior = get(conn, RECEIPT, key)
+def check_receipt_capacity(row):
+    if row["operations"] >= MAX_RECEIPT_OPERATIONS:
+        raise Error("Receipt reached its operation limit. Use a new receipt")
+
+
+def receipt(prior, key, owner, budget):
     if prior is not None:
         if prior["scope"] != owner or (budget is not None and prior["budget"] != budget):
             raise Error("Receipt scope or budget changed. Use a new receipt")
         if prior["saved"] <= (datetime.now(UTC) - timedelta(days=1)).isoformat():
             raise Error("Receipt expired. Use a new receipt")
+        check_receipt_capacity(prior)
+        if prior.get("external_reservation"):
+            raise Error("Receipt has an external retrieval in progress")
         return prior
     if budget is None:
         raise Error("Unknown context receipt")
@@ -317,6 +324,9 @@ def receipt(conn, key, owner, budget):
 
 
 def remember(conn, row, selected, used, metrics, attempted):
+    check_receipt_capacity(row)
+    if row["used"] + used > row["budget"]:
+        raise Error("Receipt context budget exhausted. Use a new receipt")
     cutoff = (datetime.now(UTC) - timedelta(days=1)).isoformat()
     artifacts.prune(conn, RECEIPT, cutoff, 31)
     row["used"] += used
@@ -337,20 +347,37 @@ def remember(conn, row, selected, used, metrics, attempted):
     put(conn, RECEIPT, row["id"], row, replace=True)
 
 
-def reserve_external(store, row, owner, budget):
+def unchanged_receipt(conn, key, expected):
+    current = get(conn, RECEIPT, key)
+    if current != expected:
+        raise Error("Receipt changed during retrieval. Rerun the local selection")
+    return current
+
+
+def reserve_external(conn, row, expected):
+    unchanged_receipt(conn, row["id"], expected)
+    check_receipt_capacity(row)
+    if row["requests"] >= 1:
+        raise Error("This receipt already authorized one external request. Use a new reviewed receipt")
+    reserved = row | {"requests": row["requests"] + 1, "external_reservation": uuid4().hex, "saved": now()}
+    return put(conn, RECEIPT, row["id"], reserved, replace=True)
+
+
+def release_external(store, reserved):
     with store.transaction() as conn:
-        current = receipt(conn, row["id"], owner, budget)
-        if current["requests"] >= 1:
-            raise Error("This receipt already authorized one external request. Use a new reviewed receipt")
-        current["requests"] += 1
-        put(conn, RECEIPT, row["id"], current, replace=True)
+        current = get(conn, RECEIPT, reserved["id"])
+        if current and current.get("external_reservation") == reserved["external_reservation"]:
+            # An interrupted request may have reached the server. Keep its charge.
+            del current["external_reservation"]
+            put(conn, RECEIPT, current["id"], current, replace=True)
 
 
 def expand(root, cfg, args):
     if not 1 <= args.radius <= 40:
         raise Error("Expansion radius must be 1–40 lines")
     with Store(root).transaction() as conn:
-        tracked = receipt(conn, identifier(args.receipt), scope(root, cfg), None)
+        key = identifier(args.receipt)
+        tracked = receipt(get(conn, RECEIPT, key), key, scope(root, cfg), None)
         pointer = tracked["items"].get(args.item)
         if not pointer:
             raise Error("Item has no original-line expansion in this receipt")

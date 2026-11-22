@@ -1,5 +1,7 @@
 import json
 import subprocess
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier, Event
 
 import pytest
 
@@ -7,8 +9,8 @@ from aek import context_artifacts as artifacts
 from aek import context_docs as docs
 from aek import context_selection as selection
 from aek import intelligence, knowledge
-from aek.cli import main
-from aek.core import Store, put, records, settings
+from aek.cli import main, parser, run
+from aek.core import Error, Store, get, put, records, settings
 from aek.installation import adapter_files, init
 
 
@@ -146,6 +148,166 @@ def test_progressive_shared_budget_and_hash_verification(checkout, capsys):
     with config.open("a", encoding="utf-8") as stream:
         stream.write('\n[intelligence]\nexclude = ["kernel.py"]\n')
     call(checkout, capsys, "expand", "tracked", key, fail="scope or budget changed")
+
+
+@pytest.mark.parametrize("exhausted", [False, True])
+def test_empty_expansions_share_receipt_operation_ceiling(checkout, capsys, exhausted):
+    args = ("retrieve", "kernel", "--path", "kernel.py", "--receipt", "tracked", "--budget", "800", "--limit", "1")
+    focused = call(checkout, capsys, *args)
+    key = focused["items"][0]["id"]
+    expand = ("expand", "tracked", key, "--radius", "8")
+    if not exhausted:
+        assert call(checkout, capsys, *expand)["lines"]
+    with Store(checkout).transaction() as conn:
+        row = get(conn, selection.RECEIPT, "tracked")
+        row["operations"] = 61
+        if exhausted:
+            row["used"] = row["budget"]
+        expected_spent = row["used"]
+        put(conn, selection.RECEIPT, "tracked", row, replace=True)
+    for _ in range(3):
+        result = call(checkout, capsys, *expand)
+        assert not result["lines"] and result["selected_tokens_estimate"] == 0
+        assert result["remaining_estimate"] == 800 - expected_spent
+    call(checkout, capsys, *expand, fail="operation limit")
+    call(checkout, capsys, *args, fail="operation limit")
+    stored, = call(checkout, capsys, "report")["local_receipts"]
+    assert stored["operations"] == 64 and stored["used"] == expected_spent
+
+
+def test_concurrent_expansions_share_the_last_operation(checkout, capsys):
+    result = call(checkout, capsys, "retrieve", "kernel", "--path", "kernel.py", "--receipt", "race", "--limit", "1")
+    key = result["items"][0]["id"]
+    with Store(checkout).transaction() as conn:
+        tracked = get(conn, selection.RECEIPT, "race")
+        tracked["operations"] = 63
+        put(conn, selection.RECEIPT, "race", tracked, replace=True)
+
+    barrier = Barrier(2)
+
+    def expand():
+        args = parser().parse_args(["--root", str(checkout), "context", "expand", "race", key])
+        barrier.wait(timeout=15)
+        try:
+            return run(args)
+        except Error as exc:
+            return str(exc)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = [pool.submit(expand) for _ in range(2)]
+        outcomes = [job.result(timeout=20) for job in futures]
+    winner, = [result for result in outcomes if isinstance(result, dict)]
+    rejected, = [result for result in outcomes if isinstance(result, str)]
+    assert winner["lines"] and "operation limit" in rejected
+    with Store(checkout).transaction(write=False) as conn:
+        stored = get(conn, selection.RECEIPT, "race")
+    assert stored["operations"] == 64
+    assert stored["used"] == tracked["used"] + winner["selected_tokens_estimate"]
+
+
+def test_concurrent_external_receipt_and_request_approval(checkout, capsys, monkeypatch):
+    base = ("retrieve", "kernel", "--library", "sample", "--version", "2.0.0", "--library-id", "/example/sample",
+            "--official-url", "https://example.org/docs", "--request-id", "concurrent-doc")
+    receipt_args = ("--receipt", "shared", "--budget", "900")
+    preview = call(checkout, capsys, *base)
+    digest = preview["route"]["preview"]["approval_digest"]
+    approved = (*base, "--approved-digest", digest)
+    focus = call(checkout, capsys, "retrieve", "kernel", "--path", "kernel.py", "--limit", "1", *receipt_args)
+    item = focus["items"][0]["id"]
+    monkeypatch.setenv("CONTEXT7_API_KEY", "fixture-key-value-12345")
+    with Store(checkout).transaction() as conn:
+        tracked = get(conn, selection.RECEIPT, "shared")
+        tracked["operations"] = 63
+        put(conn, selection.RECEIPT, "shared", tracked, replace=True)
+
+    dispatched, complete = Event(), Event()
+
+    def fetch(request, _key):
+        assert request["approval_digest"] == digest
+        assert not dispatched.is_set()
+        dispatched.set()
+        assert complete.wait(timeout=15)
+        return {"codeSnippets": [], "infoSnippets": [
+            {"pageId": "https://example.org/docs/k", "content": "kernel accepts integers", "rank": 1},
+        ]}, 100
+
+    monkeypatch.setattr(docs, "fetch", fetch)
+    args = parser().parse_args(["--root", str(checkout), "context", *approved, *receipt_args])
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        pending = pool.submit(run, args)
+        try:
+            assert dispatched.wait(timeout=15)
+            call(checkout, capsys, "expand", "shared", item, fail="external retrieval in progress")
+            call(checkout, capsys, *approved, *receipt_args, fail="external retrieval in progress")
+            call(checkout, capsys, *approved, "--receipt", "shared", "--budget", "901", fail="scope or budget changed")
+            call(checkout, capsys, *approved, "--receipt", "second", fail="already exists")
+        finally:
+            complete.set()
+        result = pending.result(timeout=15)
+    assert result["items"] and result["metrics"]["external_requests"] == 1
+    call(checkout, capsys, *approved, *receipt_args, fail="operation limit")
+    call(checkout, capsys, "expand", "shared", item, fail="operation limit")
+    with Store(checkout).transaction(write=False) as conn:
+        final = get(conn, selection.RECEIPT, "shared")
+        assert get(conn, selection.RECEIPT, "second") is None
+    assert final["operations"] == 64 and final["requests"] == 1 and "external_reservation" not in final
+    assert final["used"] == tracked["used"] + result["metrics"]["selected_tokens_estimate"] <= 900
+
+
+def test_notion_dispatch_requires_receipt_reservation(checkout, capsys, monkeypatch):
+    calls = []
+
+    def read_notion(*_):
+        with Store(checkout).transaction(write=False) as conn:
+            row = get(conn, selection.RECEIPT, "notion")
+        assert row["requests"] == 1 and row["external_reservation"]
+        calls.append(True)
+        return [], {}
+
+    monkeypatch.setattr(intelligence, "_ready_notion", lambda *_: True)
+    monkeypatch.setattr(intelligence, "_notion", read_notion)
+    args = ("retrieve", "kernel", "--backend", "notion", "--receipt", "notion")
+    call(checkout, capsys, *args)
+    assert not calls
+    approved = call(checkout, capsys, *args, "--allow-notion")
+    assert approved["metrics"]["external_operations"] == 1
+    call(checkout, capsys, *args, "--allow-notion", fail="already authorized")
+    assert calls == [True]
+
+
+def test_stale_approval_attempt_cannot_dispatch_after_local_expansion(checkout, capsys, monkeypatch):
+    base = ("retrieve", "kernel", "--library", "sample", "--version", "2.0.0", "--library-id", "/example/sample",
+            "--official-url", "https://example.org/docs", "--request-id", "stale-doc")
+    approval = call(checkout, capsys, *base)["route"]["preview"]["approval_digest"]
+    with_receipt = ("--receipt", "shared", "--budget", "900")
+    focus = call(checkout, capsys, "retrieve", "kernel", "--path", "kernel.py", "--limit", "1", *with_receipt)
+    item = focus["items"][0]["id"]
+    monkeypatch.setenv("CONTEXT7_API_KEY", "fixture-key-value-12345")
+    monkeypatch.setattr(docs, "fetch", lambda *_: pytest.fail("Stale receipt attempted to dispatch"))
+    started, resume = Event(), Event()
+    retrieve = docs.retrieve
+
+    def pause_before_reserve(root, cfg, args, reserve):
+        assert args.approved_digest == approval
+        started.set()
+        assert resume.wait(timeout=15)
+        return retrieve(root, cfg, args, reserve)
+
+    monkeypatch.setattr(docs, "retrieve", pause_before_reserve)
+    args = parser().parse_args(["--root", str(checkout), "context", *base, "--approved-digest", approval, *with_receipt])
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        pending = pool.submit(run, args)
+        try:
+            assert started.wait(timeout=15)
+            assert call(checkout, capsys, "expand", "shared", item)["lines"]
+        finally:
+            resume.set()
+        with pytest.raises(Error, match="Receipt changed"):
+            pending.result(timeout=15)
+    with Store(checkout).transaction(write=False) as conn:
+        assert get(conn, "context7-request", "stale-doc") is None
+        tracked = get(conn, selection.RECEIPT, "shared")
+    assert tracked["requests"] == 0 and tracked["operations"] == 2
 
 
 def test_critical_log_evidence_and_index_invalidation(checkout, capsys):
