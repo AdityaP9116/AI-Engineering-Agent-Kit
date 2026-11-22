@@ -166,6 +166,24 @@ def test_failed_discovery_does_not_retry_or_disable_manual_sources(root, capsys,
     assert source(root, capsys, doi=DOI)["bibliography"]["doi"] == DOI
 
 
+def test_context_uses_current_scientific_artifacts(root, capsys):
+    phase(root, capsys)
+    source(root, capsys)
+    corpus(root, capsys)
+    finding(root, capsys)
+    args = ("context", "retrieve", "prefix scan contiguous", "--phase", PHASE, "--budget", "2800")
+    first = cli(root, capsys, *args)
+    assert any(row["type"] == "finding" for row in first["items"])
+    passage = next(row for row in first["items"] if row["type"] == "document-evidence")
+    assert passage["expansion"]["phase"] == PHASE
+    (root / "paper.txt").unlink()
+    changed = cli(root, capsys, *args)
+    assert changed["route"]["stale_documents"] == ["paper"]
+    assert changed["omitted"]["historical"] == 1
+    assert not any(row["type"] in {"finding", "document-evidence"} for row in changed["items"])
+    assert any(row["kind"] == "finding" for row in run(root, capsys, "show", PHASE)["records"])
+
+
 def test_corpus_scope_hashes_and_bounded_progressive_search(root, capsys):
     phase(root, capsys)
     source(root, capsys, doi=DOI, version="v1", authors=["Ada Example"], year=2024)

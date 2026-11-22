@@ -39,3 +39,7 @@ Host working context stays in the native agent. Project memory adds approved epi
 ## Scientific evidence
 
 The existing research phase owns its approved plan and typed findings, hypotheses and experiments. A bounded local corpus links exact locations and hashes to source versions. Bibliographic checks, excerpt checks, operator review and numeric verification are separate records. Public Crossref requests require exact previews. The scientific handoff creates an existing AEK workflow with an approved OpenSpec change. [Scientific research](scientific-research.md).
+
+## Context selection
+
+The context CLI selects an intent and delegates source questions to the existing intelligence router. Local logs, documentation, scientific evidence and episodic history keep their existing scope and trust checks. A single budget applies to the returned orientation and selected evidence. Receipts retain fingerprints and bounded local expansion references. [Context optimization](context-optimization.md).

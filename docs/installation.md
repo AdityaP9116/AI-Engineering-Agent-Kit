@@ -64,3 +64,7 @@ The local adapter needs only the installed AEK CLI and Git. It is disabled by de
 ## Optional scientific research tooling
 
 Base AEK supports local scientific evidence with Python and Git on Windows and Ubuntu. Crossref lookup uses an explicit request preview. PDF processing and any PaperQA runtime remain separately reviewed tools in isolated environments. [Setup and compatibility](scientific-research.md#external-integrations-and-setup).
+
+## Context retrieval
+
+AEK ships native context routing, log selection and Git-scoped packages with the base CLI. Preview the additive canonical skill with `aek init --dry-run` in an existing project. Optional Context Mode and Repomix are independent runtime installations. Context7 access requires review and a process-local credential. [Setup and disabling optional integrations](context-optimization.md).

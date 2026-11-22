@@ -1,0 +1,403 @@
+"""Task-directed retrieval over existing AEK evidence backends."""
+
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+
+from aek import context_artifacts as artifacts
+from aek import intelligence, knowledge, scientific
+from aek import intelligence_source as source
+from aek.core import MODES, Error, Store, get, identifier, now, put, records, redact, required
+from aek.memory import LocalMemory
+from aek.scientific_records import CITABLE_STATES
+from aek.workspace import digest
+
+INTENTS = ("project", "source", "architecture", "symbol", "failure", "documentation", "history", "science", "handoff")
+BACKENDS = (*intelligence.BACKENDS, "log", "local-docs", "context7", "official-manual", "memory", "science", "git")
+RECEIPT = "context-receipt"
+TRUST = {
+    "native": "local-source", "graphify": "derived-relationship", "serena": "host-reported-symbol",
+    "knowledge": "project-record", "notion": "external-project-record", "log": "untrusted-tool-output",
+    "local-docs": "local-documentation", "context7": "external-documentation", "memory": "historical-observation",
+    "science": "scientific-evidence", "git": "source-diff",
+}
+ASSESSMENT = {"local-source": 3, "scientific-evidence": 3, "project-record": 2, "local-documentation": 2}
+
+
+def budgets(cfg, supplied=None):
+    defaults = MODES[cfg["project"]["mode"]] | cfg.get("context", {})
+    total = defaults["focused"] if supplied is None else supplied
+    if not 100 <= total <= 100_000:
+        raise Error("Context budget must be 100–100000 estimated tokens")
+    return {"total": total, "orientation": min(defaults["snapshot"], total // 3),
+            "single_expansion": min(1200, total // 2), "cumulative_expansion": total // 2}
+
+
+def validate(args):
+    if len(args.query) > 240 or redact(args.query) != args.query or any(ord(char) < 32 for char in args.query):
+        raise Error("Use a short query without credentials or control characters")
+    if not 1 <= args.limit <= 25 or not 1 <= args.backend_limit <= 50:
+        raise Error("Use 1–25 selected results and 1–50 candidates per backend")
+    if args.exit_status is not None and not -(2**31) <= args.exit_status < 2**32:
+        raise Error("Invalid operator-attested exit status")
+    if args.allow_notion and args.backend != "notion":
+        raise Error("A Notion request requires both --backend notion and --allow-notion")
+    if args.serena_result and args.backend not in {None, "serena"}:
+        raise Error("A Serena result requires Serena routing")
+    if args.intent == "documentation":
+        if not args.library:
+            raise Error("Supply --library for documentation retrieval")
+        if args.path and (args.library_id or args.approved_digest):
+            raise Error("Select local documentation or a Context7 request")
+        if args.approved_digest and not args.library_id:
+            raise Error("Supply a Context7 library ID for exact request approval")
+    elif any((args.library, args.library_id, args.version, args.local_version, args.official_url,
+              args.request_id, args.approved_digest)):
+        raise Error("Documentation options require --intent documentation")
+    if args.level < 2 and (args.allow_notion or args.approved_digest):
+        raise Error("External evidence retrieval requires level 2")
+    if args.backend and args.intent not in {"failure", "science", "documentation"}:
+        local_overrides = {"history": {"memory"}, "handoff": {"memory", "git"}}
+        if args.backend not in {*intelligence.BACKENDS, *local_overrides.get(args.intent, ())}:
+            raise Error("Backend cannot satisfy the selected context intent")
+    if args.intent in {"failure", "science", "documentation"} and args.backend:
+        compatible = {"failure": {"log"}, "science": {"science"},
+                      "documentation": {"local-docs", "context7", "official-manual"}}
+        if args.backend not in compatible[args.intent]:
+            raise Error("Backend cannot satisfy the selected context intent")
+        if args.intent == "documentation":
+            implied = "local-docs" if args.path else "context7" if args.library_id else "official-manual"
+            if args.backend != implied:
+                raise Error("Documentation backend differs from the supplied source options")
+
+
+def intent_for(args):
+    if args.intent:
+        return args.intent
+    if args.library:
+        return "documentation"
+    if args.phase:
+        return "science"
+    if args.artifact:
+        return "failure"
+    detected = intelligence.classify(args.query)
+    if detected in intelligence.GRAPH_INTENTS:
+        return "architecture"
+    if detected in {"definition", "references", "implementation", "overview"}:
+        return "symbol"
+    if detected == "decision":
+        return "history"
+    return "source" if args.query or args.path else "project"
+
+
+def intelligence_args(args, budget, attempted):
+    detected = intelligence.classify(args.query)
+    intents = {"architecture": detected if detected in intelligence.GRAPH_INTENTS - {"path"} else "architecture",
+               "symbol": detected if detected in {"definition", "implementation", "references"} else "definition"}
+    intent = intents.get(args.intent, detected if detected == "file" else "text")
+    if args.backend == "notion":
+        intent = "decision"
+    elif args.intent == "source" and args.path and not args.query:
+        intent = "source"
+    return SimpleNamespace(
+        action="query" if args.action == "retrieve" else "route", term=args.query, intent=intent,
+        backend=args.backend, path=args.path, line=1, target=None, depth=2, limit=args.backend_limit,
+        budget=budget, language=args.language, host_tool=args.host_tool, serena_result=args.serena_result,
+        allow_stale=False, allow_notion=args.allow_notion, prior=attempted,
+    )
+
+
+def orientation(conn, cfg, args, limit, git_state):
+    base = knowledge.brief(cfg, conn, level=1)["snapshot"]
+    project = cfg["project"]
+    result = {"project": project["id"], "mode": project["mode"]}
+    selected = required(conn, "workflow", identifier(args.workflow)) if args.workflow else None
+    if selected is None:
+        active = [row for row in records(conn, "workflow") if row["stage"] not in {"COMPLETE"}]
+        selected = max(active, key=lambda row: (row["updated_at"], row["id"]), default=None)
+    plan = get(conn, "plan", selected["change"]) if selected and selected.get("change") else None
+    omitted = []
+    for name, value in (
+        ("revision", git_state.get("revision")), ("branch", git_state.get("branch")),
+        ("workflow", {key: selected[key] for key in ("id", "stage")} if selected else None),
+        ("task", selected["objective"][:240] if selected else None),
+        ("criteria", [value[:100] for value in selected["criteria"][:3]] if selected else None),
+        ("approved_plan", plan["id"] if plan else None),
+        ("constraints", base.get("constraints")), ("snapshot", base),
+    ):
+        if value is None:
+            continue
+        candidate = result | {name: value}
+        if knowledge.estimated_tokens(candidate) <= limit:
+            result = candidate
+        else:
+            omitted.append(name)
+    return result, omitted
+
+
+def local_candidates(root, cfg, conn, args, budget):
+    limit = args.backend_limit
+    if args.intent == "science":
+        phase = required(conn, "phase", identifier(args.phase or ""))
+        request = SimpleNamespace(query=args.query, source=None, author=None, year=None, document=None,
+                                  level=2, memory=False, limit=None)
+        limits = scientific.budget(cfg, phase)
+        request.limit = min(limit, limits["expansions"])
+        result = scientific.search(root, cfg, conn, phase, request, limits)
+        return [("science", row | {"_phase": phase["id"]}) for row in result["matches"]], {
+            "stale_documents": result["stale_documents"], "phase": phase["id"],
+        }
+    hits, details = [], {}
+    if args.backend in {None, "knowledge"}:
+        brief = knowledge.brief(cfg, conn, args.query, budget=budget)
+        rows = brief["records"]
+        if args.intent == "handoff":
+            rows = [row for row in rows if row["kind"] == "handoff"]
+        hits.extend(("knowledge", row) for row in rows[:limit])
+        details["truncated"] = brief["omitted_count"] > 0 or len(rows) > limit
+        details["potential_conflicts"] = brief["potential_conflicts"]
+    if args.backend == "memory" or (not hits and args.intent in {"history", "handoff"} and not args.backend):
+        try:
+            episodes = LocalMemory(root, cfg, conn).ranked(args.query, task=args.workflow, limit=limit)
+        except (Error, OSError) as exc:
+            details["memory_fallback"] = intelligence._failure_reason("Local memory", exc)
+            if args.backend == "memory":
+                return local_candidates(root, cfg, conn, SimpleNamespace(**(vars(args) | {"backend": "knowledge"})),
+                                        budget)[0], details
+        else:
+            hits.extend(("memory", row) for _, row in episodes)
+    return hits, details
+
+
+def verified_symbol_lines(root, rows, revision):
+    """Read exact local bytes at the reported positions while preserving host provenance."""
+    inputs, result, unavailable = {}, [], 0
+    for row in rows:
+        name, number = row["path"], row.get("line")
+        if name not in inputs:
+            try:
+                value, raw = source.read(root, name)
+                clean = redact(value).splitlines()
+                inputs[name] = (clean, source.digest(raw)) if len(clean) == len(value.splitlines()) else None
+            except (Error, OSError):
+                inputs[name] = None
+        original = inputs[name]
+        if original is None or not number or number > len(original[0]):
+            result.append(("serena", row))
+            unavailable += 1
+            continue
+        lines, sha = original
+        line = lines[number - 1]
+        anchor = {"path": name, "line": number, "sha256": sha, "text": line[:350],
+                  "excerpt_truncated": len(line) > 350, "version": revision}
+        result.extend((("native", anchor), ("serena", row | anchor)))
+    return result, unavailable
+
+
+def normalize(backend, row, project, git_state, level):
+    kind = row.get("kind", "source" if backend == "native" else backend)
+    title = row.get("title") or row.get("heading") or row.get("symbol") or row.get("name") or ""
+    ref = row.get("path") or row.get("reference") or row.get("url") or row.get("id") or row.get("key")
+    coordinate = {key: row[key] for key in ("line", "symbol", "location", "from_symbol", "from_path",
+                  "relation", "edge_path", "edge_line", "direction") if row.get(key) is not None}
+    extract = row.get("text") or row.get("excerpt") or row.get("summary") or row.get("claim") or row.get("abstract") or ""
+    text = redact(extract)
+    extract, title = text[:480], redact(title)[:180]
+    freshness = row.get("evidence_freshness", {}).get("state") or row.get("freshness") or row.get("citation_state")
+    if backend == "science" and row.get("source_citation_state") not in {None, *CITABLE_STATES}:
+        freshness = "historical-only"
+    if not freshness:
+        freshness = {"native": "current-snapshot", "graphify": "current-index", "serena": "host-reported",
+                     "log": "artifact-verified", "notion": "live-read", "local-docs": "current-local-copy"
+                     }.get(backend, "unverified")
+    revision = row.get("evidence_version") or row.get("version")
+    if backend in {"native", "graphify", "local-docs", "git"} and not revision:
+        revision = git_state.get("revision")
+    source_sha = row.get("sha256")
+    fingerprint = digest([extract, title if not extract else None, source_sha, coordinate.get("relation")])
+    # Canonical locations can cross backends. Unnamed and semantic-only evidence remain distinct.
+    cross_source = bool(ref and extract and (coordinate or ref.startswith("https://")))
+    location = coordinate
+    if coordinate.get("line") is not None and not coordinate.get("relation"):
+        location = {"line": coordinate["line"]}
+    canonical = [project, ref, revision, row.get("document_version"), location, fingerprint,
+                 None if cross_source else backend]
+    item = {
+        "id": digest(canonical), "type": kind, "backend": backend, "project": project,
+        "source": ref, "location": coordinate, "revision_or_version": revision, "fingerprint": fingerprint,
+        "freshness": freshness, "trust": TRUST[backend], "retrieved_at": now(),
+        "provenance": [{"backend": backend, "source": ref, "trust": TRUST[backend]}],
+    }
+    if coordinate.get("symbol"):
+        item["provenance"][0]["symbol"] = coordinate["symbol"]
+    for name in ("source_sha256", "title", "excerpt", "source_links", "detail"):
+        value = {"source_sha256": source_sha, "title": title,
+                 "excerpt": extract if level >= 2 else None,
+                 "source_links": row.get("sources") or row.get("evidence"),
+                 "detail": row.get("status") or row.get("state") or row.get("verification")}[name]
+        if value:
+            item[name] = value[:8] if isinstance(value, list) else value
+    if row.get("excerpt_truncated") or len(text) > 480:
+        item["excerpt_truncated"] = True
+    if row.get("document_version"):
+        item["document_version"] = row["document_version"]
+    if backend in {"native", "log", "local-docs"} and source_sha and coordinate.get("line"):
+        item["expansion"] = "verify-original-lines"
+    if backend == "science" and kind == "document-evidence" and "_phase" in row:
+        item["expansion"] = {"command": "aek research evidence", "document": row["id"],
+                             "location": row["location"], "phase": row["_phase"]}
+    return item, extract
+
+
+def selection(candidates, query, path, project, git_state, level, budget, limit, already):
+    words = set(knowledge.WORDS.findall(query.casefold()))
+    selected, ranked, omitted = [], {}, {"duplicate": 0, "already_returned": 0, "budget": 0, "limit": 0,
+                                       "irrelevant": 0, "historical": 0}
+    for backend, row in candidates:
+        item, text = normalize(backend, row, project, git_state, level)
+        ref = item["source"] or ""
+        title = item.get("title", "")
+        terms = set(knowledge.WORDS.findall(f"{title} {ref} {text}".casefold()))
+        matching = len(terms & words)
+        exact = int(bool(path and ref == path)) * 8 + int(bool(query and query.casefold() in {title.casefold(),
+                                                                                           ref.casefold()})) * 5
+        if item["freshness"] in {"historical-only", "superseded", "retracted", "mismatched"}:
+            omitted["historical"] += 1
+            continue
+        if words and not matching and not exact and backend in {"knowledge", "memory", "native"}:
+            omitted["irrelevant"] += 1
+            continue
+        primary = ASSESSMENT.get(item["trust"], 1)
+        item["relevance"] = {"query_matches": matching, "exact_scope": exact, "source_priority": primary}
+        if item["id"] in already:
+            omitted["already_returned"] += 1
+            continue
+        if (prior := ranked.get(item["id"])) is not None:
+            for evidence in item["provenance"]:
+                if evidence not in prior["provenance"]:
+                    prior["provenance"].append(evidence)
+            omitted["duplicate"] += 1
+            continue
+        ranked[item["id"]] = item
+    def ordering(item):
+        rel = item["relevance"]
+        position = item["location"].get("line") or 0
+        return (-rel["exact_scope"], -rel["query_matches"], -rel["source_priority"],
+                item["source"] or "", position, item["id"])
+    # Upstream failure and architecture ordering carries semantic information.
+    ordered = list(ranked.values()) if candidates and candidates[0][0] in {"log", "graphify", "context7"} else sorted(
+        ranked.values(), key=ordering
+    )
+    for item in ordered:
+        item["estimated_tokens"] = knowledge.estimated_tokens(item) + 8
+        if len(selected) >= limit:
+            omitted["limit"] += 1
+        elif knowledge.estimated_tokens([*selected, item]) > budget:
+            omitted["budget"] += 1
+        else:
+            selected.append(item)
+    return selected, omitted
+
+
+def scope(root, cfg):
+    return digest([str(root.resolve()), cfg["project"], cfg.get("intelligence", {}), cfg.get("context", {}), 1])
+
+
+def receipt(conn, key, owner, budget):
+    prior = get(conn, RECEIPT, key)
+    if prior is not None:
+        if prior["scope"] != owner or (budget is not None and prior["budget"] != budget):
+            raise Error("Receipt scope or budget changed. Use a new receipt")
+        if prior["saved"] <= (datetime.now(UTC) - timedelta(days=1)).isoformat():
+            raise Error("Receipt expired. Use a new receipt")
+        return prior
+    if budget is None:
+        raise Error("Unknown context receipt")
+    return {"id": key, "scope": owner, "budget": budget, "used": 0, "expansion_used": 0, "saved": now(),
+            "items": {}, "focused": [], "lines": {}, "attempted": [], "requests": 0, "operations": 0, "summary": {}}
+
+
+def remember(conn, row, selected, used, metrics, attempted):
+    cutoff = (datetime.now(UTC) - timedelta(days=1)).isoformat()
+    artifacts.prune(conn, RECEIPT, cutoff, 31)
+    row["used"] += used
+    row["operations"] += 1
+    for key, value in metrics.items():
+        if type(value) is int:
+            row["summary"][key] = row["summary"].get(key, 0) + value
+    row["saved"] = now()
+    row["attempted"] = sorted(set(row["attempted"]) | set(attempted))
+    for item in selected:
+        pointer = None
+        if item.get("expansion") == "verify-original-lines":
+            pointer = {key: item[key] for key in ("source", "location", "source_sha256", "revision_or_version", "backend")}
+            if item.get("excerpt") and not item.get("excerpt_truncated"):
+                key = digest([pointer["source"], pointer["source_sha256"], pointer["revision_or_version"]])
+                row["lines"].setdefault(key, []).append(pointer["location"]["line"])
+        row["items"][item["id"]] = pointer
+    put(conn, RECEIPT, row["id"], row, replace=True)
+
+
+def reserve_external(store, row, owner, budget):
+    with store.transaction() as conn:
+        current = receipt(conn, row["id"], owner, budget)
+        if current["requests"] >= 1:
+            raise Error("This receipt already authorized one external request. Use a new reviewed receipt")
+        current["requests"] += 1
+        put(conn, RECEIPT, row["id"], current, replace=True)
+
+
+def expand(root, cfg, args):
+    if not 1 <= args.radius <= 40:
+        raise Error("Expansion radius must be 1–40 lines")
+    with Store(root).transaction() as conn:
+        tracked = receipt(conn, identifier(args.receipt), scope(root, cfg), None)
+        pointer = tracked["items"].get(args.item)
+        if not pointer:
+            raise Error("Item has no original-line expansion in this receipt")
+        name = pointer["source"]
+        revision = source.revision(root)["revision"]
+        if pointer["backend"] == "log":
+            lines, _, sha = artifacts.log_lines(root, cfg, name)
+        else:
+            if pointer["revision_or_version"] != revision or name not in source.inventory(
+                root, source.settings(cfg.get("intelligence", {}))
+            ):
+                raise Error("Source revision or scope changed. Retrieve a fresh reference")
+            text, raw = source.read(root, name)
+            if len(redact(text).splitlines()) != len(text.splitlines()):
+                raise Error("Source cannot preserve original line positions after redaction")
+            lines, sha = redact(text).splitlines(), source.digest(raw)
+        if sha != pointer["source_sha256"]:
+            raise Error("Original bytes changed. Retrieve a fresh reference")
+        key = digest([name, sha, pointer["revision_or_version"]])
+        seen = set(tracked["lines"].get(key, ()))
+        caps = budgets(cfg, tracked["budget"])
+        left = min(caps["single_expansion"], caps["cumulative_expansion"] - tracked["expansion_used"],
+                   tracked["budget"] - tracked["used"])
+        anchor = pointer["location"]["line"]
+        window = range(max(1, anchor - args.radius), min(len(lines), anchor + args.radius) + 1)
+        result = []
+        for number in sorted(window, key=lambda n: (abs(n - anchor), n)):
+            if number in seen:
+                continue
+            line = lines[number - 1]
+            row = {"line": number, "text": line[:640], "truncated": len(line) > 640}
+            if knowledge.estimated_tokens([*result, row]) <= left:
+                result.append(row)
+        result.sort(key=lambda row: row["line"])
+        tokens = knowledge.estimated_tokens(result) if result else 0
+        tracked["lines"][key] = sorted(seen | {row["line"] for row in result})
+        tracked["expansion_used"] += tokens
+        metrics = {"expansion_operations": 1, "selected_tokens_estimate": tokens,
+                   "selected_bytes": selected_bytes(result)}
+        remember(conn, tracked, [], tokens, metrics, [])
+    return {"source": name, "sha256": sha, "anchor": anchor, "lines": result, "already_returned": len(set(window) & seen),
+            "omitted_lines": len(window) - len(result), "truncated": len(result) + len(set(window) & seen) < len(window)
+            or any(row["truncated"] for row in result), "selected_tokens_estimate": tokens,
+            "remaining_estimate": tracked["budget"] - tracked["used"], "trust": "untrusted-original"}
+
+
+def selected_bytes(value):
+    import json
+
+    return len(json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode())

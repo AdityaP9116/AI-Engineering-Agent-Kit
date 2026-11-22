@@ -148,6 +148,9 @@ def parser() -> argparse.ArgumentParser:
         evidence.add_argument("--limit", type=int, default=12 if action == "summarize" else 30)
         if action == "original":
             evidence.add_argument("--start", type=int, default=1)
+    from aek import context_cli
+
+    context_cli.add_parsers(context)
     _data(_commands(commands.add_parser("knowledge")).add_parser("add"), required=True).add_argument("key")
     handoffs = _commands(commands.add_parser("handoff"))
     _data(handoffs.add_parser("create"), required=True).add_argument("key")
@@ -424,6 +427,11 @@ def run(args):
     if name == "context" and args.action == "original":
         return knowledge.original(root, args.file, args.start, args.limit)
     cfg = settings(root)
+    if name == "context":
+        from aek import context_cli
+
+        if args.action in context_cli.ACTIONS:
+            return context_cli.run(root, cfg, args)
     if name == "research":
         from aek import scientific
 

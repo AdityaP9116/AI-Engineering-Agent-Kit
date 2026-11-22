@@ -43,7 +43,7 @@ PROFILES = {
 }
 SECRET = re.compile(
     r"(?i)(?:\b(?:sk-[a-z0-9_-]{8,}|ntn_[a-z0-9_-]{8,}|gh[pousr]_[a-z0-9_]{8,}"
-    r"|github_pat_[a-z0-9_]{8,}|AKIA[A-Z0-9]{16})\b"
+    r"|github_pat_[a-z0-9_]{8,}|ctx7sk[a-z0-9_-]{8,}|AKIA[A-Z0-9]{16})\b"
     r"|-----BEGIN [A-Z ]*PRIVATE KEY-----"
     r"|\b(?:Bearer|Basic)\s+[A-Za-z0-9._~+/-]{8,}=*"
     r"|[a-z][a-z0-9+.-]*://[^/\s@]+:[^/\s@]+@"

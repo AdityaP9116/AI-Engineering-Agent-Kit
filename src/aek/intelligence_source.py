@@ -92,7 +92,7 @@ def _match(path, pattern):
     )
 
 
-def allowed(path: str, cfg: dict, *, code_only=False) -> bool:
+def allowed(path: str, cfg: dict, *, code_only=False, extra_suffixes=()) -> bool:
     parts = PurePosixPath(path).parts
     if (
         not parts or any(part.startswith(".") or part.casefold() in BLOCKED for part in parts)
@@ -101,7 +101,7 @@ def allowed(path: str, cfg: dict, *, code_only=False) -> bool:
     ):
         return False
     suffix = PurePosixPath(path).suffix.casefold()
-    if suffix not in (CODE if code_only else TEXT) and (
+    if suffix not in (CODE if code_only else TEXT) and suffix not in extra_suffixes and (
         code_only or parts[-1] not in {"Makefile", "Dockerfile", "LICENSE"}
     ):
         return False
@@ -210,6 +210,8 @@ def native(root: Path, cfg: dict, term: str, intent: str, limit: int, path=None,
                     else needle in line.casefold()
                 ):
                     hit = {"path": name, "line": index, "text": line[:350], "sha256": sha}
+                    if len(line) > 350:
+                        hit["excerpt_truncated"] = True
                     if intent in {"definition", "references", "implementation"}:
                         hit["match"] = "lexical"
                     hits.append(hit)
