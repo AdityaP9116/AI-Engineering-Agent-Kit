@@ -29,7 +29,7 @@ aek --root $project init --profile ai-kernels
 aek --root $project validate
 ```
 
-For a local wheel, run `uv tool install /path/to/ai_engineering_agent_kit-0.3.0-py3-none-any.whl`. Existing Python 3.11 is sufficient. If the shell does not find `aek`, use the uv tool bin location shown by `uv tool dir --bin`.
+For a local wheel, run `uv tool install --offline /path/to/ai_engineering_agent_kit-0.4.0-py3-none-any.whl`. Existing Python 3.11 is sufficient. If the shell does not find `aek`, use the uv tool bin location shown by `uv tool dir --bin`.
 
 ## Existing settings and reinstalling
 
@@ -37,7 +37,7 @@ The installer copies portable skills into `.agents/skills/aek-*/` and `.claude/s
 
 `init --dry-run` reports creates, unchanged files and conflicts. `init --show-file AGENTS.md` returns the proposed content. To retain existing instructions, review and integrate the generated policy in the existing file. AEK recognizes the generated instructions inside that file. If Notion is enabled, merge the generated server entry into the existing provider configuration with `--show-file .codex/config.toml` or `--show-file .mcp.json`. AEK recognizes compatible server entries and preserves unrelated settings. Until conflicts are resolved, apply exits before writing files.
 
-The project configuration is `.aek/project.toml`. Explicit values that disagree with established settings fail. To change modes, profiles or providers, review the configuration and rerun dry-run. Remove or archive obsolete generated files after checking for user edits. Upgrades follow the same procedure. AEK never replaces existing files. If interrupted, rerun with the same options. Files published before interruption are recognized. Filesystems need atomic no-replace publication support (Windows rename or POSIX hard links within the project filesystem).
+The project configuration is `.aek/project.toml`. Explicit values that disagree with established settings fail. To change modes, profiles or providers, review the configuration and rerun dry-run. Remove or archive obsolete generated files after checking for user edits. Initialization adds missing files. If interrupted, preview the remaining files before rerunning. For an existing project's managed adapter updates, use `aek upgrade` and approve the exact manifest. Use `aek upgrade history` to inspect interrupted operations and `aek upgrade rollback` to preview restoration. [Central management and recovery](central-management.md). Filesystems need atomic no-replace publication support (Windows rename or POSIX hard links within the project filesystem).
 
 The SQLite database and Notion links live under `.aek/local/`. Keep a private backup before removing or relocating this directory. To uninstall, use the inventory from `aek init --dry-run` and manually remove only reviewed AEK files and entries. Use `uv tool uninstall ai-engineering-agent-kit` to remove the CLI from uv's tool environment.
 
@@ -46,6 +46,8 @@ The SQLite database and Notion links live under `.aek/local/`. Keep a private ba
 Native lookup works in a Git worktree. Graphify and Serena install separately, into the operating system where the tools will run. Run `aek intelligence status` to inspect availability. Use the [codebase intelligence guide](codebase-intelligence.md) to preview scoped index creation and explicit Serena host configuration. To add the new skill to an existing project, start with `aek init --dry-run`. Exact legacy generated copies are accepted without replacement.
 
 ## Registry
+
+Use `aek projects` for OS-local registration and checkout lifecycle management. The explicit registry-directory mode remains available for existing portfolio workflows. [Central project registry](central-management.md#initialize-or-register).
 
 Use a dedicated private directory and initialize the project with `--registry-directory /path/to/registry`. Refresh the mapping after research or Notion changes with `aek registry sync --directory /path/to/registry`. Inspect it using `aek registry list --directory /path/to/registry`. The registry associates project ID, name, repository, portfolio, mode, profile, status, owner metadata, phase statuses, and last verified transfer. It does not grant access to other repositories or portfolios.
 

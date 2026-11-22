@@ -62,3 +62,7 @@ Review the research question, source selection and stopping conditions in the ph
 ## Selecting task context
 
 Use `aek context retrieve --level 0` to locate the active task. Select one focused route and pass a named receipt to share its budget across evidence and expansion. For an engineering failure, retrieve the original log and use its hash-checked lines in the Verify and Record stages. For a handoff, prefer exact source references or a small Git diff. [Context optimization workflow](context-optimization.md).
+
+## Approving framework upgrades
+
+Preview the selected checkout with `aek upgrade`. Review expected hashes and preserved customizations before approving the digest. Verify the resulting inventory and retain the receipt for rollback. A pending operation accepts its original digest after a partial interruption. [Management and recovery commands](central-management.md).

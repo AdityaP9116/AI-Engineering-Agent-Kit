@@ -134,6 +134,29 @@ def status(root: Path, paths: dict[str, str]) -> dict[str, str]:
     return results
 
 
+def publish_bytes(path, content, *, replace=False, verify=None):
+    """Stage beside the target and atomically publish one complete file."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, temporary = tempfile.mkstemp(prefix=".aek-install-", dir=path.parent)
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(content)
+            handle.flush()
+            os.fsync(handle.fileno())
+        if verify is not None:
+            verify()
+        if replace:
+            if os.name == "posix":
+                os.chmod(temporary, path.stat().st_mode & 0o777)
+            os.replace(temporary, path)
+        elif os.name == "nt":
+            os.rename(temporary, path)
+        else:
+            os.link(temporary, path)
+    finally:
+        Path(temporary).unlink(missing_ok=True)
+
+
 def apply_files(root: Path, paths: dict[str, str], dry_run: bool) -> dict[str, str]:
     results = status(root, paths)
     conflicts = [name for name, result in results.items() if result == "conflict"]
@@ -145,24 +168,12 @@ def apply_files(root: Path, paths: dict[str, str], dry_run: bool) -> dict[str, s
         if result != "create":
             continue
         path = project_path(root, name)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        # Publish a complete file in one operation. A concurrent writer can never be replaced.
-        fd, temporary = tempfile.mkstemp(prefix=".aek-install-", dir=path.parent)
         try:
-            with os.fdopen(fd, "wb") as handle:
-                handle.write(paths[name].encode("utf-8"))
-                handle.flush()
-                os.fsync(handle.fileno())
-            try:
-                if os.name == "nt":
-                    os.rename(temporary, path)
-                else:
-                    os.link(temporary, path)
-            except FileExistsError as exc:
-                if status(root, {name: paths[name]})[name] != "unchanged":
-                    raise Error(f"File appeared during installation: {name}") from exc
-        finally:
-            Path(temporary).unlink(missing_ok=True)
+            publish_bytes(path, paths[name].encode("utf-8"))
+        except FileExistsError as exc:
+            if status(root, {name: paths[name]})[name] != "unchanged":
+                raise Error(f"File appeared during installation: {name}") from exc
+            continue
         results[name] = "created"
     return results
 
@@ -204,7 +215,10 @@ def git_info(root: Path) -> dict:
 def init(
     root: Path, *, key=None, name=None, profile=None, mode=None, providers=None,
     notion_mcp=None, github_url=None, owner=None, dry_run=False, show_file=None,
+    preferences=None, snapshot=None, focused=None, approved=None,
 ) -> dict:
+    from aek import project_upgrade, user_config
+
     if not root.is_dir():
         raise Error("Target directory must exist")
     git = git_info(root)
@@ -219,15 +233,22 @@ def init(
         "id": key, "name": name, "profile": profile, "mode": mode,
         "providers": providers, "notion_mcp": notion_mcp,
     }
+    preferences = preferences or {}
+    user_config.validate({"schema": 1, "defaults": preferences})
+    budgets = {key: value for key, value in (("snapshot", snapshot), ("focused", focused)) if value is not None}
+    user_config.validate({"schema": 1, "defaults": budgets})
     defaults = {
         "id": re.sub(r"[^a-z0-9]+", "-", root.name.casefold()).strip("-")[:64] or "project",
-        "name": root.name or "Project", "profile": "general", "mode": "balanced",
-        "providers": ["codex", "claude"], "notion_mcp": False,
+        "name": root.name or "Project", **user_config.BUILTINS, "notion_mcp": False,
     }
+    defaults.update({key: preferences[key] for key in user_config.BUILTINS if key in preferences})
     config = project_path(root, CONFIG)
     if config.exists():
-        project = settings(root)["project"]
-        if any(project[field] != value for field, value in explicit.items() if value is not None):
+        cfg = settings(root)
+        project = cfg["project"]
+        if (any(project[field] != value for field, value in explicit.items() if value is not None)
+            or any(cfg.get("context", {}).get(key, MODES[project["mode"]][key]) != value
+                   for key, value in budgets.items())):
             raise Error("Existing settings differ. Review changes in .aek/project.toml explicitly")
         paths = adapter_files(project)
     else:
@@ -240,13 +261,33 @@ def init(
         if not selected or len(set(selected)) != len(selected) or set(selected) - {"codex", "claude"}:
             raise Error("Configure codex, claude or both providers")
         require_public_text(project, "Project configuration")
-        paths = adapter_files(project) | {CONFIG: render_config(project)}
+        context = {key: preferences[key] for key in ("snapshot", "focused") if key in preferences} | budgets
+        content = render_config(project)
+        if context:
+            content += "\n[context]\n" + "".join(f"{key} = {value}\n" for key, value in sorted(context.items()))
+        paths = adapter_files(project) | {CONFIG: content}
     require_public_text({"github_url": github_url, "owner": owner}, "Project metadata")
     if show_file is not None:
         if show_file not in paths:
             raise Error("The selected settings do not generate that file")
         return {"file": show_file, "content": paths[show_file]}
-    results = apply_files(root, paths, dry_run)
+    database = project_path(root, f"{LOCAL}/state.sqlite3")
+    if database.exists():
+        with Store(root).transaction(write=False) as conn:
+            project_upgrade.manifest(conn)
+            if project_upgrade.pending(conn) and not dry_run:
+                raise Error("Finish the interrupted framework operation before initialization")
+    for path in paths:
+        if project_upgrade.managed_name(path):
+            project_upgrade.target(root, path)
+    observed = status(root, paths)
+    plan = {"operation": "init", "root": str(root), "project": project, "git": git,
+            "file_states": observed, "assets": {name: hashlib.sha256(text.encode()).hexdigest()
+                                                for name, text in paths.items()},
+            "existing_config": hashlib.sha256(config.read_bytes()).hexdigest() if config.is_file() else None,
+            "registration_metadata": {"github_url": github_url, "owner": owner}}
+    token = user_config.approval(plan, approved)
+    results = observed if dry_run else apply_files(root, paths, False)
     if not dry_run:
         settings(root)
         store = Store(root, create=True)
@@ -262,7 +303,9 @@ def init(
                 "created_at": previous.get("created_at") or now(),
             }
             put(conn, "project", project["id"], updated, replace=True)
-    return {"project": project, "git": git, "dry_run": dry_run, "files": results}
+            project_upgrade.record_install(root, conn, results, paths)
+    return {"project": project, "git": git, "dry_run": dry_run, "files": results, "digest": token,
+            "asset_hashes": plan["assets"]}
 
 
 def validate(root: Path) -> dict:

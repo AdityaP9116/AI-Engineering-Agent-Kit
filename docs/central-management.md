@@ -1,0 +1,84 @@
+# Central management
+
+Install the AEK executable once per native environment. Manage preferences and checkout references separately from project files, private databases and host authorization.
+
+## Install or replace the executable
+
+From a reviewed checkout, build the release and install its wheel offline.
+
+```console
+uv build --offline
+uv tool install --offline dist/ai_engineering_agent_kit-0.4.0-py3-none-any.whl
+aek --version
+```
+
+`uv tool install .` installs from the selected checkout. For a configured package index, `uv tool install "ai-engineering-agent-kit==0.4.0"` selects that exact release when it is published there. Use `uv tool upgrade ai-engineering-agent-kit` for an existing index installation within its original version constraints. For reviewed local wheels, pass the new wheel path to `uv tool install`. Verify the executable version and artifact hash separately. [Official uv tool guidance](https://docs.astral.sh/uv/guides/tools/#upgrading-tools).
+
+Installing or replacing the executable leaves existing adapters until you approve a project upgrade. Provider runtimes, third-party skills and remote authorizations continue through their respective workflows.
+
+## Set user defaults
+
+Windows uses `%LOCALAPPDATA%\AEK`. Linux and WSL use `$XDG_STATE_HOME/aek`, with `~/.local/state/aek` as the fallback. The directory contains `config.toml` and, after the first approved write, `registry.sqlite3`. `AEK_HOME` can select an absolute local directory outside Git checkouts and AEK projects. Linked and reparse-point components are refused. WSL requires native Linux storage for the management home and its registered projects.
+
+```console
+aek config show
+aek config set --profile ai-kernels --provider codex --mode balanced --focused 1200
+aek config set --profile ai-kernels --provider codex --mode balanced --focused 1200 --approve DIGEST
+aek config export
+aek config set --from reviewed-defaults.json
+```
+
+Use the digest printed by the preview with the same command. `--clear` removes a preference on approval. Portable JSON and TOML contain only schema 1 preferences. Portable files exclude permissions, paths and credentials. Use separate homes on native Windows and WSL. A copied registry is refused when its home or environment identity differs.
+
+Explicit flags win during initialization. Existing schema 1 projects keep their stored settings. New projects can copy user preferences where flags are absent. Unset values come from the built-in defaults, including the selected mode's context budgets. Profiles select existing canonical skills. `aek config explain` reports the value and origin. Security settings and provider credentials remain separately scoped.
+
+## Initialize or register
+
+Run these commands in the intended checkout.
+
+```console
+aek init --dry-run --profile ml-research --provider claude
+aek init --profile ml-research --provider claude --approve-init DIGEST
+aek init --no-central
+aek init --register --dry-run
+aek init --register --approve-init COMBINED_DIGEST
+aek projects register /absolute/path/to/project --as engineering
+aek projects register /absolute/path/to/project --as engineering --approve DIGEST
+aek projects status engineering --inspect
+```
+
+Existing flags and the project-only `aek init` workflow remain supported. Initialization only adds missing outputs and stops for conflicting files. A combined init and registration previews both operations. If central registration cannot complete after files were created, preview `projects register` independently. `--no-central` selects built-in defaults and skips the user home.
+
+Registration records a project ID, checkout path and Git repository identity when available. Multiple verified checkouts of the same project can use distinct registry keys. Repository and project identity conflicts are rejected. `projects list` and `projects status` show stored observations. Use `--inspect` for one checkout's current state. `projects refresh`, `projects unavailable`, `projects move` and `projects unregister` use the same preview and approval flow. Move requires a matching repository identity and an unavailable previous path. Unregistration removes the registry reference while retaining the checkout and its local state.
+
+## Inventory, upgrade and rollback
+
+```console
+aek upgrade inventory
+aek upgrade --dry-run
+aek upgrade --approve UPGRADE_DIGEST
+aek upgrade history
+aek upgrade rollback UPGRADE_ID
+aek upgrade rollback UPGRADE_ID --approve ROLLBACK_DIGEST
+```
+
+The inventory shows recorded and observed hashes, expected template hashes, provider, ownership and the last managed operation. New installations record only files AEK created. Legacy files are eligible for adoption on approval when their content exactly matches canonical bytes after line-ending normalization. Bounded replacement of a known older canonical skill also requires an approved preview. Uncertain ownership, modified adapters, external skill receipts, and obsolete files are preserved. Missing safe files can still be added. This applies to custom instructions, research profile edits, third-party skills and unrelated MCP entries.
+
+An approved upgrade stores scoped before and after hashes and bounded backup bytes in the project-local journal. Publication is atomic per file. A partial operation remains pending. Repeat the same approved command to resume, after inspecting `upgrade history` if needed. A path that matches neither reviewed state requires manual review before retry. For an interrupted first initialization, obtain a fresh init preview for the remaining missing files.
+
+Rollback applies to the latest completed upgrade and verifies its recorded outputs. A changed output blocks rollback. A removed output must belong to the approved operation. AEK retains the twelve latest completed framework operations and their backups. It leaves unrelated project records intact. AEK serializes its own framework commands with SQLite. An external editor can still race between the final hash check and a filesystem operation.
+
+## Compatibility and diagnostics
+
+```console
+aek doctor --global
+aek doctor --global --inspect
+aek integrations
+aek integrations --project --environment HOST_ID
+```
+
+The global summary reads stored registration observations. The inspection option also reads the selected checkout. The integration catalog shows reviewed contracts separately from recorded tool availability and its freshness. Use the existing environment verification and skill lifecycle commands to establish current host availability, exact installed bytes and native discovery. A catalog entry or generated adapter does not grant access or launch a tool.
+
+Project configuration remains schema 1. The management home and per-project inventory each have their own schema 1. New management records are additive. Unknown versions require a compatible executable. Earlier executables ignore these additive records. Complete a pending framework operation before using an earlier executable for project management.
+
+Use `uv tool uninstall ai-engineering-agent-kit` to remove the executable. Review the managed inventory before removing project files. Manage user-home data separately, and preserve private project-state backups before any manual cleanup.
