@@ -9,7 +9,7 @@ from pathlib import Path
 from aek import environment_registry as env
 from aek import knowledge
 from aek import memory_records as mr
-from aek.core import Error, get, identifier, now, records, required
+from aek.core import Error, get, identifier, now, put, records, required
 
 TRUST = "Historical evidence. Check source and current applicability before acting."
 CAPTURE_EVENTS = {"execute": "implementation", "verify": "verification", "record": "handoff"}
@@ -25,6 +25,7 @@ class LocalMemory:
         if previous is not None and previous != self.owner:
             raise Error("Memory belongs to a different checkout or host. Transfer it through a reviewed export")
         self.policy = mr.policy(conn)
+        self._cutoff = datetime.now(UTC) - timedelta(days=self.policy["retain_days"])
         self._scope = None
 
     def scope(self):
@@ -92,7 +93,7 @@ class LocalMemory:
         return self.retained(row["opened_at"]) and row["repository"] == self.scope()["repository"]
 
     def retained(self, at):
-        return datetime.fromisoformat(at) >= datetime.now(UTC) - timedelta(days=self.policy["retain_days"])
+        return datetime.fromisoformat(at) >= self._cutoff
 
     def session(self, key):
         self.enabled()
@@ -113,13 +114,18 @@ class LocalMemory:
             "context": self.context(query or session["objective"], session=key),
         }
 
-    def _store_observations(self, rows):
+    def _check_import_dependencies(self, rows):
         ids = {row["id"] for row in rows}
         for row in rows:
             for key in row["supersedes"]:
+                if key in ids:
+                    continue
                 prior = get(self.conn, mr.OBSERVATION, key)
-                if key not in ids and (prior is None or prior["repository"] != row["repository"]):
-                    raise Error("Import the in-scope superseded record together with its successor")
+                if prior is None or scope_ids(prior) != scope_ids(row):
+                    raise Error(f"Observation {row['id']} requires superseded observation {key}. "
+                                "Include it in the reviewed import or import it first")
+
+    def _store_observations(self, rows):
         counts = {"new": 0, "aggregated": 0, "unchanged": 0}
         for row in rows:
             key = row["id"]
@@ -127,10 +133,13 @@ class LocalMemory:
             dates = sorted(set(row["events"]) | set(prior["events"] if prior else ()))
             if len(dates) > mr.BATCH:
                 raise Error("Repeated-event limit reached for this observation")
-            if prior and dates == prior["events"]:
+            updated = row | {"events": dates}
+            if prior and prior.get("superseded"):
+                updated["superseded"] = True
+            if updated == prior:
                 counts["unchanged"] += 1
                 continue
-            mr.bounded_put(self.conn, self.policy, mr.OBSERVATION, key, row | {"events": dates}, previous=prior)
+            mr.bounded_put(self.conn, self.policy, mr.OBSERVATION, key, updated, previous=prior)
             counts["aggregated" if prior else "new"] += 1
         return counts
 
@@ -162,7 +171,10 @@ class LocalMemory:
                 key = identifier(item.get("session"))
                 if key not in pending_sessions:
                     raise Error("Portable summaries require their source session")
-                normalized = self._summary(pending_sessions[key], item.get("data"), mr.timestamp(item.get("closed_at")))
+                closed_at = mr.timestamp(item.get("closed_at"))
+                if not self.retained(closed_at):
+                    raise Error("Portable summary exceeds the current retention period. Export a fresh selection")
+                normalized = self._summary(pending_sessions[key], item.get("data"), closed_at)
                 if normalized["id"] != item.get("id"):
                     raise Error("Portable summary fingerprint differs from its content")
                 summaries.append(normalized)
@@ -180,6 +192,7 @@ class LocalMemory:
             raise Error("Select reviewed observations or summaries to import")
         if any(not all(self.retained(at) for at in row["events"]) for row in rows):
             raise Error("Observation exceeds the current retention period")
+        self._check_import_dependencies(rows)
         content = {"rows": rows, "sessions": pending_sessions, "summaries": summaries}
         preview = mr.manifest("import", self.project, repository=self.scope()["repository"], policy=self.policy,
                               reviewed_by=reviewer, selection=mr.digest(content), ids=[row["id"] for row in rows],
@@ -198,6 +211,10 @@ class LocalMemory:
     def _portable_row(self, data, sessions):
         if not isinstance(data, dict):
             raise Error("Use portable observation objects")
+        data = dict(data)
+        superseded = data.pop("superseded", False)
+        if type(superseded) is not bool:
+            raise Error("Portable supersession flag must be a boolean")
         key = identifier(data.get("session"))
         if key not in sessions:
             raise Error("Portable observations require their source session")
@@ -211,6 +228,11 @@ class LocalMemory:
         row["events"] = dates
         if row != data:
             raise Error("Portable observation metadata or fingerprint differs from its content")
+        row["events"] = [at for at in dates if self.retained(at)]
+        if not row["events"]:
+            raise Error(f"Observation {row['id']} has no retained events. Export a fresh selection")
+        if superseded:
+            row["superseded"] = True
         return row
 
     def _summary(self, session, data, closed_at):
@@ -314,8 +336,13 @@ class LocalMemory:
 
     def _superseded(self):
         repository = self.scope()["repository"]
-        return {prior for row in records(self.conn, mr.OBSERVATION)
-                if row["repository"] == repository and row["project"] == self.project for prior in row["supersedes"]}
+        superseded = set()
+        for row in records(self.conn, mr.OBSERVATION):
+            if row["repository"] == repository and row["project"] == self.project:
+                superseded.update(row["supersedes"])
+                if row.get("superseded"):
+                    superseded.add(row["id"])
+        return superseded
 
     def ranked(self, query, *, session=None, task=None, file=None, symbol=None, category=None,
                revision=None, since=None, limit=10):
@@ -366,13 +393,30 @@ class LocalMemory:
             row for row in self.visible() if row["session"] == session
         ]
         mr.items(rows, mr.BATCH, "selected export rows")
+        selected = {row["id"] for row in rows}
+        superseded = self._superseded() if rows else set()
+        portable = []
+        for row in rows:
+            for key in row["supersedes"]:
+                if key in selected:
+                    continue
+                prior = get(self.conn, mr.OBSERVATION, key)
+                if prior is None or not self._eligible(prior):
+                    raise Error(f"Cannot export observation {row['id']}: dependency {key} is missing, expired, "
+                                "or excluded. Select observations with available dependencies")
+                raise Error(f"Observation {row['id']} requires superseded observation {key}. "
+                            "Use --id for each record and review the complete selection")
+            item = row | {"events": [at for at in row["events"] if self.retained(at)]}
+            if row["id"] in superseded:
+                item["superseded"] = True
+            portable.append(item)
         summaries = [row for row in records(self.conn, mr.SUMMARY) if row["session"] == session
                      and self.retained(row["closed_at"])
-                     and set(row["data"]["observations"]) <= {item["id"] for item in rows}]
+                     and set(row["data"]["observations"]) <= selected]
         used = sorted({row["session"] for row in rows + summaries})
         if not used:
             raise Error("No eligible observations or summaries matched the export")
-        return {"schema": 1, "reviewed_by": reviewer, "observations": rows, "summaries": summaries,
+        return {"schema": 1, "reviewed_by": reviewer, "observations": portable, "summaries": summaries,
                 "sessions": [session_identity(self.session(key)) for key in used]}
 
     def deletion(self, ids, session, expired, approval):
@@ -380,7 +424,8 @@ class LocalMemory:
             raise Error("Select observation or summary IDs, one session, or expired records")
         known = self.scope()["repository"]
         sessions = {row["id"]: row for row in records(self.conn, mr.SESSION) if row["repository"] == known}
-        observations = {row["id"]: row for row in records(self.conn, mr.OBSERVATION) if row["repository"] == known}
+        observations = {row["id"]: row for row in records(self.conn, mr.OBSERVATION)
+                        if row["repository"] == known and row["project"] == self.project}
         summaries = {row["id"]: row for row in records(self.conn, mr.SUMMARY) if row["session"] in sessions}
         if session and session not in sessions:
             raise Error("Unknown session in this repository")
@@ -400,12 +445,21 @@ class LocalMemory:
         }
         choices = {mr.SESSION: {key: sessions[key] for key in session_ids},
                    mr.OBSERVATION: observations_to_remove, mr.SUMMARY: summaries_to_remove}
-        preview = mr.manifest("delete", self.project, repository=known, selection=mr.digest(choices),
-                              records={kind: sorted(rows) for kind, rows in choices.items()})
+        preserve = {
+            key: observations[key] for row in observations_to_remove.values() for key in row["supersedes"]
+            if key in observations and key not in observations_to_remove and not observations[key].get("superseded")
+        }
+        preview = mr.manifest("delete", self.project, repository=known,
+                              selection=mr.digest({"delete": choices, "preserve": preserve}),
+                              records={kind: sorted(rows) for kind, rows in choices.items()},
+                              preserve_supersession=sorted(preserve))
         if approval is not None:
             mr.approve(preview, approval)
             for kind, selected in choices.items():
                 self.conn.executemany("DELETE FROM records WHERE kind=? AND id=?", [(kind, key) for key in selected])
+            # Keep only a flag on each surviving predecessor. No deleted content or successor ID is copied.
+            for key, row in preserve.items():
+                put(self.conn, mr.OBSERVATION, key, row | {"superseded": True}, replace=True)
         return preview | {"applied": approval is not None}
 
     def promote(self, key, data, approval):

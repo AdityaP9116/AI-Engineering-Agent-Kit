@@ -334,6 +334,109 @@ def test_external_version_gate_and_local_fallback(root, capsys, monkeypatch):
     assert "separate native checkout" in memory(root, capsys, "status", exit_code=2)
 
 
+@pytest.mark.parametrize("expired", [False, True], ids=["explicit-deletion", "retention-cleanup"])
+def test_superseded_observation_cannot_be_promoted_after_successor_is_deleted(root, capsys, expired):
+    enable(root, capsys)
+    start(root, capsys)
+    entry = observation("Earlier calibration claim.", files=["kernel.py"])
+    payload = envelope(entry)
+    prior, = apply(root, capsys, "import", data=payload)["ids"]
+    promotion = {"id": "earlier-claim", "reviewed_by": "Fixture owner", "record": {
+        "kind": "knowledge", "title": "Earlier calibration", "summary": "The earlier claim was considered.",
+        "sources": [f"git:{git(root, 'rev-parse', 'HEAD')}#kernel.py"],
+    }}
+    old_approval = memory(root, capsys, "promote", prior, data=promotion)
+    newer = observation("Later contradiction that must be removed.", supersedes=[prior],
+                        verification="contradicted", observed_at=(datetime.now(UTC) - timedelta(days=2)).isoformat())
+    successor, = apply(root, capsys, "import", data=envelope(newer))["ids"]
+    assert memory(root, capsys, "show", prior)["freshness"] == "superseded"
+
+    if expired:
+        enable(root, capsys, retain_days=1)
+    selection = ("--expired",) if expired else ("--id", successor)
+    preview = memory(root, capsys, "delete", *selection)
+    assert preview["records"][memory_records.OBSERVATION] == [successor]
+    assert preview["preserve_supersession"] == [prior] and not preview["applied"]
+    assert "superseded" not in memory(root, capsys, "show", prior)
+    assert memory(root, capsys, "delete", *selection, "--approve", preview["digest"])["applied"]
+    assert "current evidence" in memory(root, capsys, "promote", prior,
+        "--approve", old_approval["digest"], data=promotion, exit_code=2)
+    assert memory(root, capsys, "show", prior)["freshness"] == "superseded"
+    assert apply(root, capsys, "import", data=payload)["unchanged"] == 1
+    assert memory(root, capsys, "search", "calibration")["results"][0]["freshness"] == "superseded"
+    with Store(root).transaction(write=False) as conn:
+        stored = conn.execute("SELECT data FROM records WHERE kind = 'memory-observation'").fetchall()
+        assert len(stored) == 1
+        assert "Later contradiction" not in stored[0][0] and successor not in stored[0][0]
+        assert conn.execute("SELECT count(*) FROM records WHERE kind = 'knowledge'").fetchone()[0] == 0
+
+
+def test_export_and_import_trim_expired_events_without_changing_identity(root, capsys, tmp_path):
+    enable(root, capsys)
+    start(root, capsys)
+    entry = observation("Repeated calibration runs.")
+    older = (datetime.now(UTC) - timedelta(days=2)).isoformat()
+    key, = apply(root, capsys, "import", data=envelope(entry | {"observed_at": older}))["ids"]
+    assert apply(root, capsys, "import", data=envelope(entry))["aggregated"] == 1
+    untrimmed = memory(root, capsys, "export", "--id", key, "--reviewed-by", "Fixture owner")
+    original, = untrimmed["observations"]
+    assert len(original["events"]) == 2
+
+    enable(root, capsys, retain_days=1)
+    exported = memory(root, capsys, "export", "--id", key, "--reviewed-by", "Fixture owner")
+    row, = exported["observations"]
+    assert row == original | {"events": original["events"][1:]}
+    assert row["id"] == key
+
+    destination = checkout(tmp_path / "retained-import")
+    enable(destination, capsys, retain_days=1)
+    accepted = apply(destination, capsys, "import", data=exported)
+    assert accepted["ids"] == [key] and accepted["new"] == 1
+    # A bundle made before expiry is also safe to import after the policy cutoff changes.
+    assert apply(destination, capsys, "import", data=untrimmed)["unchanged"] == 1
+    recovered = memory(destination, capsys, "show", key)
+    assert recovered["events"] == row["events"] and recovered["occurrences"] == 1
+    entirely_expired = untrimmed | {"observations": [original | {"events": original["events"][:1]}]}
+    assert "no retained events" in memory(destination, capsys, "import", data=entirely_expired, exit_code=2)
+
+
+def test_portable_supersession_requires_reviewed_dependencies_and_preserves_history(root, capsys, tmp_path):
+    enable(root, capsys)
+    start(root, capsys)
+    earlier = observation("Earlier calibration claim.", observed_at=(datetime.now(UTC) - timedelta(days=2)).isoformat())
+    prior, = apply(root, capsys, "import", data=envelope(earlier))["ids"]
+    original = memory(root, capsys, "export", "--id", prior, "--reviewed-by", "Fixture owner")
+    start(root, capsys, key="session-b")
+    successor, = apply(root, capsys, "import", data=envelope(
+        observation("Later calibration claim.", supersedes=[prior]), session="session-b"))["ids"]
+
+    incomplete = memory(root, capsys, "export", "--session", "session-b", "--reviewed-by", "Fixture owner", exit_code=2)
+    assert "--id" in incomplete and prior in incomplete
+    complete = memory(root, capsys, "export", "--id", prior, "--id", successor, "--reviewed-by", "Fixture owner")
+    assert {row["id"] for row in complete["observations"]} == {prior, successor}
+    destination = checkout(tmp_path / "supersession-import")
+    enable(destination, capsys)
+    partial = complete | {"observations": [row for row in complete["observations"] if row["id"] == successor]}
+    assert prior in memory(destination, capsys, "import", data=partial, exit_code=2)
+
+    apply(destination, capsys, "import", data=complete)
+    assert memory(destination, capsys, "show", prior)["freshness"] == "superseded"
+    enable(root, capsys, retain_days=1)
+    blocked = memory(root, capsys, "export", "--id", successor, "--reviewed-by", "Fixture owner", exit_code=2)
+    assert prior in blocked and "missing, expired, or excluded" in blocked
+    enable(root, capsys, retain_days=30)
+    apply(root, capsys, "delete", "--id", successor)
+    preserved = memory(root, capsys, "export", "--id", prior, "--reviewed-by", "Fixture owner")
+    assert preserved["observations"][0]["id"] == prior and successor not in json.dumps(preserved)
+
+    other = checkout(tmp_path / "invalidated-import")
+    enable(other, capsys)
+    apply(other, capsys, "import", data=original)
+    apply(other, capsys, "import", data=preserved)
+    assert apply(other, capsys, "import", data=original)["unchanged"] == 1
+    assert memory(other, capsys, "show", prior)["freshness"] == "superseded"
+
+
 def test_comparative_retrieval(root, capsys):
     enable(root, capsys)
     start(root, capsys)

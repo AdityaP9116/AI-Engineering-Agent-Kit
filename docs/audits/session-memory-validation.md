@@ -68,3 +68,22 @@ Wall time is the median of five repeats per query. CPU is the median of five bat
 | `aek openspec check session-memory` and `openspec validate session-memory --strict` | Passed with OpenSpec 2.1.1 | Shared specification validated using Windows |
 
 Both suites skipped the opt-in live Graphify and Serena cases. Windows also skipped two symlink cases because the process lacked permission to create links. Ubuntu exercised those cases. The Ubuntu build emitted the pre-existing advisory about its invoking uv version and produced both artifacts. The native Ubuntu environment lacked Node.js and OpenSpec, so strict validation used the Windows CLI.
+
+## Final hardening for PR #7
+
+The hardening started at `9433588b74802a8b28ffc95f938b674b6ecf9f68`. Four new regression cases failed against that revision. Explicit deletion and retention cleanup each let a previously issued promotion approval succeed after its superseding observation was removed. An export kept an expired timestamp on a repeated observation, and a successor-only export omitted a required predecessor.
+
+- Approved deletion now preserves a boolean on each surviving superseded observation in the same transaction as removal. The preview identifies the survivors affected. The flag retains neither deleted content nor the deleted successor's ID. Both deletion modes continue to block promotion with the earlier approval. Reimporting an older copy leaves the flag in place. Removing the survivor removes its flag with the rest of that record.
+- Export trims expired events while preserving the observation fingerprint. Import applies the receiver's retention policy again and rejects records with no retained events. The fixtures transferred mixed-age evidence under equivalent retention, checked the same fingerprint and event count, and reimported an older export without adding expired events or duplicates.
+- Export checks supersession dependencies before producing a bundle. An incomplete selection identifies the missing predecessor and explains how to include it explicitly. An expired, excluded or missing dependency returns a diagnostic without exporting its content. A complete cross-session selection imported successfully. A marked survivor also transferred without its deleted successor.
+- The original comparative measurements above remain from the Phase 5 implementation run. No Claude-Mem worker, native capture hook, model API call, or Notion write ran during this hardening pass.
+
+| Final hardening check | Windows, CPython 3.14.7 | Ubuntu/WSL, CPython 3.12.3 |
+|---|---|---|
+| `uv run --locked --offline --no-sync pytest -q -ra --tb=short` | 133 passed, 4 skipped | 135 passed, 2 skipped |
+| `uv run --locked --offline --no-sync ruff check` | Passed | Passed |
+| `uv run --locked --offline --no-sync aek eval run` | 6 passed | 6 passed |
+| `uv build --offline` | Wheel and source distribution built | Wheel and source distribution built |
+| `aek openspec check session-memory` and `openspec validate session-memory --strict` | Passed with OpenSpec 2.1.1 | Shared specification validated through Windows |
+
+The same opt-in Graphify and Serena tests were skipped on both hosts. Windows also skipped two symlink cases because the process lacked symlink creation permissions. Ubuntu exercised those cases and built both artifacts with the existing advisory about the invoking uv version.

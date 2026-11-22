@@ -92,6 +92,8 @@ aek memory import --data .aek/local/reviewed-memory.json --approve IMPORT_DIGEST
 
 On Windows, use PowerShell 7 or another UTF-8 redirection method. In the receiving checkout, initialize AEK with the same project ID and verify the same Git repository identity. Use a separately approved local policy. Inspect the imported records against the actual receiving revision before starting a fresh session. Imported sessions preserve their original host and are read-only. Existing AEK handoffs remain available when memory is off.
 
+Export includes only retained timestamps from a repeated observation. The receiver applies its own retention cutoff. If an observation has no retained events, export a fresh selection. The observation ID stays the same when timestamps age out. If retention changes the selection between preview and approval, generate a fresh preview. Use an updated AEK CLI in the receiving checkout so it can read the supersession flag. If an observation supersedes another record, select both IDs with `--id` arguments, including any earlier dependencies. AEK stops if a dependency is expired, excluded, or missing. Select records with available dependencies in that case. Export never adds another observation's content to your selection automatically.
+
 ## Promote validated knowledge
 
 Draft a promotion JSON object with `id`, `reviewed_by`, and `record`. The record uses AEK knowledge fields such as `kind`, `title`, `summary`, and `sources`. A finding also needs `basis` and `confidence`. Use a current clean tracked Git artifact in the form `git:FULL_COMMIT#path`, or an existing validated record in the form `aek:knowledge/ID`. The operator reviews the claim itself and its evidence. AEK checks the current revision, source existence, eligibility, duplicate summaries and occupied IDs.
@@ -116,7 +118,9 @@ aek memory delete --id OBSERVATION_OR_SUMMARY_ID
 aek memory delete --session session-a
 ```
 
-Use the displayed digest with the same selection to apply deletion. Deleting an observation removes its dependent summaries in the active Store. Deletion leaves reviewed knowledge, prior exports and backups under their own retention policies. Disabling memory revokes future retrieval and capture in that checkout and retains existing records for explicit deletion. To disable only the external adapter, approve `{"allow_claude_mem_import": false}`.
+Use the displayed digest with the same selection to apply deletion. Deleting an observation removes its dependent summaries in the active Store. If a deleted observation superseded a surviving one, direct deletion and retention cleanup preserve a boolean flag on the survivor. The flag keeps the survivor ineligible for promotion and travels with future exports. It retains no content or ID from the deleted successor and is removed with the surviving observation. Reimporting an older copy cannot clear the flag on an existing observation. Earlier exports cannot reflect later supersession decisions.
+
+Deletion leaves reviewed knowledge, prior exports and backups under their own retention policies. Disabling memory revokes future retrieval and capture in that checkout and retains existing records for explicit deletion. To disable only the external adapter, approve `{"allow_claude_mem_import": false}`.
 
 ## Optional backends and host setup
 
