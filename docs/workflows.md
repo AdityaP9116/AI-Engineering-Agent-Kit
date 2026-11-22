@@ -58,3 +58,7 @@ Start with the project snapshot, workflow and validated knowledge. In projects w
 ## Scientific evidence and experiment handoff
 
 Review the research question, source selection and stopping conditions in the phase plan. Check original provenance before using an excerpt as claim evidence. Where an experiment needs implementation, use the research handoff preview to start the existing engineering workflow with a linked manifest and approved OpenSpec change. [Scientific research workflow](scientific-research.md).
+
+## Selecting task context
+
+Use `aek context retrieve --level 0` to locate the active task. Select one focused route and pass a named receipt to share its budget across evidence and expansion. For an engineering failure, retrieve the original log and use its hash-checked lines in the Verify and Record stages. For a handoff, prefer exact source references or a small Git diff. [Context optimization workflow](context-optimization.md).

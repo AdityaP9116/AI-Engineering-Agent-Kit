@@ -437,6 +437,22 @@ def test_portable_supersession_requires_reviewed_dependencies_and_preserves_hist
     assert memory(other, capsys, "show", prior)["freshness"] == "superseded"
 
 
+def test_context_receipt_does_not_return_deleted_memory(root, capsys):
+    enable(root, capsys)
+    start(root, capsys)
+    key, = apply(root, capsys, "import", data=envelope(observation()))["ids"]
+    args = ("context", "retrieve", "calibration", "--intent", "history", "--backend", "memory",
+            "--receipt", "tracked")
+    first = cli(root, capsys, *args)
+    assert first["items"][0]["source"] == key
+    apply(root, capsys, "delete", "--id", key)
+    after = cli(root, capsys, *args)
+    assert not after["items"] and after["omitted"]["already_returned"] == 0
+    with Store(root).transaction(write=False) as conn:
+        raw = conn.execute("SELECT data FROM records WHERE kind='context-receipt'").fetchone()[0]
+        assert key not in raw and "Calibration tolerance" not in raw
+
+
 def test_comparative_retrieval(root, capsys):
     enable(root, capsys)
     start(root, capsys)

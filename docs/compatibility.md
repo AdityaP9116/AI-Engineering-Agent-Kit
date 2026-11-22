@@ -23,7 +23,9 @@ Initial environment observed on November 20, 2026 in the Windows Codex workspace
 | [Superpowers](https://github.com/obra/superpowers) | Adopt as an optional native plugin (MIT) | Use upstream brainstorming, plan execution, debugging, TDD, verification and review procedures. Install through the Codex plugin catalog or Claude Code's documented marketplace path |
 | [OpenSpec](https://github.com/Fission-AI/OpenSpec) | Adopt CLI and spec artifact conventions (MIT) | Use the supported upstream installer. npm installation requires Node 22.20 or newer per upstream. Run `openspec init` in the project to generate native skills and settings. AEK validates 2.x through a narrow adapter |
 | [Notion MCP](https://developers.notion.com/guides/mcp/get-started-with-mcp) | Adopt official remote OAuth in the native host | Serve live agent reads through scoped workspace access. The optional CLI path uses the documented Notion REST API separately |
-| [Context Mode](https://github.com/mksglu/context-mode) | Optional native integration (Elastic License 2.0) | Install externally if supported by the host. Prefer local sandbox and indexed-tool-output features for large logs. Review its hook behavior and privacy documentation before granting access. AEK's retrieval works independently. The hosted gateway is outside the integration |
+| [Context Mode](https://github.com/mksglu/context-mode) | Pin 2.2.1 for optional host evaluation (Elastic License 2.0) | AEK uses its native log selector and hash-checked expansion. Upstream requires Node 24.15.0 or newer and Git Bash on Windows. |
+| [Context7](https://github.com/upstash/context7) | Optional exact-approved JSON API. Reviewed MCP package 4.7.3 (MIT) | The REST path requires an API key. Local MCP also uses the hosted service. |
+| [Repomix](https://github.com/yamadashy/repomix) | Review 1.19.0 for isolated comparisons (MIT) | Use AEK's native Git-scoped source package by default. Repomix requires Node 22 or newer. |
 | [Serena](https://github.com/oraios/serena) | Optional external MCP integration | Add using upstream setup where semantic navigation adds value. AEK never registers servers silently |
 | [Open Deep Research](https://github.com/langchain-ai/open_deep_research), [PaperQA](https://github.com/Future-House/paper-qa) | Scoped adoption | Planning and synthesis patterns stay in AEK. PaperQA evidence enters through a reviewed local import. Both standalone runtimes remain optional. |
 | [SkillEvaluator](https://github.com/NVIDIA/SkillEvaluator) | Defer | Live host evaluation is a separate follow-up. AEK ships deterministic behavioral scenarios |
@@ -46,3 +48,7 @@ The local memory CLI and generated skills support independent native Windows and
 ## Scientific research verification
 
 The native science CLI and generated provider skills use the existing cross-platform package. The Phase 6 audit separates live Crossref responses, public-source excerpts, CPU verification, provider adapter fixtures and upstream setup limitations. [Phase 6 audit](audits/scientific-research-validation.md).
+
+## Context retrieval verification
+
+Check the current environment with `aek context doctor`. The [Phase 7 audit](audits/context-optimization-validation.md) distinguishes local runs, provider fixtures, upstream contract review and blocked runtime checks.

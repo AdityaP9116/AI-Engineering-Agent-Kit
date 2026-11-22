@@ -166,6 +166,69 @@ def test_failed_discovery_does_not_retry_or_disable_manual_sources(root, capsys,
     assert source(root, capsys, doi=DOI)["bibliography"]["doi"] == DOI
 
 
+def test_context_uses_current_scientific_artifacts(root, capsys):
+    phase(root, capsys)
+    source(root, capsys)
+    corpus(root, capsys)
+    finding(root, capsys)
+    args = ("context", "retrieve", "prefix scan contiguous", "--phase", PHASE, "--budget", "2800")
+    first = cli(root, capsys, *args)
+    assert any(row["type"] == "finding" for row in first["items"])
+    passage = next(row for row in first["items"] if row["type"] == "document-evidence")
+    assert passage["expansion"]["phase"] == PHASE
+    (root / "paper.txt").unlink()
+    changed = cli(root, capsys, *args)
+    assert changed["route"]["stale_documents"] == ["paper"]
+    assert changed["omitted"]["historical"] == 1
+    assert not any(row["type"] in {"finding", "document-evidence"} for row in changed["items"])
+    assert any(row["kind"] == "finding" for row in run(root, capsys, "show", PHASE)["records"])
+
+
+@pytest.mark.parametrize("state", ["metadata-mismatch", "retracted", "corrected", "notice", "source-restricted"])
+def test_context_and_explicit_research_share_citation_state(root, capsys, state):
+    from aek.core import get, put
+
+    phase(root, capsys)
+    source(root, capsys)
+    corpus(root, capsys)
+    recorded = finding(root, capsys)
+    query = "prefix scan contiguous"
+    args = ("context", "retrieve", query, "--phase", PHASE, "--budget", "2800")
+    first = cli(root, capsys, *args)
+    kinds = {"source", "finding", "document-evidence"}
+    assert kinds <= {row["type"] for row in first["items"]}
+    with Store(root).transaction() as conn:
+        key = f"{PHASE}/scan-source"
+        if state == "source-restricted":
+            row = get(conn, "research", key)
+            row["bibliography"]["access"] = "restricted"
+            put(conn, "research", key, row, replace=True)
+        else:
+            put(conn, scholarly.CHECK, key, {
+                "state": state if state == "metadata-mismatch" else "metadata-verified",
+                "metadata": {"correction": state if state != "metadata-mismatch" else "unknown"},
+            })
+    context = cli(root, capsys, *args)
+    assert not {row["type"] for row in context["items"]} & kinds
+    assert context["omitted"]["historical"] >= 3
+    historical = run(root, capsys, "search", PHASE, query)
+    assert kinds <= {row["kind"] for row in historical["matches"]}
+    for row in historical["matches"]:
+        if row["kind"] in kinds:
+            assert row["evidence_freshness"]["state"] == "historical-only"
+            assert any(issue["reason"] == state for issue in row["evidence_freshness"]["issues"])
+    exact = run(root, capsys, "evidence", PHASE, "paper", "section-1.1")
+    assert exact["evidence_freshness"]["state"] == "historical-only"
+    assert exact["citation_state"] == "evidence-location-verified"
+    history = run(root, capsys, "show", PHASE)["records"]
+    assert next(row for row in history if row["id"] == recorded["id"])["scientific"] == recorded["scientific"]
+
+    source(root, capsys, "second-source", title="Prefix scan comparison", ref="doi:10.1234/fixture-second")
+    bounded = cli(root, capsys, *args, "--backend-limit", "1")
+    item, = bounded["items"]
+    assert item["source"] == "doi:10.1234/fixture-second"
+
+
 def test_corpus_scope_hashes_and_bounded_progressive_search(root, capsys):
     phase(root, capsys)
     source(root, capsys, doi=DOI, version="v1", authors=["Ada Example"], year=2024)
