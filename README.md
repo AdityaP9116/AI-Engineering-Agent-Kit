@@ -63,6 +63,7 @@ The demo uses a temporary directory and a simulated kernel task. The default eva
 - [Codebase intelligence and optional integrations](docs/codebase-intelligence.md)
 - [Advanced model and specialist coordination](docs/advanced-orchestration.md)
 - [Comprehensive evaluation suites, verification and comparisons](docs/comprehensive-evaluations.md)
+- [Real-project pilot protocol and native evidence](docs/real-project-pilots.md)
 - [Model routing, context budgets, and usage](docs/routing-context.md)
 - [Architecture and implementation plan](docs/architecture.md)
 - [Compatibility and upstream integrations](docs/compatibility.md)

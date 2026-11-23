@@ -1,0 +1,79 @@
+[
+  {
+    "id": "armscan-reverse-resume",
+    "domain": "kernel",
+    "profile": "ai-kernels",
+    "objective": "Add an independently computed numerical regression for reverse scalar selective scan resumed from a nonzero initial state.",
+    "requirements": [
+      "Keep the existing public API and kernel implementation unchanged.",
+      "Use a deterministic odd-length grouped input with state wider than one SIMD vector, nonzero initial state and distinguishable timesteps.",
+      "Check both output in original time order and the returned final state against a small independent recurrence.",
+      "Cover a one-timestep boundary and include a test that would fail if traversal were forward."
+    ],
+    "scope": [
+      "kernel/arm-scan-core/tests/property.rs"
+    ],
+    "tools": [
+      "Rust stable",
+      "Cargo with pre-fetched locked dependencies"
+    ],
+    "reference": [
+      "kernel/arm-scan-core/src/scalar.rs",
+      "kernel/arm-scan-core/tests/property.rs",
+      "tests/reference/selective_scan_ref.py"
+    ],
+    "sessions": 3,
+    "limitation": "Portable scalar correctness. No NEON or speed claim."
+  },
+  {
+    "id": "armscan-parallel-estimate",
+    "domain": "kernel",
+    "profile": "ai-kernels",
+    "objective": "Avoid integer overflow in automatic channel-parallel work estimation in the Rust selective-scan core.",
+    "requirements": [
+      "Preserve the current parallel threshold and single-channel behavior.",
+      "Keep the estimator monotonic over representable nonnegative dimensions, including synthetic oversized products.",
+      "Keep sequential and Rayon output semantics unchanged.",
+      "Add boundary coverage for threshold and extreme dimensions without allocating buffers of those sizes."
+    ],
+    "scope": [
+      "kernel/arm-scan-core/src/parallel.rs"
+    ],
+    "tools": [
+      "Rust stable",
+      "Cargo with pre-fetched locked dependencies"
+    ],
+    "reference": [
+      "kernel/arm-scan-core/src/parallel.rs",
+      "kernel/arm-scan-core/tests/property.rs"
+    ],
+    "sessions": 1,
+    "limitation": "Functional scheduling decision only. Speed claims need a separate matched hardware experiment."
+  },
+  {
+    "id": "mri-cartesian-mask",
+    "domain": "mri",
+    "profile": "ml-research",
+    "objective": "Make Cartesian undersampling reject invalid geometry and sampling parameters before creating tensors.",
+    "requirements": [
+      "Preserve the valid seeded mask layout, dtype, shape, and effective acceleration convention, including odd rectangular inputs.",
+      "Reject nonpositive or non-integer image dimensions, negative or non-integer ACS counts, and nonfinite acceleration or acceleration below one with clear ValueError messages.",
+      "Keep the existing behavior when a valid ACS count exceeds width.",
+      "Use synthetic CPU inputs and preserve existing FFT and data-consistency pipeline behavior."
+    ],
+    "scope": [
+      "apps/mri_diffusion/sampling/posterior.py",
+      "apps/mri_diffusion/tests/test_phase_d_pipeline.py"
+    ],
+    "tools": [
+      "Python",
+      "pinned CPU PyTorch with dependencies already available"
+    ],
+    "reference": [
+      "apps/mri_diffusion/sampling/posterior.py",
+      "apps/mri_diffusion/tests/test_phase_d_pipeline.py"
+    ],
+    "sessions": 1,
+    "limitation": "Single-coil synthetic Cartesian engineering check. No clinical claim or MRI dataset use."
+  }
+]

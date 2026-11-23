@@ -2,6 +2,9 @@
 
 
 def add_parsers(actions, data_arg):
+    from aek import eval_pilot_cli
+
+    eval_pilot_cli.add_parsers(actions, data_arg)
     actions.add_parser("list", help="List the built-in evaluation suites")
     inspect = actions.add_parser("inspect", help="Show a reviewed fixture contract")
     inspect.add_argument("case")
@@ -37,6 +40,10 @@ def run(root, args, document):
     from aek.core import Error
 
     action = args.action
+    if action == "pilot":
+        from aek import eval_pilot_cli
+
+        return eval_pilot_cli.run(root, args, document)
     if action == "run" and args.suite is None:
         if args.case or any(value is not None for value in
                             (args.arm, args.level, args.seed, args.timeout, args.repeat, args.record)):
