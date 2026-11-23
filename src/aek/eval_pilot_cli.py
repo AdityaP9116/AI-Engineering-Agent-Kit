@@ -20,9 +20,14 @@ def add_parsers(actions, data_arg):
     prepare.add_argument("--source", required=True, help="Separate local source cache, absolute path")
     prepare.add_argument("--workspace", required=True, help="New trial directory, absolute path")
     prepare.add_argument("--openspec-skills", help="Reviewed OpenSpec 2.1.1 project output, absolute path")
+    prepare.add_argument("--build-scratch", help="New external disposable Cargo output path, absolute")
     plan = data_arg(commands.add_parser("plan"))
     plan.add_argument("key")
     plan.add_argument("--approve", metavar="DIGEST")
+    inspection = commands.add_parser("inspect-final")
+    inspection.add_argument("key")
+    inspection.add_argument("--artifacts", required=True, help="Private patch and commit, outside the trial")
+    inspection.add_argument("--stopped-at", required=True, help="Attested UTC time all trial processes stopped")
     result = data_arg(commands.add_parser("import"), required=True)
     result.add_argument("key")
     result.add_argument("--artifacts", required=True, help="Private result files, outside the trial")
@@ -63,6 +68,8 @@ def compare(root, conn, keys):
         arms[prep["arm"]] = {"id": key, "task": prep["task"]["id"], "arm": prep["arm"],
                             "repeat": controls["repeat"], "position": prep["position"],
                             "state": row["state"], "grade": row["grade"],
+                            "final_worktree_integrity": row["final_worktree_integrity"],
+                            "final_worktree_reason": (row.get("final_worktree") or {}).get("reason"),
                             "metrics": row["metrics"], "limitations": row["result"]["limitations"]}
     if len(cohorts) != 1 or any(len(arms) < 2 for arms in groups.values()):
         raise Error("Compare matched controls and one provider, evidence class and study at a time")
@@ -75,7 +82,8 @@ def compare(root, conn, keys):
             graded = {"verified", "failed"}
             correctness = None
             if (left["state"] in graded and right["state"] in graded
-                    and left["grade"] and right["grade"]):
+                    and left["grade"] and right["grade"]
+                    and all(row["final_worktree_integrity"] == "passed" for row in (left, right))):
                 correctness = int(right["state"] == "verified") - int(left["state"] == "verified")
             deltas = {metric: (right["metrics"][metric] - left["metrics"][metric]
                                if right["metrics"][metric] is not None and left["metrics"][metric] is not None
@@ -91,7 +99,10 @@ def compare(root, conn, keys):
         if values:
             durations = [row["metrics"]["wall_ms"] for row in values if row["metrics"]["wall_ms"] is not None]
             overview[arm] = {
-                "trials": len(values), "correct": sum(row["state"] == "verified" for row in values),
+                "trials": len(values),
+                "correct": sum(row["state"] == "verified" and row["final_worktree_integrity"] == "passed"
+                               for row in values),
+                "unverified_worktree": sum(row["final_worktree_integrity"] != "passed" for row in values),
                 "failed": sum(row["state"] == "failed" for row in values),
                 "pending_or_other": sum(row["state"] not in {"verified", "failed"} for row in values),
                 "wall_ms_observations": len(durations), "median_wall_ms": median(durations) if durations else None,
@@ -120,13 +131,15 @@ def run(root, args, document):
     cfg = settings(root)
     key = identifier(args.key) if hasattr(args, "key") else None
     data = document(root, args.data) if getattr(args, "data", None) else None
-    write = action == "prepare" or action in {"plan", "import"} and args.approve is not None
+    write = action in {"prepare", "inspect-final"} or action in {"plan", "import"} and args.approve is not None
     with Store(root).transaction(write=write) as conn:
         if action == "prepare":
             return pilots.prepare(root, cfg, conn, key, args.task, args.arm, data,
-                                  args.source, args.workspace, args.openspec_skills)
+                                  args.source, args.workspace, args.openspec_skills, args.build_scratch)
         if action == "plan":
             return pilots.approval(cfg, conn, key, data, args.approve)
+        if action == "inspect-final":
+            return pilots.inspect_final(root, conn, key, args.artifacts, args.stopped_at)
         if action == "import":
             return pilots.import_result(root, conn, key, data, args.artifacts, args.approve)
         if action == "grade-prepare":
