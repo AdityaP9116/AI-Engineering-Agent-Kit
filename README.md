@@ -51,7 +51,7 @@ uv run --no-dev python examples/demo.py
 uv run --no-dev aek eval run
 ```
 
-The demo uses a temporary directory and a simulated kernel task. The evaluation exercises six reproducible scenarios, including a compact log retrieval measurement. It does not run a live model, GPU workload, or physical experiment.
+The demo uses a temporary directory and a simulated kernel task. The default evaluation exercises six legacy behavior scenarios. Use `aek eval list` and `aek eval run --suite all --level 2` to explore the additional offline protocol and component evaluations.
 
 ## Configuration and guides
 
@@ -62,6 +62,7 @@ The demo uses a temporary directory and a simulated kernel task. The evaluation 
 - [Legacy Notion portfolios and OAuth setup](docs/notion.md)
 - [Codebase intelligence and optional integrations](docs/codebase-intelligence.md)
 - [Advanced model and specialist coordination](docs/advanced-orchestration.md)
+- [Comprehensive evaluation suites, verification and comparisons](docs/comprehensive-evaluations.md)
 - [Model routing, context budgets, and usage](docs/routing-context.md)
 - [Architecture and implementation plan](docs/architecture.md)
 - [Compatibility and upstream integrations](docs/compatibility.md)

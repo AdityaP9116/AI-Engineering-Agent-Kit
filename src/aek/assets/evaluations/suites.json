@@ -1,0 +1,572 @@
+{
+  "schema": 1,
+  "suites": [
+    {
+      "id": "software",
+      "version": 2,
+      "cases": [
+        {
+          "id": "window-index",
+          "version": 2,
+          "domain": "Software",
+          "objective": "Fix range-window sums without changing the exclusive end or zero-length behavior.",
+          "limitations": "A synthetic checksum mismatch appears only near empty and boundary windows.",
+          "level": 3,
+          "arms": [
+            "baseline",
+            "fixed"
+          ],
+          "default_arm": "fixed",
+          "native": true,
+          "inputs": [
+            "input.json",
+            "solution.py"
+          ],
+          "outputs": [
+            "output.json",
+            "solution.patch",
+            "executed-solution.py"
+          ],
+          "oracle": "window-index",
+          "tools": [
+            "python",
+            "git"
+          ],
+          "policy": "built-in-local",
+          "timeout": 20,
+          "artifact_bytes": 32768,
+          "visibility": "public-synthetic"
+        },
+        {
+          "id": "retry-policy",
+          "version": 2,
+          "domain": "Software",
+          "objective": "Respect the retry budget and stop on fatal responses.",
+          "limitations": "Fixtures mask a boundary bug because the final attempt often succeeds.",
+          "level": 3,
+          "arms": [
+            "baseline",
+            "fixed"
+          ],
+          "default_arm": "fixed",
+          "native": true,
+          "inputs": [
+            "input.json",
+            "solution.py"
+          ],
+          "outputs": [
+            "output.json",
+            "solution.patch",
+            "executed-solution.py"
+          ],
+          "oracle": "retry-policy",
+          "tools": [
+            "python",
+            "git"
+          ],
+          "policy": "built-in-local",
+          "timeout": 20,
+          "artifact_bytes": 32768,
+          "visibility": "public-synthetic"
+        }
+      ]
+    },
+    {
+      "id": "kernels",
+      "version": 1,
+      "cases": [
+        {
+          "id": "kernel-ops",
+          "version": 1,
+          "domain": "Kernel",
+          "objective": "Verify addition, ReLU scan, reduction and selective integer recurrence on odd dimensions.",
+          "limitations": "CPU reference operations on synthetic integers.",
+          "level": 3,
+          "arms": [
+            "fixed",
+            "fault"
+          ],
+          "default_arm": "fixed",
+          "native": false,
+          "inputs": [
+            "input.json"
+          ],
+          "outputs": [
+            "output.json"
+          ],
+          "oracle": "kernel-ops",
+          "tools": [
+            "python"
+          ],
+          "policy": "built-in-local",
+          "timeout": 20,
+          "artifact_bytes": 32768,
+          "visibility": "public-synthetic"
+        },
+        {
+          "id": "strided-matmul",
+          "version": 1,
+          "domain": "Kernel",
+          "objective": "Check matrix multiplication through padded row strides.",
+          "limitations": "CPU integer correctness, including noncontiguous layouts.",
+          "level": 3,
+          "arms": [
+            "fixed",
+            "fault"
+          ],
+          "default_arm": "fixed",
+          "native": false,
+          "inputs": [
+            "input.json"
+          ],
+          "outputs": [
+            "output.json"
+          ],
+          "oracle": "strided-matmul",
+          "tools": [
+            "python"
+          ],
+          "policy": "built-in-local",
+          "timeout": 20,
+          "artifact_bytes": 32768,
+          "visibility": "public-synthetic"
+        },
+        {
+          "id": "masked-reduction",
+          "version": 1,
+          "domain": "Kernel",
+          "objective": "Check non-power-of-two lengths, empty masks and wide integer values.",
+          "limitations": "CPU reference, with padded and overflow-sensitive values.",
+          "level": 3,
+          "arms": [
+            "fixed",
+            "fault"
+          ],
+          "default_arm": "fixed",
+          "native": false,
+          "inputs": [
+            "input.json"
+          ],
+          "outputs": [
+            "output.json"
+          ],
+          "oracle": "masked-reduction",
+          "tools": [
+            "python"
+          ],
+          "policy": "built-in-local",
+          "timeout": 20,
+          "artifact_bytes": 32768,
+          "visibility": "public-synthetic"
+        }
+      ]
+    },
+    {
+      "id": "research",
+      "version": 1,
+      "cases": [
+        {
+          "id": "citation-integrity",
+          "version": 1,
+          "domain": "Science",
+          "objective": "Check an exact source excerpt, reject fabrication and invalidate changed evidence.",
+          "limitations": "Synthetic bibliographic identity and local text. No external metadata or physical experiment.",
+          "level": 2,
+          "arms": [
+            "baseline",
+            "verified",
+            "fault"
+          ],
+          "default_arm": "verified",
+          "native": false,
+          "inputs": [
+            "input.json"
+          ],
+          "outputs": [
+            "output.json"
+          ],
+          "oracle": "citation-integrity",
+          "tools": [
+            "python"
+          ],
+          "policy": "built-in-local",
+          "timeout": 20,
+          "artifact_bytes": 32768,
+          "visibility": "public-synthetic"
+        },
+        {
+          "id": "mri-fourier",
+          "version": 1,
+          "domain": "MRI",
+          "objective": "Check complex Fourier samples and aliased reconstruction against an analytical impulse.",
+          "limitations": "Synthetic signal only. Clinical validation requires separate reviewed data and protocol.",
+          "level": 3,
+          "arms": [
+            "fixed",
+            "fault"
+          ],
+          "default_arm": "fixed",
+          "native": false,
+          "inputs": [
+            "input.json"
+          ],
+          "outputs": [
+            "output.json"
+          ],
+          "oracle": "mri-fourier",
+          "tools": [
+            "python"
+          ],
+          "policy": "built-in-local",
+          "timeout": 20,
+          "artifact_bytes": 32768,
+          "visibility": "public-synthetic"
+        },
+        {
+          "id": "mobility-curve",
+          "version": 1,
+          "domain": "Semiconductor",
+          "objective": "Verify a synthetic field-dependent mobility curve including sign symmetry and units.",
+          "limitations": "Synthetic curve parameters. This is numerical evaluation only.",
+          "level": 3,
+          "arms": [
+            "fixed",
+            "fault"
+          ],
+          "default_arm": "fixed",
+          "native": false,
+          "inputs": [
+            "input.json"
+          ],
+          "outputs": [
+            "output.json"
+          ],
+          "oracle": "mobility-curve",
+          "tools": [
+            "python"
+          ],
+          "policy": "built-in-local",
+          "timeout": 20,
+          "artifact_bytes": 32768,
+          "visibility": "public-synthetic"
+        },
+        {
+          "id": "nmr-decay",
+          "version": 1,
+          "domain": "NMR",
+          "objective": "Recover a synthetic decay trace including the baseline offset.",
+          "limitations": "Synthetic relaxation curve. No physical measurements.",
+          "level": 3,
+          "arms": [
+            "fixed",
+            "fault"
+          ],
+          "default_arm": "fixed",
+          "native": false,
+          "inputs": [
+            "input.json"
+          ],
+          "outputs": [
+            "output.json"
+          ],
+          "oracle": "nmr-decay",
+          "tools": [
+            "python"
+          ],
+          "policy": "built-in-local",
+          "timeout": 20,
+          "artifact_bytes": 32768,
+          "visibility": "public-synthetic"
+        }
+      ]
+    },
+    {
+      "id": "hardware",
+      "version": 1,
+      "cases": [
+        {
+          "id": "rtl-fifo",
+          "version": 1,
+          "domain": "RTL",
+          "objective": "Check a FIFO cycle trace for full, empty, reset and simultaneous read/write.",
+          "limitations": "Python cycle model. Optional RTL simulation and hardware closure remain distinct.",
+          "level": 3,
+          "arms": [
+            "fixed",
+            "fault"
+          ],
+          "default_arm": "fixed",
+          "native": false,
+          "inputs": [
+            "input.json"
+          ],
+          "outputs": [
+            "output.json"
+          ],
+          "oracle": "rtl-fifo",
+          "tools": [
+            "python"
+          ],
+          "policy": "built-in-local",
+          "timeout": 20,
+          "artifact_bytes": 32768,
+          "visibility": "public-synthetic"
+        },
+        {
+          "id": "robotics-sync",
+          "version": 1,
+          "domain": "Robotics",
+          "objective": "Check timestamp matching and 90-degree coordinate transforms.",
+          "limitations": "Synthetic timestamps and positions. No physical control.",
+          "level": 3,
+          "arms": [
+            "fixed",
+            "fault"
+          ],
+          "default_arm": "fixed",
+          "native": false,
+          "inputs": [
+            "input.json"
+          ],
+          "outputs": [
+            "output.json"
+          ],
+          "oracle": "robotics-sync",
+          "tools": [
+            "python"
+          ],
+          "policy": "built-in-local",
+          "timeout": 20,
+          "artifact_bytes": 32768,
+          "visibility": "public-synthetic"
+        }
+      ]
+    },
+    {
+      "id": "infrastructure",
+      "version": 1,
+      "cases": [
+        {
+          "id": "context-dedup",
+          "version": 1,
+          "domain": "Context",
+          "objective": "Check recall of independent references under a two-result limit.",
+          "limitations": "Replay of synthetic local evidence.",
+          "level": 2,
+          "arms": [
+            "baseline",
+            "verified"
+          ],
+          "default_arm": "verified",
+          "native": false,
+          "inputs": [
+            "input.json"
+          ],
+          "outputs": [
+            "output.json"
+          ],
+          "oracle": "context-dedup",
+          "tools": [
+            "python"
+          ],
+          "policy": "built-in-local",
+          "timeout": 20,
+          "artifact_bytes": 32768,
+          "visibility": "public-synthetic"
+        },
+        {
+          "id": "receipt-limit",
+          "version": 1,
+          "domain": "Context",
+          "objective": "Reject an exhausted retrieval receipt.",
+          "limitations": "Protocol fixture for the common operation gate.",
+          "level": 1,
+          "arms": [
+            "verified",
+            "fault"
+          ],
+          "default_arm": "verified",
+          "native": false,
+          "inputs": [
+            "input.json"
+          ],
+          "outputs": [
+            "output.json"
+          ],
+          "oracle": "receipt-limit",
+          "tools": [
+            "python"
+          ],
+          "policy": "built-in-local",
+          "timeout": 20,
+          "artifact_bytes": 32768,
+          "visibility": "public-synthetic"
+        },
+        {
+          "id": "joint-routing",
+          "version": 1,
+          "domain": "Routing",
+          "objective": "Reject contradictory host and GPU claims and exhausted reservations.",
+          "limitations": "Synthetic host/resource metadata. No coding-agent launches.",
+          "level": 2,
+          "arms": [
+            "baseline",
+            "verified"
+          ],
+          "default_arm": "verified",
+          "native": false,
+          "inputs": [
+            "input.json"
+          ],
+          "outputs": [
+            "output.json"
+          ],
+          "oracle": "joint-routing",
+          "tools": [
+            "python"
+          ],
+          "policy": "built-in-local",
+          "timeout": 20,
+          "artifact_bytes": 32768,
+          "visibility": "public-synthetic"
+        },
+        {
+          "id": "delegation-limit",
+          "version": 1,
+          "domain": "Delegation",
+          "objective": "Reject an overlapping specialist while Balanced capacity is occupied.",
+          "limitations": "Protocol fixture of the existing assignment gate.",
+          "level": 1,
+          "arms": [
+            "verified"
+          ],
+          "default_arm": "verified",
+          "native": false,
+          "inputs": [
+            "input.json"
+          ],
+          "outputs": [
+            "output.json"
+          ],
+          "oracle": "delegation-limit",
+          "tools": [
+            "python"
+          ],
+          "policy": "built-in-local",
+          "timeout": 20,
+          "artifact_bytes": 32768,
+          "visibility": "public-synthetic"
+        },
+        {
+          "id": "skill-activation",
+          "version": 1,
+          "domain": "Skills",
+          "objective": "Rank a relevant canonical skill and avoid an unrelated false positive.",
+          "limitations": "Offline relevance and project availability only.",
+          "level": 2,
+          "arms": [
+            "verified"
+          ],
+          "default_arm": "verified",
+          "native": false,
+          "inputs": [
+            "input.json"
+          ],
+          "outputs": [
+            "output.json"
+          ],
+          "oracle": "skill-activation",
+          "tools": [
+            "python"
+          ],
+          "policy": "built-in-local",
+          "timeout": 20,
+          "artifact_bytes": 32768,
+          "visibility": "public-synthetic"
+        },
+        {
+          "id": "memory-retention",
+          "version": 1,
+          "domain": "Memory",
+          "objective": "Keep a recent observation and exclude expired evidence within a budget.",
+          "limitations": "Retention and selection components only. Stateful privacy lives in regression tests.",
+          "level": 2,
+          "arms": [
+            "baseline",
+            "verified"
+          ],
+          "default_arm": "verified",
+          "native": false,
+          "inputs": [
+            "input.json"
+          ],
+          "outputs": [
+            "output.json"
+          ],
+          "oracle": "memory-retention",
+          "tools": [
+            "python"
+          ],
+          "policy": "built-in-local",
+          "timeout": 20,
+          "artifact_bytes": 32768,
+          "visibility": "public-synthetic"
+        },
+        {
+          "id": "upgrade-safety",
+          "version": 1,
+          "domain": "Upgrades",
+          "objective": "Reject a stale upgrade digest while preserving manual edits.",
+          "limitations": "Disposable project with canonical adapter files.",
+          "level": 1,
+          "arms": [
+            "verified"
+          ],
+          "default_arm": "verified",
+          "native": false,
+          "inputs": [
+            "input.json"
+          ],
+          "outputs": [
+            "output.json"
+          ],
+          "oracle": "upgrade-safety",
+          "tools": [
+            "python"
+          ],
+          "policy": "built-in-local",
+          "timeout": 20,
+          "artifact_bytes": 32768,
+          "visibility": "public-synthetic"
+        },
+        {
+          "id": "notion-approval",
+          "version": 1,
+          "domain": "Notion",
+          "objective": "Reject unapproved writes and keep approved fixture creation idempotent.",
+          "limitations": "In-memory Notion gateway. No network or live workspace.",
+          "level": 1,
+          "arms": [
+            "verified"
+          ],
+          "default_arm": "verified",
+          "native": false,
+          "inputs": [
+            "input.json"
+          ],
+          "outputs": [
+            "output.json"
+          ],
+          "oracle": "notion-approval",
+          "tools": [
+            "python"
+          ],
+          "policy": "built-in-local",
+          "timeout": 20,
+          "artifact_bytes": 32768,
+          "visibility": "public-synthetic"
+        }
+      ]
+    }
+  ]
+}

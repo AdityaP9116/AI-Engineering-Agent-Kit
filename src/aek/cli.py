@@ -222,7 +222,9 @@ def parser() -> argparse.ArgumentParser:
     from aek import intelligence
 
     intelligence.add_parser(commands)
-    _commands(commands.add_parser("eval")).add_parser("run")
+    from aek import eval_cli
+
+    eval_cli.add_parsers(_commands(commands.add_parser("eval")), _data)
     from aek import memory_cli, orchestration_cli, skills
     from aek.coordination import add_parsers
 
@@ -432,9 +434,9 @@ def run(args):
     if name == "profile":
         return {"default_mode": "balanced", "modes": MODES, "profiles": PROFILES}
     if name == "eval":
-        from aek.evaluation import run_evaluation
+        from aek import eval_cli
 
-        return run_evaluation()
+        return eval_cli.run(args.root.absolute(), args, document)
     if name == "openspec" and args.action == "check":
         return workflow.check_openspec(root, args.change)
     if name == "context" and args.action == "summarize":

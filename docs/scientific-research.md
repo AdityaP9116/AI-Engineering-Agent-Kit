@@ -103,6 +103,10 @@ A new result with optional `verification` names `runner`, `reviewer` and `artifa
 
 Advance the phase through the existing evidence gates. When completing synthesis, use `research_gaps` to declare basis, explicit evidence and limitations. Use `aek research synthesize PHASE` for structured JSON and a Markdown representation. A preliminary or inferred gap remains scoped to its search. Approved Notion V2 synchronization uses the existing phase, source, experiment, decision, task and handoff types. Detailed local corpus content and scientific metadata stay in AEK. Existing publication previews, receipts and conflicts apply.
 
+## Scientific evaluation fixtures
+
+Use `aek eval run --suite research` to execute independent local checks for citation integrity, Fourier reconstruction, synthetic mobility and NMR decay. Use the existing research commands to establish claims from reviewed real evidence. [Evaluation cases and limits](comprehensive-evaluations.md).
+
 ## External integrations and setup
 
 - **PaperQA.** AEK supports reviewed evidence from pinned release `2026.08.12`. Normalize a selected result into the finding format with `scientific.backend` set to `paperqa` and `scientific.version` to the pin. Verify its source and excerpt against your approved local corpus. PaperQA's external indexing, embeddings, reranking and model answers require separate runtime, privacy and resource approval. The default external workflow uses inference and OpenAI embeddings. Upstream documents LiteLLM-compatible endpoints and local embeddings. A native subscription route was unverified. [Pinned PaperQA](https://github.com/Future-House/paper-qa/tree/57e89f7223b0960d5ee5ea048c69e3c47e088572)

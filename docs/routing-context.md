@@ -72,4 +72,4 @@ Use `aek context show knowledge ID`, `aek context show handoff ID` or `aek conte
 
 `aek usage record ID --data usage.json` accepts provider, a source reference, and any of input_tokens, output_tokens, cached_input_tokens, tool_calls and delegations. Unknown metrics remain null. `aek usage report` shows known totals and coverage for each metric. Usage values come from available host or provider metadata.
 
-`aek eval run` compares the byte size of a synthetic compilation log and its serialized excerpt. The result is specific to the fixture. AEK does not measure API cost savings or equate token totals with subscription quota.
+`aek eval run` compares the byte size of a synthetic compilation log and its serialized excerpt. The result is specific to the fixture. Use `aek eval run --suite infrastructure` for separate context, placement and delegation checks. Recorded results distinguish observed bytes, estimated tokens and unknown provider usage. [Evaluation metrics and comparisons](comprehensive-evaluations.md).
