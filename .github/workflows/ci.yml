@@ -19,4 +19,7 @@ jobs:
       - run: uv run --locked ruff check
       - run: uv run --locked pytest -ra
       - run: uv run --locked aek eval run
+      - run: uv run --locked aek eval run --suite all --level 2
       - run: uv build
+      - if: matrix.os == 'ubuntu-latest' && matrix.python == '3.12'
+        run: npm exec --yes --package=@fission-ai/openspec@2.1.1 -- openspec validate comprehensive-evaluations --strict

@@ -51,3 +51,7 @@ The user home stores declarative preferences and bounded checkout references. Pr
 ## Advanced orchestration
 
 The offline policy joins model capability and fresh host evidence with the existing placement ranker. The specialist assessment compares a distinct outcome against task scope, mode limits, context and resource claims. An explicit recommendation record can bind an existing delegation contract. Review evidence and reported metrics stay project-local. [Advanced orchestration](advanced-orchestration.md).
+
+## Comprehensive evaluation
+
+The existing evaluation CLI reads a versioned package catalog and selects a trusted disposable worker and its independent oracle. The private Store holds opt-in trial manifests and bounded hashed artifacts. Reverification and comparison bind results to the case, input, environment and grading code. Native plans use exact manual approval. [Comprehensive evaluation](comprehensive-evaluations.md).

@@ -57,6 +57,10 @@ Check the current environment with `aek context doctor`. The [Phase 7 audit](aud
 
 Use each host's native model picker to confirm exact access before recording model evidence. Offline routing and separate host fixture checks work on Windows and Ubuntu. LiteLLM and RouteLLM remain optional research comparisons. [Phase 9 validation audit](audits/advanced-orchestration-validation.md).
 
+## Evaluation support
+
+Windows and Ubuntu run the packaged suites with Python and, for pinned software fixtures, Git. Hypothesis is a limited development dependency. GPU, RTL, external harness and authenticated model prerequisites are reviewed separately. [Phase 10 validation audit](audits/comprehensive-evaluations-validation.md).
+
 ## Central management
 
 Use separate AEK homes and tool installations on native Windows and Ubuntu under WSL. A shared live registry is refused. Schema 1 projects can keep their existing settings and register only when needed. Use `aek doctor --global` to inspect stored metadata and `aek integrations --project` to inspect one checkout's recorded host observations. [Phase 8 audit](audits/central-management-validation.md).
