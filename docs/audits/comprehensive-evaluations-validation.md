@@ -15,11 +15,11 @@ AEK remains version 0.4.0 with zero required runtime Python dependencies. The pa
 | 3 | 10 | Two software patch tasks, three CPU kernel groups, MRI Fourier reconstruction, semiconductor mobility, an RTL FIFO cycle trace, robotics geometry and synthetic NMR decay |
 | 4 | 0 executed | Exact manual approval and pending-state tests use fixture model evidence |
 
-Window sums use an exclusive-end prefix reference. Retry policy uses an independently listed trace. Each software starter and expected final commit are derived from exact bytes. The actual Git checkout matches those pins, and Git checks the canonical patch against its indexed starter before the trusted candidate runs. Kernel cases use separate integer oracles. MRI uses an analytical complex impulse and undersampling alias. The semiconductor, RTL, robotics and NMR cases use synthetic parameters or independent expected traces. Scientific fixtures check exact excerpts, reject a fabricated excerpt, and invalidate changed source bytes and mismatched citation metadata.
+Window sums use an exclusive-end prefix reference. Retry policy uses an independently listed trace. Each software starter and expected final commit are derived from exact bytes. The source-execution hardening below binds the checked-out candidate and applied patch to the code the worker executes. Kernel cases use separate integer oracles. MRI uses an analytical complex impulse and undersampling alias. The semiconductor, RTL, robotics and NMR cases use synthetic parameters or independent expected traces. Scientific fixtures check exact excerpts, reject a fabricated excerpt, and invalidate changed source bytes and mismatched citation metadata.
 
 The controlled arms change only the fixture choice. Software starts from the buggy implementation. Kernel and numerical mutations introduce incorrect indexing, masking, strides, transform scale or model logic. Two additional controlled arms present the wrong evidence freshness or receipt acceptance. Tests separately inject missing Git, timeout, missing and changed artifacts, and mismatched native approval. Rejected and failed results stay visible.
 
-## Development checks
+## Initial Phase 10 development checks
 
 Hypothesis 6.170.17 is a pinned development-only dependency on Python 3.11 and later. The property tests configure deterministic generation and shrinking, with 20 examples per stateless property and six eight-step journal sequences. They exercise unsafe path components, combined receipt ceilings, interrupted publication, stale approval and rollback preserving user bytes. [Hypothesis release metadata](https://pypi.org/project/hypothesis/6.170.17/) · [Hypothesis stateful testing](https://hypothesis.readthedocs.io/en/latest/stateful.html)
 
@@ -38,7 +38,7 @@ The final runs used Python 3.14.7 on Windows and Python 3.12.3 on Ubuntu/WSL. Th
 
 Regular CI retains its six Windows/Ubuntu and Python 3.11–3.13 jobs. Each runs the legacy suite, the nine fast Phase 10 cases and the package build. The Ubuntu 3.12 job also checks strict OpenSpec. The local sum of runner durations for the nine fast cases was 7,707 ms on Windows and 15,366 ms on Ubuntu under concurrent validation. These values describe observed runner time, with hosted CI overhead visible in the [verification runs](https://github.com/AdityaP9116/AI-Engineering-Agent-Kit/actions/workflows/ci.yml?query=branch%3Acomprehensive-evaluations).
 
-## Native reproduction and measurement
+## Initial Phase 10 reproduction and measurement
 
 | Measurement | Native Windows | Ubuntu/WSL |
 |---|---:|---:|
@@ -61,6 +61,32 @@ The two-result context fixture recovered one of two expected references under th
 The demo uses the same model-free setup on each OS. It records correct trials, runs controlled faults, verifies artifacts, compares five matched configurations and replays the same software fixture. Baseline and full-suite durations measure different work. They describe the overhead of the added coverage and cannot support a speedup claim. Compare reports with matching seeds, references, host facts and budgets. For any pair with an incorrect result, correctness stays visible and latency is withheld.
 
 Runner command counts include the observed child processes and Git setup commands directly owned by the evaluator. Context bytes are serialized bytes and token counts are estimates. Exact host-reported model tokens stay null. The trials use no model calls, live Notion writes or external benchmark requests.
+
+## Final source-execution hardening
+
+- **Function-level fixtures.** The original software worker produced package-function results even when the disposable checkout's `solution.py` returned an empty list. The Git artifacts and oracle check in that revision establish fixture behavior and patch structure separately.
+- **Pinned-source execution.** The hardened software worker reads the bounded checkout file, compares its bytes with the selected package-owned arm, and compiles those same bytes before calling `solve`. The result includes the source SHA-256. The runner rechecks the file and records its executed snapshot separately from the starter. The fixed arm applies the exact recorded patch to the index and worktree and checks the resulting source and final commit. An independent oracle evaluates the returned data after execution.
+- **Future agent patch evaluation.** That workflow would need an authenticated, separately authorized trial and an isolated execution and grading path for externally generated code. The current software catalog accepts only the reviewed baseline and fixed sources. The suite and case revisions distinguish this evidence from earlier function-level reports.
+
+Regression tests exercise both passing and buggy checked-out arms, a modified or missing checkout source, a valid patch that produces unexpected final bytes, altered or missing stored source evidence, and replay stability for source, commit, patch and oracle hashes.
+
+| Hardening check | Native Windows | Ubuntu/WSL |
+|---|---|---|
+| Full pytest suite | 224 passed, 6 skipped | 228 passed, 2 skipped |
+| Ruff and legacy evaluations | Passed, 6 legacy cases | Passed, 6 legacy cases |
+| Comprehensive cases and controlled faults | 19 passed, 12 of 12 detected | 19 passed, 12 of 12 detected |
+| Artifact hashes verified in the disposable report | 44 | 44 |
+| Wheel and source archive | Passed | Passed |
+| Strict OpenSpec 2.1.1 | Passed | Used existing Windows validator |
+
+Both hosts replayed the same window starter and patch hashes from the initial Phase 10 comparison. The software regressions also replayed each case and compared its initial and final commits, exact artifacts, executed-source SHA-256 and reference hashes, including the oracle. The Windows default-arm report records the following source pins.
+
+| Case | Final commit | Executed-source SHA-256 |
+|---|---|---|
+| `window-index` | `b46650d37bc978541753aadf61b231d0a2484445` | `b404d7e1a738269d5d9811975c3a8a1aef38b790fa4570dc72c55b438b237e0d` |
+| `retry-policy` | `db754034a77268b72a91ee5985440b1efe6bcc9d` | `20a8a584ab3643fdf914c0cc07bb0fdf2f14d5d80367745c18c73d17dbf29ba0` |
+
+Earlier reports remain readable. Source-bound evidence requires a fresh run of the revised software suite.
 
 ## Optional benchmark study
 

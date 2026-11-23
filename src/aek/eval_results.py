@@ -89,18 +89,27 @@ def verify_trial(conn, key, trial):
         if files.get("input.json") != manifest.raw(data):
             raise eval_trial.TrialFailure("artifact-mismatch", "Input differs from the pinned fixture and seed")
         if trial["status"] in {"verified", "incorrect-output"}:
-            if "output.json" not in files or (case["native"] and ("solution.py" not in files
-                    or trial["arm"] == "fixed" and "solution.patch" not in files)):
+            required_names = {"input.json", "output.json"}
+            if case["native"]:
+                required_names.update(("solution.py", "executed-solution.py"))
+                if trial["arm"] == "fixed":
+                    required_names.add("solution.patch")
+            if required_names - files.keys():
                 raise eval_trial.TrialFailure("missing-artifact", "An executed trial lacks required evidence")
             if case["native"]:
                 starter, fixed = eval_tasks.sources(case["id"])
                 initial = eval_trial.initial_revision(data, starter)
+                selected = fixed if trial["arm"] == "fixed" else starter
                 final = eval_trial.revision(data, fixed, parent=initial) if trial["arm"] == "fixed" else initial
                 patch = eval_tasks.patch(case["id"], trial["arm"])
+                executed = files["executed-solution.py"]
                 if (files["solution.py"] != starter.encode() or trial["initial_commit"] != initial
-                        or trial["final_commit"] != final
-                        or patch and files["solution.patch"] != patch.encode()):
-                    raise eval_trial.TrialFailure("artifact-mismatch", "Software starter or patch differs from its pin")
+                        or trial["final_commit"] != final or executed != selected.encode()
+                        or trial.get("executed_source_sha256") != hash_bytes(executed)
+                        or files.get("solution.patch") != (patch.encode() if patch else None)):
+                    raise eval_trial.TrialFailure(
+                        "artifact-mismatch", "Software starter, patch or executed source differs from its pin",
+                    )
             checks, numerical = eval_oracles.independently_verify(case["id"], data, json.loads(files["output.json"]))
             current = "verified" if checks and all(checks.values()) else "incorrect-output"
             return result | {"status": current, "criteria": checks, "numerical_mismatches": numerical,

@@ -3,13 +3,21 @@
 import base64
 import copy
 import json
+from difflib import unified_diff
 
 import pytest
 from test_coordination import PROJECT, git, observation
 
 from aek import environment_registry as env
 from aek import eval_manifest as manifest
-from aek import eval_native, eval_results, eval_trial, installation, orchestration_models
+from aek import (
+    eval_native,
+    eval_results,
+    eval_tasks,
+    eval_trial,
+    installation,
+    orchestration_models,
+)
 from aek.cli import main
 from aek.core import Error, Store, get, put, settings
 
@@ -66,14 +74,94 @@ def test_software_git_artifacts_are_reproducible_and_faults_remain_visible(capsy
     trial, = fixed["trials"]
     assert trial["initial_commit"] == wrong["trials"][0]["initial_commit"]
     assert trial["initial_commit"] != trial["final_commit"] and trial["metrics"]["model_calls"] == 0
-    assert call(capsys, root, "verify", "after")["trials"][0]["hashes_verified"] == 4
+    assert call(capsys, root, "verify", "after")["trials"][0]["hashes_verified"] == 5
+    buggy, = wrong["trials"]
     assert call(capsys, root, "verify", "before", code=1)["trials"][0]["status"] == "incorrect-output"
+    assert buggy["executed_source_sha256"] == buggy["artifacts"]["solution.py"]["sha256"]
+    assert trial["executed_source_sha256"] == trial["artifacts"]["executed-solution.py"]["sha256"]
+    assert trial["executed_source_sha256"] != trial["artifacts"]["solution.py"]["sha256"]
     result = call(capsys, root, "compare", "before", "after")["pairs"][0]
     assert result["correctness_delta"] == 1 and result["duration_ms_delta"] is None
     sha = trial["artifacts"]["solution.patch"]["sha256"]
     assert "+++ b/solution.py" in call(capsys, root, "report", "after", "--artifact", sha)["contents"]
     assert call(capsys, root, "report", "before")["by_domain"] == {"Software": {"incorrect-output": 1}}
     assert "already exists" in call(capsys, root, *base, "--record", "after", code=2)
+    replay, = call(capsys, root, *trial["reproduce"][2:], "--record", "replay")["trials"]
+    for field in ("initial_commit", "final_commit", "executed_source_sha256", "reference_hashes", "artifacts"):
+        assert replay[field] == trial[field]
+    assert replay["reference_hashes"]["eval_oracles.py"] == manifest.protocol(
+        manifest.selection("software", (case,))[0][1],
+    )["eval_oracles.py"]
+
+
+def test_software_worker_calls_checked_out_solve(tmp_path, monkeypatch, capsys):
+    _, case = manifest.selection("software", ("window-index",))[0]
+    starter, fixed = eval_tasks.sources(case["id"])
+    data = manifest.fixture(case, 11)
+    expected = eval_tasks.window_fix(data)
+    (tmp_path / "input.json").write_bytes(manifest.raw(data))
+    (tmp_path / "solution.py").write_bytes(fixed.encode())
+    monkeypatch.chdir(tmp_path)
+
+    def unexpected(*_args):
+        pytest.fail("The software worker called an in-package candidate")
+
+    monkeypatch.setattr(eval_tasks, "sources", lambda _key: (starter, fixed))
+    monkeypatch.setitem(eval_tasks.SOFTWARE, case["id"], (unexpected, unexpected))
+    monkeypatch.setattr(eval_tasks, "execute", unexpected)
+    eval_trial.worker([case["id"], "fixed"])
+    assert json.loads(capsys.readouterr().out) == {
+        "output": expected, "source_sha256": eval_trial.hash_bytes(fixed.encode()),
+    }
+
+
+@pytest.mark.parametrize(("replacement", "status"), [
+    (b"def solve(data):\n    return []\n", "artifact-mismatch"), (None, "missing-artifact"),
+])
+def test_checkout_source_change_cannot_be_verified(root, capsys, monkeypatch, replacement, status):
+    execute = eval_trial.Execution.run
+
+    def mutate(self, argv, *, cwd, **kwargs):
+        if eval_trial.BOOTSTRAP in argv:
+            source = cwd / "solution.py"
+            if replacement is None:
+                source.unlink()
+            else:
+                source.write_bytes(replacement)
+        return execute(self, argv, cwd=cwd, **kwargs)
+
+    monkeypatch.setattr(eval_trial.Execution, "run", mutate)
+    result = call(capsys, root, "run", "--suite", "software", "--case", "window-index", code=1)
+    trial, = result["trials"]
+    assert trial["status"] == status and trial["initial_commit"] and trial["final_commit"]
+    assert trial["executed_source_sha256"] is None and "output.json" not in trial["artifacts"]
+
+
+def test_valid_patch_with_wrong_final_source_is_rejected(root, capsys, monkeypatch):
+    starter, _ = eval_tasks.sources("retry-policy")
+    wrong = "def solve(data):\n    return []\n"
+    delta = "".join(unified_diff(starter.splitlines(keepends=True), wrong.splitlines(keepends=True),
+                                "a/solution.py", "b/solution.py"))
+    monkeypatch.setattr(eval_tasks, "patch", lambda *_args: delta)
+    trial, = call(capsys, root, "run", "--suite", "software", "--case", "retry-policy", code=1)["trials"]
+    assert trial["status"] == "artifact-mismatch"
+    assert "recorded patch produced unexpected" in trial["reason"]
+    assert "output.json" not in trial["artifacts"]
+
+
+def test_software_verification_requires_the_exact_executed_source(capsys, root):
+    result = call(capsys, root, "run", "--suite", "software", "--case", "window-index", "--record", "source")
+    trial, = result["trials"]
+    store = Store(root)
+    key = f"source/{trial['executed_source_sha256']}"
+    with store.transaction() as conn:
+        put(conn, eval_results.ARTIFACT, key, {
+            "encoding": "base64", "data": base64.b64encode(b"def solve(data):\n    return []\n").decode(),
+        }, replace=True)
+    assert call(capsys, root, "verify", "source", code=1)["trials"][0]["status"] == "artifact-mismatch"
+    with store.transaction() as conn:
+        conn.execute("DELETE FROM records WHERE kind=? AND id=?", (eval_results.ARTIFACT, key))
+    assert call(capsys, root, "verify", "source", code=1)["trials"][0]["status"] == "missing-artifact"
 
 
 def test_verification_and_pairing_reject_missing_or_tampered_artifacts(capsys, root):

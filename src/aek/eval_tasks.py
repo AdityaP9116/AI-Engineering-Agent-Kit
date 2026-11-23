@@ -175,7 +175,4 @@ def patch(case, arm):
 
 
 def execute(case, arm, data):
-    if case in SOFTWARE:
-        functions = SOFTWARE[case]
-        return (functions[1] if arm == "fixed" else functions[0])(data)
     return NUMERICAL[case](data, arm == "fault")

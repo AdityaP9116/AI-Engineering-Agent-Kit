@@ -67,7 +67,8 @@ def _case(row):
         raise Error("Evaluation capability differs from the built-in worker")
     if (row["tools"] != (["python", "git"] if native else ["python"])
             or row["inputs"] != (["input.json", "solution.py"] if native else ["input.json"])
-            or row["outputs"] != (["output.json", "solution.patch"] if native else ["output.json"])
+            or row["outputs"] != (["output.json", "solution.patch", "executed-solution.py"] if native
+                                  else ["output.json"])
             or row["visibility"] != "public-synthetic"):
         raise Error("Evaluation case has unsupported tools, paths or visibility")
     arms = row["arms"]

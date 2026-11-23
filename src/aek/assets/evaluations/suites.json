@@ -3,11 +3,11 @@
   "suites": [
     {
       "id": "software",
-      "version": 1,
+      "version": 2,
       "cases": [
         {
           "id": "window-index",
-          "version": 1,
+          "version": 2,
           "domain": "Software",
           "objective": "Fix range-window sums without changing the exclusive end or zero-length behavior.",
           "limitations": "A synthetic checksum mismatch appears only near empty and boundary windows.",
@@ -24,7 +24,8 @@
           ],
           "outputs": [
             "output.json",
-            "solution.patch"
+            "solution.patch",
+            "executed-solution.py"
           ],
           "oracle": "window-index",
           "tools": [
@@ -38,7 +39,7 @@
         },
         {
           "id": "retry-policy",
-          "version": 1,
+          "version": 2,
           "domain": "Software",
           "objective": "Respect the retry budget and stop on fatal responses.",
           "limitations": "Fixtures mask a boundary bug because the final attempt often succeeds.",
@@ -55,7 +56,8 @@
           ],
           "outputs": [
             "output.json",
-            "solution.patch"
+            "solution.patch",
+            "executed-solution.py"
           ],
           "oracle": "retry-policy",
           "tools": [

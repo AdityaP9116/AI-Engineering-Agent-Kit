@@ -73,6 +73,40 @@ def safe_input(root, name, ceiling):
     return payload
 
 
+SOURCE_FAILURES = {
+    "missing-artifact": "The checkout is missing a bounded solution.py",
+    "artifact-mismatch": "The checkout's solution.py differs from the reviewed candidate",
+    "invalid-measurement": "The checkout's solution.py exceeds its artifact limit",
+}
+
+
+def software_source(root, case, arm):
+    starter, fixed = eval_tasks.sources(case["id"])
+    reviewed = fixed if arm == "fixed" else starter
+    try:
+        source = safe_input(root, "solution.py", case["artifact_bytes"])
+    except TrialFailure:
+        raise
+    except FileNotFoundError:
+        raise TrialFailure("missing-artifact", SOURCE_FAILURES["missing-artifact"]) from None
+    except Error:
+        raise TrialFailure("artifact-mismatch", SOURCE_FAILURES["artifact-mismatch"]) from None
+    if source != reviewed.encode():
+        raise TrialFailure("artifact-mismatch", SOURCE_FAILURES["artifact-mismatch"])
+    return source
+
+
+def software_worker(root, case, arm, data):
+    try:
+        source = software_source(root, case, arm)
+    except TrialFailure as exc:
+        return {"source_failure": exc.status}
+    # Execute only the bytes matched to package-owned source. A loader would reopen the file.
+    scope = {"__name__": "_aek_reviewed_solution"}
+    exec(compile(source, "solution.py", "exec", dont_inherit=True), scope)  # noqa: S102
+    return {"output": scope["solve"](data), "source_sha256": hash_bytes(source)}
+
+
 class Execution:
     def __init__(self, scratch, seconds):
         self.scratch = scratch
@@ -142,9 +176,9 @@ class Execution:
             delta = eval_tasks.patch(case["id"], arm).encode()
             patch_file = self.scratch / "reviewed.patch"
             patch_file.write_bytes(delta)
-            command("apply", "--cached", "--check", str(patch_file))
-            source.write_bytes(fixed.encode())
-            command("add", "--", "solution.py")
+            command("apply", "--index", "--", str(patch_file))
+            if safe_input(root, "solution.py", case["artifact_bytes"]) != fixed.encode():
+                raise TrialFailure("artifact-mismatch", "The recorded patch produced unexpected solution.py bytes")
             command("commit", "-qm", "Reviewed fixture fix")
             final = command("rev-parse", "HEAD").decode().strip()
             if final != revision(data, fixed, parent=initial):
@@ -160,8 +194,12 @@ def worker(argv):
         raise Error("Unknown built-in fixture arm")
     root = Path.cwd()
     data = json.loads(safe_input(root, "input.json", case["artifact_bytes"]))
-    value = (eval_tasks.execute(key, arm, data) if case["level"] == 3 else
-             eval_components.CASES[key](root, arm))
+    if case["native"]:
+        value = software_worker(root, case, arm, data)
+    elif case["level"] == 3:
+        value = eval_tasks.execute(key, arm, data)
+    else:
+        value = eval_components.CASES[key](root, arm)
     print(manifest.raw(value).decode())
 
 
@@ -172,6 +210,7 @@ def trial(suite, case, arm, seed, run_number, timeout):
     initial = final = None
     evidence = {"input.json": input_bytes}
     out = None
+    executed_source_sha256 = None
     started = perf_counter_ns()
     with TemporaryDirectory(prefix="aek-eval-") as path:
         root = Path(path)
@@ -194,8 +233,19 @@ def trial(suite, case, arm, seed, run_number, timeout):
             package = str(Path(__file__).resolve().parents[1])
             raw = execute.run([sys.executable, "-I", "-B", "-S", "-c", BOOTSTRAP, package, case["id"], arm],
                               cwd=workspace, ceiling=case["artifact_bytes"])
-            out = json.loads(raw)
-            evidence["output.json"] = manifest.raw(out)
+            output = json.loads(raw)
+            if case["native"]:
+                if failure := output.get("source_failure"):
+                    raise TrialFailure(failure, SOURCE_FAILURES[failure])
+                source = software_source(workspace, case, arm)
+                source_sha256 = hash_bytes(source)
+                if output["source_sha256"] != source_sha256:
+                    raise TrialFailure("artifact-mismatch", "The executed source hash differs from the checkout")
+                evidence["executed-solution.py"] = source
+                executed_source_sha256 = source_sha256
+                output = output["output"]
+            evidence["output.json"] = manifest.raw(output)
+            out = output
             status, reason = "executed", None
         except TrialFailure as exc:
             status, reason = exc.status, str(exc)
@@ -223,6 +273,7 @@ def trial(suite, case, arm, seed, run_number, timeout):
         "case_digest": manifest.fingerprint(case), "arm": arm, "seed": seed, "attempt": run_number,
         "level": case["level"], "domain": case["domain"], "evidence_class": manifest.LEVEL_NAMES[case["level"]],
         "aek_version": project_upgrade.release(), "initial_commit": initial, "final_commit": final,
+        **({"executed_source_sha256": executed_source_sha256} if case["native"] else {}),
         "environment": hardware, "reference_hashes": manifest.protocol(case),
         "metrics": resources, "limits": {"timeout_seconds": timeout, "artifact_bytes": case["artifact_bytes"]},
         "artifacts": {name: {"sha256": hash_bytes(blob), "bytes": len(blob)} for name, blob in evidence.items()},
