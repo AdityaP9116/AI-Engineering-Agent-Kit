@@ -79,6 +79,8 @@ aek integrations --project --environment HOST_ID
 
 The global summary reads stored registration observations. The inspection option also reads the selected checkout. The integration catalog shows reviewed contracts separately from recorded tool availability and its freshness. Use the existing environment verification and skill lifecycle commands to establish current host availability, exact installed bytes and native discovery. A catalog entry or generated adapter does not grant access or launch a tool.
 
+Orchestration uses each project's providers, model declarations, observed environments and context budget. Recommendations and outcome data remain in the project Store. [Advanced orchestration](advanced-orchestration.md).
+
 Project configuration remains schema 1. The management home and per-project inventory each have their own schema 1. New management records are additive. Unknown versions require a compatible executable. Earlier executables ignore these additive records. Complete a pending framework operation before using an earlier executable for project management.
 
 Use `uv tool uninstall ai-engineering-agent-kit` to remove the executable. Review the managed inventory before removing project files. Manage user-home data separately, and preserve private project-state backups before any manual cleanup.

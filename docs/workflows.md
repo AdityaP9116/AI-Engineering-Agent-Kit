@@ -45,7 +45,7 @@ Read the complete phase with `aek research show PHASE`. Follow-up phases may sha
 
 ## Assigned work in another environment
 
-Use an approved parent plan, check execution eligibility and shared resources, and prepare a native Git worktree for writable assignments. Record returned evidence and primary review in the existing lifecycle. See [workspace and delegation commands](environment-coordination.md).
+Use an approved parent plan, check execution eligibility and shared resources, and prepare a native Git worktree for writable assignments. Begin with a read-only recommendation for a distinct specialist question, then approve the exact delegation preview. Record returned evidence and primary review before attributing an outcome. [Advanced orchestration](advanced-orchestration.md) · [Workspace and delegation commands](environment-coordination.md).
 
 ## Extending project skills
 

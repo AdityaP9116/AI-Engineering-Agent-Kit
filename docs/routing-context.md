@@ -25,6 +25,10 @@ aek models recommend --host codex --data routing.json --record kernel-debug
 
 The result gives the target tier, supported reasoning setting and closest eligible fallback. It prefers the current model when equally suitable. A new native session recommendation includes a `handoff.launch_argv` array with the verified host flags. Review the arguments and use the native picker or launch the host with the arguments when ready. Additional billing in a native recommendation needs both `--allow-paid` and an approval reference. [Codex one-run settings](https://learn.chatgpt.com/docs/developer-settings), [Claude Code CLI](https://code.claude.com/docs/en/cli-reference).
 
+## Joint native recommendation
+
+Use `aek orchestration recommend` for task classification, current-session retention, model evidence and environment eligibility. It can preview a manual handoff through the existing exact delegation approval. [Advanced orchestration](advanced-orchestration.md).
+
 ## Optional one-shot model API
 
 By default, API providers are disabled. An authorized project owner may opt in to one or both providers.

@@ -62,6 +62,11 @@ def _guard_concurrency(conn, spec, cfg):
     if spec["role"] == "primary" and any(item["role"] == "primary" for item in active):
         raise Error("An active primary assignment already exists for this project")
     for other in active:
+        if "orchestration" in spec or "orchestration" in other:
+            from aek.orchestration import normalized_objective
+
+            if normalized_objective(spec["objective"]) == normalized_objective(other["objective"]):
+                raise Error("An active assignment already covers this objective")
         if spec["requirements"]["write"] and other["requirements"]["write"] and (
             any(_inside(a, other["scope"]) for a in spec["scope"]) or
             any(_inside(b, spec["scope"]) for b in other["scope"])
@@ -77,7 +82,7 @@ def _suggestion(root, cfg, conn, key, data):
     allowed = {
         "task_id", "primary", "role", "specialty", "provider", "target", "objective", "base", "scope", "requirements",
         "inputs", "sources", "constraints", "acceptance", "verification", "deliverables", "blockers",
-        "review", "depends_on", "context_budget",
+        "review", "depends_on", "context_budget", "orchestration",
     }
     if set(data) - allowed:
         raise Error("Unknown assignment input")
@@ -132,6 +137,19 @@ def _suggestion(root, cfg, conn, key, data):
         spec[field] = _items(data.get(field, []), field, required=field in {"acceptance", "verification", "deliverables", "review"})
     if len(set(spec["acceptance"])) != len(spec["acceptance"]):
         raise Error("Use unique acceptance criteria")
+    if "orchestration" in data:
+        from aek.orchestration import bind, focused_references, validate_link
+
+        if len(spec["sources"]) > 16 or any(len(ref) > 240 for ref in spec["sources"]):
+            raise Error("Limit the delegation to 16 bounded approved source references")
+        link, chosen = bind(root, cfg, conn, data["orchestration"], data)
+        spec["model"] = chosen["model"] if chosen else None
+        spec["model_tier"] = chosen["tier"] if chosen else None
+        spec["orchestration"] = link
+        full_packet = _packet(spec)
+        link["pointers"] = focused_references(cfg, conn, spec, full_packet)
+        validate_link(spec)
+        _packet(spec)
     _guard_concurrency(conn, spec, cfg)
     return {"state": "recommended", "contract": spec, "digest": workspace.digest(spec), "placement": placement}
 
@@ -149,7 +167,7 @@ def propose(root, cfg, conn, key, data, approval=None):
 def export_assignment(conn, key):
     record = required(conn, KIND, identifier(key))
     state_keys = {"state", "approval", "updated_at", "workspace", "handoff", "execution", "result", "review_result",
-                  "integration", "cancelled", "received"}
+                  "integration", "cancelled", "received", "handoff_metrics", "revisions"}
     contract = {name: value for name, value in record.items() if name not in state_keys}
     if workspace.digest(contract) != record["approval"]:
         raise Error("Assignment no longer matches its approved contract")
@@ -174,7 +192,7 @@ def adopt(root, cfg, conn, key, packet, approval):
     repo = expected.get("repository", {})
     if any(repo.get(field) != current[field] for field in ("path", "git_common", "identity")):
         raise Error("Use the approved native target checkout")
-    if set(contract) != {
+    if set(contract) - {"orchestration"} != {
         "schema", "id", "project", "task_id", "parent_plan", "primary", "role", "specialty", "provider", "model_tier", "model",
         "repository", "base", "target", "workspace_plan", "objective", "scope", "sources", "context_budget", "requirements",
         "dependencies", "inputs", "constraints", "acceptance", "verification", "deliverables", "blockers", "review",
@@ -193,6 +211,11 @@ def adopt(root, cfg, conn, key, packet, approval):
         raise Error("Read-only assignments do not allocate writable scope")
     _scope(root, contract["scope"])
     _budget(contract["context_budget"])
+    if "orchestration" in contract:
+        from aek.orchestration import validate_link
+
+        validate_link(contract)
+        _packet(contract)
     _text(contract["primary"], "primary agent")
     _text(contract["specialty"], "engineering specialty")
     _text(contract["objective"], "delegation objective")
@@ -228,23 +251,25 @@ def handoff(root, cfg, conn, key, supplied=None):
         if entry["state"] != "approved":
             raise Error("Approve this read-only assignment before issuing a handoff")
         directory = entry["target"]["repository"]["path"]
-    packet = {
-        "project": entry["project"], "task": entry["id"], "parent_workflow": entry["task_id"],
-        "objective": entry["objective"], "repository": entry["repository"], "base": entry["base"],
-        "workspace": entry["workspace_plan"], "specialty": entry["specialty"], "scope": entry["scope"], "constraints": entry["constraints"], "sources": entry["sources"],
-        "inputs": entry["inputs"], "acceptance": entry["acceptance"], "verification": entry["verification"],
-        "deliverables": entry["deliverables"], "blockers": entry["blockers"], "review": entry["review"],
-        "context_budget": entry["context_budget"],
-    }
-    if knowledge.estimated_tokens(packet) > entry["context_budget"]:
-        raise Error("Approved task packet exceeds its budget. Use references or reapprove a shorter contract")
+    packet = _packet(entry)
     remaining = entry["context_budget"] - knowledge.estimated_tokens(packet)
-    if remaining >= 100:
+    if "orchestration" in entry:
+        from aek.context_selection import budgets
+        from aek.orchestration import check_handoff
+
+        check_handoff(cfg, conn, entry)
+        if entry["context_budget"] > budgets(cfg)["total"]:
+            raise Error("The project context limit dropped. Preview a new delegation contract")
+    elif remaining >= 100:
         brief = knowledge.brief(cfg, conn, entry["objective"], budget=remaining)
         context = {"snapshot": brief["snapshot"], "records": brief["records"], "expand": brief["expand"]}
         if knowledge.estimated_tokens(packet | {"context": context}) <= entry["context_budget"]:
             packet["context"] = context
     argv = ["codex", "-C", directory] if entry["provider"] == "codex" else ["claude"]
+    if entry.get("orchestration") and entry["model"]:
+        launch = routing.native_handoff(routing.PROVIDERS[entry["provider"]], entry["model"],
+                                        entry["orchestration"]["effort"])
+        argv.extend(launch["launch_argv"][1:])
     result = {"state": "handoff-preview", "target": entry["target"]["id"],
               "native_launch": {"cwd": directory, "argv": argv, "manual": True},
               "packet": packet, "trust": "untrusted-evidence"}
@@ -257,9 +282,29 @@ def handoff(root, cfg, conn, key, supplied=None):
             "sources": entry["sources"], "findings": [note], "questions": entry["blockers"],
         })
         entry |= {"state": "handoff-supplied", "handoff": record["id"], "updated_at": now()}
+        if entry.get("orchestration"):
+            entry["handoff_metrics"] = {"packet_tokens_estimate": knowledge.estimated_tokens(packet),
+                                        "approved_ceiling": entry["context_budget"]}
         put(conn, KIND, key, entry, replace=True)
         result.update(state="handoff-supplied", receipt=record["id"])
     return result
+
+
+def _packet(entry):
+    packet = {
+        "project": entry["project"], "task": entry["id"], "parent_workflow": entry["task_id"],
+        "objective": entry["objective"], "repository": entry["repository"], "base": entry["base"],
+        "workspace": entry["workspace_plan"], "specialty": entry["specialty"], "scope": entry["scope"], "constraints": entry["constraints"], "sources": entry["sources"],
+        "inputs": entry["inputs"], "acceptance": entry["acceptance"], "verification": entry["verification"],
+        "deliverables": entry["deliverables"], "blockers": entry["blockers"], "review": entry["review"],
+        "context_budget": entry["context_budget"],
+    }
+    if link := entry.get("orchestration"):
+        packet["context"] = {"workflow": f"aek:workflow/{entry['task_id']}", "canonical_skill": link["skill"],
+                             "purpose": link["purpose"], "pointers": link["pointers"]}
+    if knowledge.estimated_tokens(packet) > entry["context_budget"]:
+        raise Error("Approved task packet exceeds its budget. Use references or reapprove a shorter contract")
+    return packet
 
 
 def _result(entry, data, paths, head):
@@ -381,6 +426,8 @@ def step(root, conn, key, event, data):
             if event == "revise" and entry.get("received"):
                 raise Error("Revise a transferred result in its original target environment")
             entry["execution"] = _text(data.get("evidence"), "execution evidence", 500)
+            if event == "revise" and entry.get("orchestration"):
+                entry["revisions"] = entry.get("revisions", 0) + 1
         elif event == "return":
             _assignment_location(root, entry)
             head = workspace.commit(data.get("commit"))
@@ -401,6 +448,13 @@ def step(root, conn, key, event, data):
                 "reviewer": _text(data.get("reviewer"), "reviewer"),
                 "evidence": _text(data.get("evidence"), "reviewer evidence", 500),
             }
+            if entry.get("orchestration") and "contribution" in data:
+                contribution = data["contribution"]
+                if contribution not in ("useful", "not-useful", "unknown"):
+                    raise Error("Use useful, not-useful or unknown for the reviewer's contribution assessment")
+                entry["review_result"].update(contribution=contribution, contribution_evidence=_text(
+                    data.get("contribution_evidence"), "reviewed contribution evidence", 500,
+                ))
             if repository_check is not None:
                 entry["review_result"].update(
                     execution_attestation="operator-attested", repository_verification=repository_check,
