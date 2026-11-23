@@ -61,6 +61,7 @@ The demo uses a temporary directory and a simulated kernel task. The evaluation 
 - [Notion Knowledge System V2 setup, sync and recovery](docs/notion-v2.md)
 - [Legacy Notion portfolios and OAuth setup](docs/notion.md)
 - [Codebase intelligence and optional integrations](docs/codebase-intelligence.md)
+- [Advanced model and specialist coordination](docs/advanced-orchestration.md)
 - [Model routing, context budgets, and usage](docs/routing-context.md)
 - [Architecture and implementation plan](docs/architecture.md)
 - [Compatibility and upstream integrations](docs/compatibility.md)

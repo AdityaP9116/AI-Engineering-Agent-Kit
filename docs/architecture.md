@@ -47,3 +47,7 @@ The context CLI selects an intent and delegates source questions to the existing
 ## Central management
 
 The user home stores declarative preferences and bounded checkout references. Project schema 1 settings remain local. The installer owns canonical templates and atomic file publication. A project-local inventory and journal bind adapter changes to hashes, preserve customizations and support recovery and rollback. Existing skill and environment records remain the authority for their roles. [Central management](central-management.md).
+
+## Advanced orchestration
+
+The offline policy joins model capability and fresh host evidence with the existing placement ranker. The specialist assessment compares a distinct outcome against task scope, mode limits, context and resource claims. An explicit recommendation record can bind an existing delegation contract. Review evidence and reported metrics stay project-local. [Advanced orchestration](advanced-orchestration.md).

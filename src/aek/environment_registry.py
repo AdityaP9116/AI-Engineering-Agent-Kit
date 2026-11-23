@@ -542,7 +542,7 @@ def verify(conn, key, data):
 
 def requirements(data):
     options = {
-        "os", "provider", "tools", "integrations", "cpu_count", "memory_mib", "gpu_compute", "gpu_mib",
+        "os", "kind", "provider", "tools", "integrations", "cpu_count", "memory_mib", "gpu_compute", "gpu_mib",
         "network", "write", "prefer", "current", "resource_intensity",
     }
     if not isinstance(data, dict) or set(data) - options:
@@ -558,8 +558,9 @@ def requirements(data):
                 identifier(item)
             else:
                 bounded_text(item, "capability", 60)
-    if set(out["tools"]) - set(TOOLS) or out.get("os") not in (*OS, None) or out.get("provider") not in (*AGENTS, None):
-        raise Error("Unknown required OS, provider or executable")
+    if (set(out["tools"]) - set(TOOLS) or out.get("os") not in (*OS, None)
+            or out.get("kind") not in (*KINDS, None) or out.get("provider") not in (*AGENTS, None)):
+        raise Error("Unknown required OS, execution kind, provider or executable")
     if out.get("current"):
         identifier(out["current"])
     for field in ("cpu_count", "memory_mib", "gpu_mib"):
@@ -613,6 +614,8 @@ def rank(environments, project, data, allocations=(), identity=None):
             missing.append("Fresh observed capabilities")
         if request.get("os") and request["os"] != record["os"]:
             missing.append(f"Operating system {request['os']}")
+        if request.get("kind") and request["kind"] != record["kind"]:
+            missing.append(f"Execution kind {request['kind']}")
         if not repo.get("read") or repo.get("project") != project or (identity and repo.get("identity") != identity):
             missing.append("Read access to the matching Git repository")
         if request["write"] and (not repo.get("write") or repo.get("storage") != "native"

@@ -223,9 +223,10 @@ def parser() -> argparse.ArgumentParser:
 
     intelligence.add_parser(commands)
     _commands(commands.add_parser("eval")).add_parser("run")
-    from aek import memory_cli, skills
+    from aek import memory_cli, orchestration_cli, skills
     from aek.coordination import add_parsers
 
+    orchestration_cli.add_parsers(commands, _data)
     add_parsers(commands)
     skills.add_parsers(commands)
     memory_cli.add_parsers(commands, _data)
@@ -468,6 +469,10 @@ def run(args):
         from aek import coordination
 
         return coordination.run(root, cfg, args, document(root, getattr(args, "data", None)))
+    if name == "orchestration":
+        from aek import orchestration_cli
+
+        return orchestration_cli.run(root, cfg, args, document(root, getattr(args, "data", None)))
     if name == "intelligence":
         from aek import intelligence
 

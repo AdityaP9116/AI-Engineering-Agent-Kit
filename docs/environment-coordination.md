@@ -41,6 +41,8 @@ aek environments release large-compile
 
 For example, the local reservation file can contain `{"resource_group":"laptop","cpu_count":6,"memory_mib":4096,"note":"Existing build"}`. This is advisory resource accounting. GPU reservations use conservative shared-group pressure and high-intensity jobs can be blocked when another GPU allocation exists. Provider usage and account allowances remain the native host's responsibility.
 
+Model placement can also consider authenticated model evidence from the selected host and a distinct specialist objective. Linked assignments recheck placement and model access before supplying the handoff. [Joint recommendation and handoff](advanced-orchestration.md).
+
 ## Isolated assignments and Git evidence
 
 Create or reuse a parent workflow with an approved plan. Provide a task file with `task_id`, `primary`, `provider`, `objective`, exact `base`, `requirements`, `acceptance`, `verification`, `deliverables` and `review`. Add `scope` for writable work and use repository-relative paths. Optional fields include target ID, specialty, inputs, constraints, sources, blockers, dependencies, and context budget.

@@ -53,6 +53,10 @@ The native science CLI and generated provider skills use the existing cross-plat
 
 Check the current environment with `aek context doctor`. The [Phase 7 audit](audits/context-optimization-validation.md) distinguishes local runs, provider fixtures, upstream contract review and blocked runtime checks.
 
+## Advanced orchestration
+
+Use each host's native model picker to confirm exact access before recording model evidence. Offline routing and separate host fixture checks work on Windows and Ubuntu. LiteLLM and RouteLLM remain optional research comparisons. [Phase 9 validation audit](audits/advanced-orchestration-validation.md).
+
 ## Central management
 
 Use separate AEK homes and tool installations on native Windows and Ubuntu under WSL. A shared live registry is refused. Schema 1 projects can keep their existing settings and register only when needed. Use `aek doctor --global` to inspect stored metadata and `aek integrations --project` to inspect one checkout's recorded host observations. [Phase 8 audit](audits/central-management-validation.md).

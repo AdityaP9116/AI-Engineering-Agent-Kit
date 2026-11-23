@@ -38,7 +38,7 @@ SHARED = (
     "research-orchestrator", "literature-review", "technical-investigation", "research-synthesis",
     "experiment-design", "session-handoff", "knowledge-sync", "model-routing", "usage-audit",
     "learning-mode", "codebase-intelligence", "environment-coordination", "skill-management", "session-memory",
-    "scientific-evidence", "context-optimization",
+    "scientific-evidence", "context-optimization", "orchestration-planning",
 )
 MCP_URL = "https://mcp.notion.com/mcp"
 
