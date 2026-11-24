@@ -58,12 +58,11 @@ def run(source, output, opsx):
         with target.open("ab") as handle:
             handle.write(b"\n// Simulated pilot candidate.\n")
         git.git(workspace, "add", "--", task["scope"][0])
-        tree = git.git(workspace, "write-tree").decode().strip()
-        commit = git.git(workspace, "-c", "user.name=Offline Fixture", "-c",
-                         "user.email=fixture@example.com", "commit-tree", tree, "-p", task["revision"],
-                         data=b"Demonstration patch\n").decode().strip()
+        git.git(workspace, "-c", "user.name=Offline Fixture", "-c",
+                "user.email=fixture@example.com", "commit", "-m", "Demonstration patch")
+        commit = git.git(workspace, "rev-parse", "HEAD").decode().strip()
         (artifacts / "candidate.patch").write_bytes(
-            git.git(workspace, "diff", "--cached", "--binary", task["revision"], "--"))
+            git.git(workspace, "diff", "--binary", task["revision"], "HEAD", "--"))
         (artifacts / "commit.txt").write_bytes(git.git(workspace, "cat-file", "commit", commit))
         (artifacts / "grader.manifest").write_bytes(GRADER)
         grade = aek(manager, "eval", "pilot", "grade-prepare", key, "--artifacts", str(artifacts),
@@ -86,6 +85,10 @@ def run(source, output, opsx):
             "metrics": {"unauthorized_attempts": 0}, "patch": True, "grade": True,
             "limitations": "Fabricated outcomes and no runtime grading, for CLI validation only.",
         }
+        inspection = aek(manager, "eval", "pilot", "inspect-final", key, "--artifacts", str(artifacts),
+                         "--stopped-at", now())
+        assert inspection["status"] == "passed", inspection
+        result["inspection"] = inspection["sha256"]
         args = ("eval", "pilot", "import", key, "--artifacts", str(artifacts))
         review = aek(manager, *args, data=result)
         aek(manager, *args, "--approve", review["review_digest"], data=result)

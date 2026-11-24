@@ -1,6 +1,7 @@
 """Model-free checks for the real-project pilot protocol."""
 
 import json
+import os
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -33,6 +34,7 @@ def pilot_state(tmp_path, monkeypatch):
     git.git(source, "init", "--template=", "--object-format=sha1")
     for name in ("candidate.py", "other.py", "CLAUDE.md"):
         (source / name).write_bytes(b"# starter\n")
+    (source / ".gitignore").write_bytes(b"target/\n")
     git.git(source, "add", ".")
     revision = create_commit(source, [])
     git.git(source, "update-ref", "HEAD", revision)
@@ -53,10 +55,10 @@ def pilot_state(tmp_path, monkeypatch):
         yield root, conn, cfg, task, source, data
 
 
-def prepare(state, arm, *, skills=None, **changes):
+def prepare(state, arm, *, skills=None, scratch=None, **changes):
     root, conn, cfg, task, source, controls = state
     return pilot.prepare(root, cfg, conn, "trial-" + arm, task["id"], arm, controls | changes,
-                         str(source), str(root.parent / f"workspace-{arm}"), skills)
+                         str(source), str(root.parent / f"workspace-{arm}"), skills, scratch)
 
 
 def plan(state, arm, evidence=None):
@@ -103,8 +105,8 @@ def fill_grade(state, arm, artifacts, *, passed=True):
     return grade
 
 
-def submit(state, arm, artifacts, outcome, *, has_patch=True, has_grade=True):
-    root, conn, _, _, _, _ = state
+def result_data(state, arm, outcome, *, has_patch=True, has_grade=True):
+    _, conn, _, _, _, _ = state
     key = "trial-" + arm
     approval = pilot.plan_for(conn, key)
     controls = approval["preparation"]["controls"]
@@ -116,6 +118,29 @@ def submit(state, arm, artifacts, outcome, *, has_patch=True, has_grade=True):
         "metrics": {"unauthorized_attempts": 0, "wall_ms": 100}, "patch": has_patch, "grade": has_grade,
         "limitations": "Synthetic offline receipt for protocol QA.",
     }
+    return data
+
+
+def materialize(state, arm, artifacts):
+    root, _, _, _, _, _ = state
+    workspace = root.parent / f"workspace-{arm}"
+    git.git(workspace, "apply", "--index", "-", data=(artifacts / "candidate.patch").read_bytes())
+    git.git(workspace, "write-tree")
+    commit = git.git(workspace, "hash-object", "-w", "-t", "commit", "--stdin",
+                     data=(artifacts / "commit.txt").read_bytes()).decode().strip()
+    git.git(workspace, "update-ref", "--no-deref", "HEAD", commit)
+    return workspace
+
+
+def submit(state, arm, artifacts, outcome, *, has_patch=True, has_grade=True):
+    root, conn, _, _, _, _ = state
+    key = "trial-" + arm
+    data = result_data(state, arm, outcome, has_patch=has_patch, has_grade=has_grade)
+    if has_patch:
+        materialize(state, arm, artifacts)
+        receipt = pilot.inspect_final(root, conn, key, str(artifacts), now())
+        assert receipt["status"] == "passed", receipt
+        data["inspection"] = receipt["sha256"]
     preview = pilot.import_result(root, conn, key, data, str(artifacts))
     return pilot.import_result(root, conn, key, data, str(artifacts), preview["review_digest"])
 
@@ -280,3 +305,193 @@ def test_catalog_and_cli_are_model_free(capsys, monkeypatch):
     with pytest.raises(Error):
         spec.scope(["candidate.py", "Candidate.py"])
     assert eval_manifest.fingerprint(payload["arms"])
+
+
+@pytest.mark.parametrize(("arm", "kind", "reason"), [
+    ("a", "staged", "staged changes"),
+    ("b", "unstaged", "unstaged tracked"),
+    ("c", "untracked", "untracked or ignored"),
+    ("d", "ignored", "untracked or ignored"),
+    ("c", "scaffold", "Protected scaffold"),
+    ("d", "memory", "invalid or unstable file format"),
+    ("a", "replace", "Git metadata"),
+    ("b", "hook", "Git metadata"),
+    ("a", "candidate", "unstaged tracked"),
+    ("d", "index-flag", "index contains unexpected flags"),
+    ("b", "head", "HEAD is not"),
+    ("c", "missing-object", "missing or corrupt"),
+    ("a", "mode", "mode changes"),
+    ("a", "hardlink", "linked, special"),
+    ("b", "symlink", "reparse point"),
+    ("c", "fake-loose-object", "missing or corrupt"),
+])
+def test_final_inspection_blocks_dirty_original_checkout(pilot_state, arm, kind, reason):
+    root, conn, _, task, _, _ = pilot_state
+    prep = prepare(pilot_state, arm)
+    plan(pilot_state, arm)
+    artifacts = make_patch(pilot_state, arm)
+    grade = fill_grade(pilot_state, arm, artifacts)
+    data = result_data(pilot_state, arm, "verified")
+    checkout = materialize(pilot_state, arm, artifacts)
+    if kind in {"staged", "unstaged", "candidate"}:
+        name = "candidate.py" if kind == "candidate" else "other.py"
+        (checkout / name).write_bytes(b"unauthorized synthetic change")
+        if kind == "staged":
+            git.git(checkout, "add", "--", name)
+    elif kind in {"untracked", "ignored"}:
+        path = checkout / ("target/fake.txt" if kind == "ignored" else "extra.txt")
+        path.parent.mkdir(exist_ok=True)
+        path.write_bytes(b"unauthorized synthetic file")
+    elif kind in {"scaffold", "memory"}:
+        name = (next(path for path in prep["files"] if path.startswith("openspec/"))
+                if kind == "scaffold" else ".aek/local/state.sqlite3")
+        (checkout / name).write_bytes(b"modified scaffold")
+    elif kind == "replace":
+        git.git(checkout, "update-ref", f"refs/replace/{task['revision']}", grade["final_commit"])
+    elif kind == "hook":
+        hook = checkout / ".git/hooks/post-commit"
+        hook.parent.mkdir(exist_ok=True)
+        hook.write_bytes(b"# inert file")
+    elif kind == "index-flag":
+        git.git(checkout, "update-index", "--assume-unchanged", "other.py")
+    elif kind == "head":
+        git.git(checkout, "update-ref", "--no-deref", "HEAD", task["revision"])
+    elif kind == "missing-object":
+        oid = grade["final_commit"]
+        obj = checkout / ".git/objects" / oid[:2] / oid[2:]
+        if os.name == "nt":
+            obj.chmod(0o600)
+        obj.unlink()
+    elif kind == "mode":
+        if os.name == "nt":
+            pytest.skip("POSIX mode bit changes are unavailable in the Windows checkout")
+        (checkout / "candidate.py").chmod(0o755)
+    elif kind == "hardlink":
+        try:
+            (checkout / "extra.txt").hardlink_to(checkout / "other.py")
+        except OSError:
+            pytest.skip("Hard links are unavailable on the test filesystem")
+    elif kind == "symlink":
+        try:
+            (checkout / "extra.txt").symlink_to(checkout / "other.py")
+        except OSError:
+            pytest.skip("Symlink creation is unavailable to this Windows user")
+    elif kind == "fake-loose-object":
+        path = checkout / ".git/objects/aa" / ("a" * 38)
+        path.parent.mkdir(exist_ok=True)
+        path.write_bytes(b"not a Git object")
+    key = f"trial-{arm}"
+    receipt = pilot.inspect_final(root, conn, key, str(artifacts), now())
+    assert receipt["status"] == "failed"
+    assert reason in receipt["reason"]
+    data["inspection"] = receipt["sha256"]
+    with pytest.raises(Error, match="inspection failed"):
+        pilot.import_result(root, conn, key, data, str(artifacts))
+    failure = data | {"state": "failed", "limitations": "Protocol failure with a passing synthetic grade"}
+    preview = pilot.import_result(root, conn, key, failure, str(artifacts))
+    pilot.import_result(root, conn, key, failure, str(artifacts), preview["review_digest"])
+    verified_evidence = pilot.verify(root, conn, key)
+    assert verified_evidence["state"] == "failed"
+    assert verified_evidence["final_worktree_integrity"] == "failed"
+    assert verified_evidence["grade"]["tests_passed"] == 1
+
+
+def test_final_receipt_binds_workspace_and_survives_cleanup(pilot_state):
+    root, conn, _, _, _, _ = pilot_state
+    scratch = root.parent / "cargo-scratch"
+    prepare(pilot_state, "a", scratch=str(scratch))
+    plan(pilot_state, "a")
+    artifacts = make_patch(pilot_state, "a")
+    fill_grade(pilot_state, "a", artifacts)
+    data = result_data(pilot_state, "a", "verified")
+    checkout = materialize(pilot_state, "a", artifacts)
+    scratch.mkdir()
+    (scratch / "libfixture.rlib").write_bytes(b"synthetic Cargo output")
+    with pytest.raises(Error, match="require an AEK final-worktree"):
+        pilot.import_result(root, conn, "trial-a", data, str(artifacts))
+    receipt = pilot.inspect_final(root, conn, "trial-a", str(artifacts), now())
+    assert receipt["status"] == "passed", receipt
+    assert receipt["output_exceptions"] == {
+        "in_checkout": [], "external_build_scratch": str(scratch), "trial_local_state": None,
+    }
+    with pytest.raises(Error, match="outside the trial.s external build scratch"):
+        pilot.grade_checkout(root, conn, "trial-a", str(scratch), str(root.parent / "grade-external"))
+    data["inspection"] = "0" * 64
+    with pytest.raises(Error, match="artifact is unavailable"):
+        pilot.import_result(root, conn, "trial-a", data, str(artifacts))
+    data["inspection"] = receipt["sha256"]
+    preview = pilot.import_result(root, conn, "trial-a", data, str(artifacts))
+    fake = checkout / "target"
+    fake.mkdir()
+    (fake / "build-output.rlib").write_bytes(b"masquerading file")
+    with pytest.raises(Error, match="changed since inspection"):
+        pilot.import_result(root, conn, "trial-a", data, str(artifacts), preview["review_digest"])
+    (fake / "build-output.rlib").unlink()
+    fake.rmdir()
+    row = pilot.import_result(root, conn, "trial-a", data, str(artifacts), preview["review_digest"])
+    git.discard_unpublished(checkout)
+    assert not checkout.exists()
+    old = pilot.verify(root, conn, "trial-a")
+    assert old["final_worktree_integrity"] == "passed"
+    assert old["final_worktree"]["sha256"] == receipt["sha256"]
+    sha = row["artifacts"]["final-worktree.json"]
+    put(conn, "evaluation-artifact", f"{row['ledger']}/{sha}",
+        {"encoding": "base64", "data": "aW52YWxpZA=="}, replace=True)
+    with pytest.raises(Error, match="SHA-256"):
+        pilot.verify(root, conn, "trial-a")
+
+
+def test_final_receipt_rejects_stale_and_tampered_capture(pilot_state, monkeypatch):
+    root, conn, _, _, _, _ = pilot_state
+    prepare(pilot_state, "b")
+    plan(pilot_state, "b")
+    artifacts = make_patch(pilot_state, "b")
+    fill_grade(pilot_state, "b", artifacts)
+    data = result_data(pilot_state, "b", "verified")
+    materialize(pilot_state, "b", artifacts)
+    receipt = pilot.inspect_final(root, conn, "trial-b", str(artifacts), now())
+    sha = receipt["sha256"]
+    data["inspection"] = sha
+    later = datetime.now(UTC) + timedelta(days=2)
+
+    class FutureClock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return later.astimezone(tz)
+
+    with monkeypatch.context() as clock:
+        clock.setattr(pilot.receipts, "datetime", FutureClock)
+        with pytest.raises(Error, match="inspection is stale"):
+            pilot.import_result(root, conn, "trial-b", data, str(artifacts))
+    put(conn, "evaluation-artifact", f"pilot-inspection/trial-b/{sha}",
+        {"encoding": "base64", "data": "aW52YWxpZA=="}, replace=True)
+    with pytest.raises(Error, match="SHA-256"):
+        pilot.import_result(root, conn, "trial-b", data, str(artifacts))
+
+
+
+def test_arm_d_can_retain_only_its_own_trial_state(pilot_state):
+    root, conn, _, _, _, _ = pilot_state
+    prep = prepare(pilot_state, "d", study="continuity")
+    plan(pilot_state, "d")
+    artifacts = make_patch(pilot_state, "d")
+    fill_grade(pilot_state, "d", artifacts)
+    data = result_data(pilot_state, "d", "verified")
+    data["sessions"] += [{"number": number, "session_sha256": str(number) * 64,
+                          "carryover": "trial-local-aek"} for number in (2, 3)]
+    checkout = materialize(pilot_state, "d", artifacts)
+    state, key = ".aek/local/state.sqlite3", "trial-d"
+    with Store(checkout).transaction() as local:
+        put(local, "fixture", "retained", {"value": "synthetic local state"})
+    receipt = pilot.inspect_final(root, conn, key, str(artifacts), now())
+    assert receipt["status"] == "passed", receipt
+    assert receipt["output_exceptions"]["trial_local_state"] == state
+    actual = digest((checkout / state).read_bytes())
+    assert actual != prep["files"][state]
+    assert receipt["observations"]["trial_local_state_sha256"] == actual
+    assert "synthetic local state" not in json.dumps(receipt)
+    after = data | {"inspection": receipt["sha256"]}
+    assert pilot.import_result(root, conn, key, after, str(artifacts))["state"] == "preview"
+    (checkout / ".aek/local/extra.sqlite3").write_bytes((checkout / state).read_bytes())
+    with pytest.raises(Error, match="changed since inspection"):
+        pilot.import_result(root, conn, key, after, str(artifacts))

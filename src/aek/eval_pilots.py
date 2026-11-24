@@ -2,11 +2,14 @@
 
 import json
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 from aek import eval_manifest as manifest
 from aek import eval_native, eval_results, routing
 from aek import eval_pilot_git as git
+from aek import eval_pilot_receipts as receipts
 from aek import eval_pilot_spec as spec
+from aek import eval_pilot_worktree as worktree
 from aek.core import Error, Store, get, identifier, now, project_path, put, records, required
 from aek.environment_registry import _timestamp, bounded_text
 from aek.intelligence_source import digest
@@ -62,7 +65,8 @@ def _verify_files(root, files):
             raise Error("Prepared pilot files changed. Prepare a fresh trial")
 
 
-def prepare(root, cfg, conn, key, task_id, arm, data, source_arg, workspace_arg, opsx_arg=None):
+def prepare(root, cfg, conn, key, task_id, arm, data, source_arg, workspace_arg, opsx_arg=None,
+            build_scratch=None):
     key = identifier(key)
     if arm not in spec.ARMS:
         raise Error("Choose a primary arm from a through d")
@@ -84,6 +88,12 @@ def prepare(root, cfg, conn, key, task_id, arm, data, source_arg, workspace_arg,
         for skill in spec.OPSX_SKILLS:
             name = f"{host_dir}/skills/openspec-{skill}/SKILL.md"
             paths[name] = git.bounded_file(project_path(skills, name), 32_000).decode("utf-8")
+    if build_scratch is not None:
+        build_scratch = git.local_path(build_scratch)
+        if (build_scratch.exists() or not build_scratch.parent.is_dir()
+                or any(not git.distinct(build_scratch, item) for item in protected)):
+            raise Error("Choose a new external build scratch directory outside project and source paths")
+        protected.append(build_scratch)
     target = git.new_path(workspace_arg, *protected)
     try:
         starter_paths = git.setup(target, source, task, checkout=False)
@@ -109,6 +119,8 @@ def prepare(root, cfg, conn, key, task_id, arm, data, source_arg, workspace_arg,
             "controls": common, "components": spec.ARMS[arm], "order": sequence,
             "position": sequence.index(arm) + 1, "workspace": str(target), "source_cache": str(source),
             "base_instructions": base_instructions, "files": file_hashes, "state": "prepared",
+            "worktree_baseline": worktree.baseline(target, file_hashes),
+            "build_scratch": str(build_scratch) if build_scratch else None,
             "aek_version": spec.aek_version() if arm == "d" else None,
             "spec_fingerprint": openspec_fingerprint(target, task["id"]) if arm in {"c", "d"} else None,
         }
@@ -180,6 +192,7 @@ def approval(cfg, conn, key, evidence, approve=None):
     if spec.case(task["id"]) != task:
         raise Error("Reviewed task has changed. Prepare a new trial")
     target = git.local_path(prep["workspace"])
+    worktree.check_baseline(target, prep.get("worktree_baseline"))
     _verify_files(target, prep["files"] | prep["base_instructions"])
     if git.git(target, "rev-parse", "--verify", "HEAD").decode().strip() != task["revision"]:
         raise Error("Prepared Git revision changed. Prepare a fresh trial")
@@ -307,7 +320,15 @@ def _read_result(root, prep, directory, patch, grade):
         inputs |= {"candidate.patch": git.MAX_PATCH, "commit.txt": git.MAX_COMMIT}
     if grade:
         inputs |= {"grade.json": 12_000, "grade.log": 24_000, "grader.manifest": 24_000}
-    return git.patch_inputs(root, directory, inputs, git.local_path(prep["workspace"]))
+    if not inputs:
+        return inputs
+    base = git.local_path(directory)
+    scratch = prep.get("build_scratch")
+    if scratch and not git.distinct(base, Path(scratch)):
+        raise Error("Keep reviewer artifacts outside the trial's external build scratch")
+    # These absolute paths were checked during preparation. A missing or unsafe
+    # original checkout belongs in the inspection result, not artifact loading.
+    return git.patch_inputs(root, directory, inputs, Path(prep["workspace"]))
 
 
 def _check_result(prep, plan, data, candidate, blobs):
@@ -347,14 +368,21 @@ def _check_result(prep, plan, data, candidate, blobs):
     return grade, metrics
 
 
+def inspect_final(root, conn, key, directory, stopped_at):
+    plan = plan_for(conn, key)
+    blobs = _read_result(root, plan["preparation"], directory, True, False)
+    return receipts.capture(root, conn, plan, blobs, stopped_at)
+
+
 def import_result(root, conn, key, data, directory, approve=None):
     plan = plan_for(conn, key)
     prep = plan["preparation"]
+    optional = {"inspection"} if isinstance(data, dict) and "inspection" in data else set()
     manifest.fields(data, {
         "approval", "state", "started_at", "sessions", "model", "host_version", "superpowers_state",
         "superpowers_evidence_sha256",
         "metrics", "patch", "grade", "limitations",
-    }, "Pilot result")
+    } | optional, "Pilot result")
     state = data["state"]
     if state not in {"completed", "verified", "failed", "inconclusive", "blocked"}:
         raise Error("Unknown pilot completion status")
@@ -363,17 +391,32 @@ def import_result(root, conn, key, data, directory, approve=None):
     bounded_text(data["limitations"], "Result limitations", 400)
     blobs = _read_result(root, prep, directory, data["patch"], data["grade"])
     candidate = None
+    inspection = None
+    observed = None
     if data["patch"]:
-        source = git.source_path(prep["source_cache"], root)
-        candidate = git.replay(source, prep["task"], blobs["candidate.patch"], blobs["commit.txt"])
+        if state == "verified":
+            if not data.get("inspection"):
+                raise Error("Verified outcomes require an AEK final-worktree inspection receipt")
+            candidate, observed = receipts.inspect(root, prep, blobs)
+        else:
+            source = git.source_path(prep["source_cache"], root)
+            candidate = git.replay(source, prep["task"], blobs["candidate.patch"], blobs["commit.txt"])
     grade, metrics = _check_result(prep, plan, data, candidate, blobs)
+    if data.get("inspection") is not None:
+        content = receipts.load(conn, key, data["inspection"])
+        inspection = receipts.check(plan, data, candidate, content, fresh=True)
+        blobs[receipts.ARTIFACT] = content
+    if state == "verified" and (
+        observed["status"] != "passed" or observed["observations"] != inspection["observations"]
+    ):
+        raise Error("Final trial checkout changed since inspection. Capture a new receipt or record a failure")
     used_sessions = {session["session_sha256"] for other in records(conn, RESULT)
                      for session in other["result"]["sessions"]}
     if used_sessions.intersection(session["session_sha256"] for session in data["sessions"]):
         raise Error("A native or simulated session ID was already used in an independent trial")
     row = {
         "id": key, "approval": plan["digest"], "result": data, "metrics": metrics,
-        "candidate": candidate, "grade": grade,
+        "candidate": candidate, "grade": grade, "final_worktree": inspection,
         "artifacts": {name: digest(value) for name, value in blobs.items()},
         "evidence_class": prep["controls"]["evidence_class"],
         "grading_evidence": ("simulated receipt" if grade and plan["state"] == "simulated-plan"
@@ -409,7 +452,15 @@ def verify(root, conn, key):
         grade = _runtime_evidence(plan, row["state"], candidate, blobs)
         if grade != row["grade"]:
             raise Error("Private grading receipt changed")
-    return row | {"artifact_integrity": "verified", "static_replay": candidate is not None}
+    inspection = None
+    if receipts.ARTIFACT in blobs:
+        inspection = receipts.check(plan, row["result"], candidate, blobs[receipts.ARTIFACT], fresh=False)
+        if inspection != row.get("final_worktree") or inspection["sha256"] != row["result"].get("inspection"):
+            raise Error("Recorded final-worktree inspection identity differs from the imported result")
+    elif row.get("final_worktree") or row["result"].get("inspection"):
+        raise Error("Recorded final-worktree inspection artifact is missing")
+    return row | {"artifact_integrity": "verified", "static_replay": candidate is not None,
+                  "final_worktree_integrity": inspection["status"] if inspection else "unavailable"}
 
 
 def grade_checkout(root, conn, key, directory, workspace):
@@ -421,7 +472,10 @@ def grade_checkout(root, conn, key, directory, workspace):
     if digest(manifest_blob) != prep["controls"]["grader_sha256"]:
         raise Error("Private grader manifest differs from the preregistered SHA-256")
     source = git.source_path(prep["source_cache"], root)
-    target = git.new_path(workspace, root, source, git.local_path(prep["workspace"]), git.local_path(directory))
+    protected = [root, source, git.local_path(prep["workspace"]), git.local_path(directory)]
+    if prep.get("build_scratch"):
+        protected.append(git.local_path(prep["build_scratch"]))
+    target = git.new_path(workspace, *protected)
     try:
         candidate = git.reconstruct(target, source, prep["task"], blobs["candidate.patch"], blobs["commit.txt"])
         commit = git.git(target, "hash-object", "-w", "-t", "commit", "--stdin", data=blobs["commit.txt"])

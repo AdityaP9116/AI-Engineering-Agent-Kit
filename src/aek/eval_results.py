@@ -45,9 +45,21 @@ def record(conn, key, row, trials):
     payloads = {hash_bytes(blob): blob for _, evidence in trials for blob in evidence.values()}
     if sum(map(len, payloads.values())) > MAX_BATCH_BYTES:
         raise Error("Evaluation artifacts exceed the batch limit. Select fewer trials")
-    for sha, contents in payloads.items():
-        put(conn, ARTIFACT, f"{key}/{sha}", {"encoding": "base64", "data": base64.b64encode(contents).decode()})
+    for contents in payloads.values():
+        store_artifact(conn, key, contents)
     return put(conn, BATCH, key, row | {"id": key})
+
+
+def store_artifact(conn, key, content):
+    if len(content) > manifest.MAX_ARTIFACT:
+        raise Error("Artifact exceeds the evaluation byte limit")
+    sha = hash_bytes(content)
+    artifact_key = f"{key}/{sha}"
+    if get(conn, ARTIFACT, artifact_key) is None:
+        put(conn, ARTIFACT, artifact_key, {"encoding": "base64", "data": base64.b64encode(content).decode()})
+    elif read_artifact(conn, key, sha) != content:
+        raise Error("Recorded artifact conflict")
+    return sha
 
 
 def read_artifact(conn, key, sha):
