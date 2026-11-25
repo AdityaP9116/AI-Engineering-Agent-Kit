@@ -7,14 +7,14 @@ AEK gives Codex and Claude Code a shared engineering workflow, evidence-backed r
 Use the reviewed wheel for the exact version and Python 3.12 for new setups. Follow the [Windows or Ubuntu installation guide](docs/installation.md) to verify the artifact, install it offline and configure PATH.
 
 ```sh
-aek --root /path/to/project doctor
-aek --root /path/to/project init --profile ai-kernels --no-notion-mcp --dry-run
-aek --root /path/to/project init --profile ai-kernels --no-notion-mcp
-aek --root /path/to/project validate
-aek --root /path/to/project context brief --level 1
+aek profile list
+aek init --id my-project --profile general --no-notion-mcp --register --dry-run
+aek init --id my-project --profile general --no-notion-mcp --register --approve-init DIGEST
+aek projects status my-project --tasks
+aek workflow catalog
 ```
 
-Supply a Git checkout directory. `aek init` generates project-local files and reports conflicts before applying changes. Use [installation and recovery](docs/installation.md) for existing instructions, registration and MCP configuration.
+Run from an existing Git checkout with a starting commit. Review the preview and use its digest for the second invocation. The same preview reports conflicts in an adopted repository. [Installation and the first project](docs/installation.md) · [Workflow selection and resumption](docs/workflows.md)
 
 ## What works
 

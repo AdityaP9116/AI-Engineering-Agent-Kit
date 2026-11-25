@@ -64,6 +64,8 @@ Prefer separate registration after initialization. `aek registry --help` describ
 
 ## Capability configurations
 
+Use `aek projects status PROJECT --tasks` to see up to 12 recent task summaries from a verified registered checkout, with unfinished tasks first. The view shows checkout identity, recorded capabilities, dependencies, approval pointers, verification disposition, artifact references, and handoff IDs. This replaces separate registry, task list and integration-readiness calls for routine orientation. Use `aek workflow context TASK --resume` for exact scope, freshness and plan applicability. If the path is missing or its identity differs, review the checkout and use the existing approved move or refresh.
+
 Core, Full and Custom describe how a checkout is configured. They use the existing project TOML, approved local records and native host settings. No new preset key or activation command is needed.
 
 - **Core** starts with the [credential-free install](installation.md#start-a-local-git-project). Leave optional intelligence providers disabled and use native Git retrieval, local knowledge and memory, local workflows and the bundled adapters. Use `--no-notion-mcp` on initialization.

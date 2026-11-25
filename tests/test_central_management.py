@@ -7,7 +7,7 @@ from threading import Barrier
 
 import pytest
 
-from aek import installation, project_registry, project_upgrade, user_config
+from aek import installation, project_registry, project_upgrade, user_config, workflow
 from aek.cli import main
 from aek.core import Store, get, put, settings
 
@@ -82,6 +82,52 @@ def test_defaults_are_opt_in_management_and_snapshotted(home, tmp_path, capsys):
     assert settings(ml)["project"]["mode"] == "balanced"
     assert (ml / ".claude/skills/aek-ml-experiment/SKILL.md").is_file()
     assert not (ml / ".agents").exists()
+
+
+def test_consolidated_status_only_reports_verified_checkout_summaries(home, tmp_path, capsys):
+    root = checkout(tmp_path / "registered", project="registered")
+    other = checkout(tmp_path / "other", project="other")
+    apply(root, capsys, "projects", "register", str(root))
+    apply(other, capsys, "projects", "register", str(other))
+    with Store(root).transaction() as conn:
+        workflow.create(conn, "blocked", "Determine current scope", ["pass"], {})
+        workflow.advance(conn, root, "blocked", "block", {"reason": "Need reviewed scope"})
+        for index in range(12):
+            workflow.create(conn, f"task-{index}", f"Review fixture {index}", ["pass"], {})
+    with Store(other).transaction() as conn:
+        workflow.create(conn, "unrelated", "Unrelated fixture", ["pass"], {})
+    result = cli(root, capsys, "projects", "status", "registered", "--tasks")
+    work = result["work"]
+    assert work["project"] == result["observed"]["project_id"] == "registered"
+    assert len(work["tasks"]) == 12 and work["omitted_tasks"] == 1
+    assert "unrelated" not in json.dumps(work)
+    assert "history" not in json.dumps(work["tasks"])
+    assert all(item["readiness"]["qualification"] == "not-qualified" for item in work["integrations"])
+    listed = cli(other, capsys, "projects", "status", "other", "--tasks")
+    assert [row["id"] for row in listed["work"]["tasks"]] == ["unrelated"]
+    project_file = root / ".aek/project.toml"
+    current = project_file.read_bytes()
+    project_file.write_bytes(current.replace(b'"registered"', b'"changed"'))
+    mismatch = cli(root, capsys, "projects", "status", "registered", "--tasks")
+    assert mismatch["observed"]["state"] == "identity-mismatch" and "work" not in mismatch
+
+
+@pytest.mark.parametrize("profile", ["ai-kernels", "ml-research", "robotics", "general"])
+def test_recommended_template_uses_the_existing_preview(home, tmp_path, capsys, profile):
+    from aek import workflow_modules
+
+    root = tmp_path / profile
+    root.mkdir()
+    catalog = cli(root, capsys, "profile", "list")
+    template = catalog["templates"][profile]
+    assert set(template["modules"]) <= workflow_modules.MODULES.keys()
+    assert set(template["recipes"]) <= workflow_modules.RECIPES.keys()
+    args = ("init", "--profile", profile, "--register", "--no-notion-mcp")
+    preview = cli(root, capsys, *args, "--dry-run")
+    assert preview["project"]["profile"] == profile and not (root / ".aek").exists()
+    cli(root, capsys, *args, "--approve-init", preview["digest"])
+    assert cli(root, capsys, "projects", "status", preview["project"]["id"], "--tasks")["work"]["tasks"] == []
+    assert (root / ".agents/skills/aek-engineering-workflow/SKILL.md").is_file()
 
 
 def test_portable_preferences_and_stale_approval(home, tmp_path, capsys):

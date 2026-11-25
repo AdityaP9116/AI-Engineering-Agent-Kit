@@ -62,6 +62,7 @@ def add_parsers(commands, doctor, init):
     status = projects.add_parser("status")
     status.add_argument("key")
     status.add_argument("--inspect", action="store_true")
+    status.add_argument("--tasks", action="store_true", help="Inspect task summaries and integration readiness")
     register = projects.add_parser("register")
     register.add_argument("path", type=Path)
     register.add_argument("--as", dest="key")
@@ -159,7 +160,20 @@ def projects(args):
         with user_config.transaction(central) as conn:
             if args.action == "list":
                 return project_registry.listing(conn)
-            return project_registry.status(conn, args.key, args.inspect)
+            result = project_registry.status(conn, args.key, args.inspect or args.tasks)
+        if args.tasks:
+            observed = result["observed"]
+            if observed["state"] == "observed":
+                root = Path(observed["checkout"])
+                result["work"] = project_registry.work_status(root, observed["project_id"])
+                report = integration_status(root)
+                result["work"]["integrations"] = [
+                    {"name": item["name"], "readiness": item["readiness"],
+                     "recorded_observations": item["availability"]} for item in report["integrations"]
+                ]
+            else:
+                result["next_action"] = "Check the registered path and identity before using projects move or refresh"
+        return result
     return project_registry.mutate(central, args.action, args.key, getattr(args, "path", None), args.approve)
 
 

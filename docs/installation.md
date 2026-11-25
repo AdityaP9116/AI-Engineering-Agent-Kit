@@ -4,12 +4,12 @@ Recommended setup uses the reviewed AEK wheel and uv on Windows PowerShell or Ub
 
 ## Install an exact version
 
-Obtain the wheel for the exact version and compare its SHA-256 to the checksum supplied with the distribution. The examples select the 0.4.1 candidate. For a verified source snapshot, build the artifacts with `uv build --offline` using a compatible build toolchain. On a machine without Python 3.12, provision it before going offline, for example with `uv python install 3.12`. The wheel has zero runtime dependencies.
+Obtain the wheel for the exact version and compare its SHA-256 to the checksum supplied with the distribution. The examples use the staged `1.0.0rc1` candidate. From the reviewed source, build with `uv build --offline` using the pinned build toolchain in CI. Provision Python 3.12 before going offline if needed. The wheel has zero runtime dependencies.
 
 ### Windows PowerShell
 
 ~~~powershell
-$wheel = 'C:/artifacts/ai_engineering_agent_kit-0.4.1-py3-none-any.whl'
+$wheel = 'C:/artifacts/ai_engineering_agent_kit-1.0.0rc1-py3-none-any.whl'
 Get-FileHash -Algorithm SHA256 -LiteralPath $wheel
 uv tool install --offline --python 3.12 $wheel
 $env:Path = "$(uv tool dir --bin);$env:Path"
@@ -23,7 +23,7 @@ aek doctor --global
 Install the tools inside Ubuntu. Use a native Linux checkout and a separate Ubuntu AEK home.
 
 ~~~sh
-wheel=/path/to/ai_engineering_agent_kit-0.4.1-py3-none-any.whl
+wheel=/path/to/ai_engineering_agent_kit-1.0.0rc1-py3-none-any.whl
 sha256sum "$wheel"
 uv tool install --offline --python 3.12 "$wheel"
 export PATH="$(uv tool dir --bin):$PATH"
@@ -36,17 +36,28 @@ PATH assignments above apply to the current shell. For persistent setup, review 
 
 ## Start a local Git project
 
-Create the directory and initialize Git with `git init` for a new project. For an existing project, enter the checkout root. Run from that directory, or pass `aek --root PATH` before the command.
+For a new project, create the directory, run `git init` and make a starting commit using your normal Git identity. A starting commit gives a local repository a stable registry identity. For an existing project, enter the checkout root. Run from there, or pass `aek --root PATH` before the command.
 
 ~~~sh
 aek doctor
-aek init --id my-project --no-notion-mcp --dry-run
-aek init --id my-project --no-notion-mcp
+aek profile list
+aek init --id my-project --profile general --no-notion-mcp --register --dry-run
+aek init --id my-project --profile general --no-notion-mcp --register --approve-init DIGEST
 aek validate
-aek context brief --level 1
+aek projects status my-project --tasks
+aek workflow catalog
 ~~~
 
-Use `--profile` to select bundled domain guidance and `--provider codex` or `--provider claude` when only one set of adapters is wanted. The built-in default generates both. Use `--no-central` to start with built-in defaults and bypass the user home during initialization. Core commands need no account, host connection or plugin. [Engineering workflow](workflows.md)
+The approval digest covers initialization and the registry update. Choose `--provider codex` or `--provider claude` to generate only that host's files. The built-in default generates both. For a project without central registration, omit `--register` and optionally use `--no-central`. Core commands need no account, host connection or plugin. [Engineering workflow](workflows.md)
+
+| Recommended template | Profile | Practices and suggested entry point |
+| --- | --- | --- |
+| AI/ML and kernel engineering | `ai-kernels` | Correctness reference, numerical tolerances, hardware constraints, baseline and profiling. Start with research or `kernel-optimization`. |
+| Scientific research | `ml-research` | Questions, provenance, hypotheses, reproducibility, uncertainty and limitations. Start with `deep-research` or `scientific-research`. |
+| Robotics and embedded | `robotics` | Interfaces, hardware and safety constraints, simulations and integration checks. Start with feasibility, architecture or `robotics-development`. |
+| Hackathon and general software | `general` | MVP scope, focused verification, demo and delivery. Start with ideation or `feature-development`. |
+
+Profiles give project-level guidance. A module selects one activity and a recipe combines modules. Templates retain project and host authorization settings. Review real toolchain and hardware prerequisites separately. Existing `hardware-eda` and `devops` profiles remain available as domain guidance.
 
 ## Adopt a repository with custom instructions
 
@@ -56,12 +67,12 @@ For an approved optional Notion host entry, preview `.codex/config.toml` or `.mc
 
 ## Register and manage checkouts
 
-Register after initialization. Multiple projects use one OS-local executable and AEK home, while every checkout keeps its own settings and records.
+For a checkout already initialized without registration, run the standalone registration command. Multiple projects share one OS-local executable and AEK home while keeping their own settings and records.
 
 ~~~sh
 aek projects register /absolute/path/to/project --as engineering
 aek projects register /absolute/path/to/project --as engineering --approve DIGEST
-aek projects status engineering --inspect
+aek projects status engineering --tasks
 ~~~
 
 On Windows use an absolute path such as `C:/code/my-project`. Replace `DIGEST` with the value printed by the reviewed preview. Use `aek projects list` from the same OS to locate registered projects. [Configuration ownership, planned upgrades and rollback](central-management.md)

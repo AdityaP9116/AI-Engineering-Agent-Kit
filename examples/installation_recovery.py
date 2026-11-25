@@ -1,4 +1,4 @@
-"""Exercise a 0.4.0 to 0.4.1 upgrade using two reviewed local wheels and Python 3.12."""
+"""Exercise a previous-version upgrade using two reviewed local wheels and Python 3.12."""
 
 import argparse
 import hashlib
@@ -50,7 +50,7 @@ def snapshot(root):
         ).fetchall()
 
 
-def qualify(base, old, candidate):
+def qualify(base, old, candidate, old_version, candidate_version, skill):
     env = os.environ.copy()
     for name in ("AEK_NOTION_TOKEN", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "CONTEXT7_API_KEY"):
         env.pop(name, None)
@@ -105,7 +105,7 @@ def qualify(base, old, candidate):
         assert policy.read_text(encoding="utf-8") == prefix + proposed
         return policy
 
-    install(old, "0.4.0")
+    install(old, old_version)
     custom = adopt(root, "phase13-adoption")
 
     registration = ("projects", "register", str(root), "--as", "fixture")
@@ -139,7 +139,7 @@ def qualify(base, old, candidate):
     backup = base / "backup"
     shutil.copytree(private, backup)
 
-    install(candidate, "0.4.1", force=True)
+    install(candidate, candidate_version, force=True)
     adopt(existing, "phase13-candidate-adoption")
     aek("doctor", project=other)
     aek("init", "--id", "phase13-fresh", *flags, "--dry-run", project=other)
@@ -166,7 +166,7 @@ def qualify(base, old, candidate):
     preview = aek("upgrade", "--dry-run")
     changes = preview["changes"]
     assert set(changes) == {
-        f"{provider}/skills/aek-project-initialization/SKILL.md"
+        f"{provider}/skills/{skill}/SKILL.md"
         for provider in (".agents", ".claude")
     }
     original = {name: (root / name).read_bytes() for name in changes}
@@ -201,9 +201,9 @@ def qualify(base, old, candidate):
     assert "next" in json.dumps(aek("handoff", "list"))
     assert aek("projects", "status", "fixture") == registered
     assert all(path.read_bytes() == content for path, content in preserved.items())
-    install(old, "0.4.0", force=True)
+    install(old, old_version, force=True)
     assert aek("validate")["valid"]
-    return {"old": "0.4.0", "candidate": "0.4.1", "changed": sorted(changes),
+    return {"old": old_version, "candidate": candidate_version, "changed": sorted(changes),
             "records": len(source_records), "recovered_pending": True, "rollback": True,
             "backup_restored": True, "python": sys.version.split()[0]}
 
@@ -212,11 +212,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("old", type=Path)
     parser.add_argument("candidate", type=Path)
+    parser.add_argument("--from-version", default="0.4.0")
+    parser.add_argument("--to-version", default="0.4.1")
+    parser.add_argument("--changed-skill", default="aek-project-initialization")
     args = parser.parse_args()
     if sys.version_info[:2] != (3, 12):
         parser.error("run with the Python 3.12 interpreter to qualify")
     with TemporaryDirectory(prefix="aek-phase13-") as directory:
-        result = qualify(Path(directory), args.old.resolve(strict=True), args.candidate.resolve(strict=True))
+        result = qualify(Path(directory), args.old.resolve(strict=True), args.candidate.resolve(strict=True),
+                         args.from_version, args.to_version, args.changed_skill)
     for label, path in (("old_sha256", args.old), ("candidate_sha256", args.candidate)):
         with path.open("rb") as wheel:
             result[label] = hashlib.file_digest(wheel, "sha256").hexdigest()

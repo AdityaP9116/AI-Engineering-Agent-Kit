@@ -92,9 +92,7 @@ def from_legacy(name, raw):
     if not name.endswith("/SKILL.md"):
         return False
     key = name.split("/")[-2]
-    return hash_bytes(raw.replace(b"\r\n", b"\n")) in {
-        installation.LEGACY_SKILLS.get(key), installation.PHASE2_SKILLS.get(key),
-    }
+    return hash_bytes(raw.replace(b"\r\n", b"\n")) in installation.recognized_skill_hashes(key)
 
 
 def pending(conn):
