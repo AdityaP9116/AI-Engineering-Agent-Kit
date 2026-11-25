@@ -37,18 +37,18 @@ Phase 14 defines one contract per module covering input and acceptance criteria,
 
 | Module | Deliverable and exit |
 | --- | --- |
-| Ideation | Alternatives, constraints and next decision. Stop at the options brief. |
-| Deep research | Source-linked synthesis, caveats and a reusable handoff. Stop after evidence review. |
-| Feasibility analysis | Assumptions, evidence-backed risks and a proceed or stop recommendation. |
-| Architecture and design | Reviewed design and decision records, with trade-offs and unresolved issues. |
-| Engineering planning | Scoped implementation and verification plan with required approvals. Stop at the reviewed plan. |
-| Implementation | Authorized scoped changes and execution evidence against an approved or applicable plan. |
-| Debugging | Bounded hypotheses, diagnostic evidence and a confirmed cause or documented blocker. Changes require implementation scope. |
-| Verification and review | Findings against the stated criteria with evidence and disposition. Read-only review stays within its authorized scope. |
-| Performance optimization | Baseline, tested scoped change and comparable performance and correctness evidence, or a measured recommendation if write scope is absent. |
-| Scientific experimentation | Reproducible method and observations with source and artifact identities, uncertainty and review. |
-| Documentation | Reviewed audience-appropriate material linked to verified decisions and evidence. |
-| Delivery and retrospective | Reviewable delivery artifacts, limitations, follow-up and durable handoff. Publication uses existing authorization. |
+| `ideation` | Alternatives, constraints and next decision. Stop at the options brief. |
+| `research` | Source-linked synthesis, caveats and a reusable handoff. Stop after evidence review. |
+| `feasibility` | Assumptions, evidence-backed risks and a proceed or stop recommendation. |
+| `architecture` | Reviewed design and decision records, with trade-offs and unresolved issues. |
+| `planning` | Scoped implementation and verification plan with required approvals. Stop at the reviewed plan. |
+| `implementation` | Authorized scoped changes and execution evidence against an approved or applicable plan. |
+| `debugging` | Bounded hypotheses, diagnostic evidence and a confirmed cause or documented blocker. Changes require implementation scope. |
+| `verification` | Findings against the stated criteria with evidence and disposition. Read-only review stays within its authorized scope. |
+| `optimization` | Baseline, tested scoped change and comparable performance and correctness evidence, or a measured recommendation if write scope is absent. |
+| `experimentation` | Reproducible method and observations with source and artifact identities, uncertainty and review. |
+| `documentation` | Reviewed audience-appropriate material linked to verified decisions and evidence. |
+| `delivery` | Reviewable delivery artifacts, limitations, follow-up and durable handoff. Publication uses existing authorization. |
 
 Initial recipes prioritize deep research, project planning, feature development, code review and the complete engineering lifecycle. Bug fixing composes debugging, scoped implementation and verification. Kernel optimization composes feasibility, an authorized performance change and verification. Scientific research composes research, experimentation and documentation. Robotics and hackathon development reuse planning, implementation, verification and delivery with the applicable domain skills. Session resumption reads a prior handoff before entering the explicitly selected module. Complete engineering reuses these contracts from ideation or planning to delivery and retrospective.
 
@@ -106,7 +106,7 @@ The seven logical responsibilities are project management, task contracts and ex
 
 Phase 13 evidence covers the installation, checkout adoption, registration and previous-version recovery portions of this checklist. [Phase 13 acceptance](audits/phase13-installation-acceptance.md)
 
-Use the staged candidate's [Phase 16 acceptance and checklist evidence](audits/phase16-release-acceptance.md) for exact environment and qualification status. Phase 17 owns final-version rebuild, tag and publication authorization.
+Use the [Phase 17 acceptance procedure](audits/phase17-release-acceptance.md) and the exact release approval package to reconcile this checklist. Required engineering capabilities are qualified through local and manual paths. Native skill discovery applies to the recorded Codex versions. Native model behavior and current live optional integrations require separate evidence. The [Phase 16 acceptance report](audits/phase16-release-acceptance.md) remains the historical candidate record.
 
 - [ ] Version, artifact hashes and reproducible clean-install commands are recorded for Windows and Ubuntu. Runtime dependency claims match the built package metadata.
 - [ ] New and existing Git checkout journeys demonstrate preview, generated adapter files, custom-policy preservation and clear remediation for conflicts.
@@ -118,6 +118,8 @@ Use the staged candidate's [Phase 16 acceptance and checklist evidence](audits/p
 - [ ] Windows and Ubuntu CI, full regressions, Ruff, package builds and strict OpenSpec pass. Release qualification records the exact candidate and any skips.
 - [ ] User-facing guides state supported versions, separate executable and adapter upgrades, known limitations and expected output for missing dependencies.
 - [ ] Release owner reviews scope and release evidence before versioned public publication.
+
+After publication, verify the remote tag and download the actual release assets for checksum and clean-install checks. Keep future work tied to concrete engineering use and retain advanced automation in the deferred backlog.
 
 ## External dependency register
 

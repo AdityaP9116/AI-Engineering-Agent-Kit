@@ -21,9 +21,11 @@ Run `aek integrations --project` from an initialized checkout. The `readiness` o
 
 Use subsystem guides for operational checks. [Native context](codebase-intelligence.md) · [Notion V2](notion-v2.md) · [Session memory](session-memory.md) · [Scientific research](scientific-research.md) · [Coordination](environment-coordination.md)
 
-## Release candidate qualification
+## v1.0 qualification
 
 AEK supports a Windows or native Ubuntu/WSL checkout with Python 3.11–3.13 and Git. Clean wheel and recovery walkthroughs use Python 3.12. Status and configuration inspection never launch optional tools. The table distinguishes supported local paths, prior observations on exact upstream versions, and native or live qualification still needed for another environment.
+
+The Phase 16 model-free discovery tested Codex 0.171.0-alpha.13 on Windows and 0.171.0 on Ubuntu. Both listed all 23 project skills with zero parse errors. v1.0 preserves those adapter bytes. Skill discovery supplies no evidence of model behavior, tool use or activation of integrations. [Release qualification](audits/phase17-release-acceptance.md)
 
 | Capability | Dependency, owner and permission | Evidence and limitation |
 | --- | --- | --- |

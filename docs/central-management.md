@@ -7,8 +7,7 @@ Install the AEK executable once per native environment. Manage preferences and c
 From a reviewed checkout, build the release and install its wheel offline.
 
 ```console
-uv build --offline
-uv tool install --offline --python 3.12 --force dist/ai_engineering_agent_kit-0.4.1-py3-none-any.whl
+uv tool install --offline --python 3.12 --force dist/ai_engineering_agent_kit-1.0.0-py3-none-any.whl
 aek --version
 ```
 
@@ -60,7 +59,7 @@ Existing flags and the project-only `aek init` workflow remain supported. Initia
 
 Registration records a project ID, checkout path and Git repository identity when available. Multiple verified checkouts of the same project can use distinct registry keys. Repository and project identity conflicts are rejected. `projects list` and `projects status` show stored observations. Use `--inspect` for one checkout's current state. `projects refresh`, `projects unavailable`, `projects move` and `projects unregister` use the same preview and approval flow. Move requires a matching repository identity and an unavailable previous path. Unregistration removes the registry reference while retaining the checkout and its local state.
 
-Prefer separate registration after initialization. `aek registry --help` describes the compatibility commands for an explicitly named portfolio-transfer directory.
+Use the combined preview for a new project. Register separately if the checkout is already initialized. `aek registry --help` describes the compatibility commands for an explicitly named portfolio-transfer directory.
 
 ## Capability configurations
 
@@ -95,6 +94,8 @@ aek upgrade rollback UPGRADE_ID --approve ROLLBACK_DIGEST
 ```
 
 The inventory shows recorded and observed hashes, expected template hashes, provider, ownership and the last managed operation. New installations record only files AEK created. Legacy files are eligible for adoption on approval when their content exactly matches canonical bytes after line-ending normalization. Bounded replacement of a known older canonical skill also requires an approved preview. Uncertain ownership, modified adapters, external skill receipts, and obsolete files are preserved. Missing safe files can still be added. This applies to custom instructions, research profile edits, third-party skills and unrelated MCP entries.
+
+The 0.4.1-to-1.0.0 upgrade can update the bundled engineering workflow skill for Codex and Claude. From 1.0.0rc1, a project with current adapters can replace only the executable. Inspect the preview in each checkout and stop if there are no changes.
 
 An approved upgrade stores scoped before and after hashes and bounded backup bytes in the project-local journal. Publication is atomic per file. A partial operation remains pending. Repeat the same approved command to resume, after inspecting `upgrade history` if needed. A path that matches neither reviewed state requires manual review before retry. For an interrupted first initialization, obtain a fresh init preview for the remaining missing files.
 

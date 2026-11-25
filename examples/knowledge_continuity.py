@@ -1,5 +1,6 @@
 """Exercise independent CLI sessions and restore private state in a disposable checkout."""
 
+import argparse
 import json
 import os
 import shutil
@@ -8,14 +9,17 @@ import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from installation_recovery import snapshot
 
-def walkthrough(base):
+
+def walkthrough(base, *, upgrade_to=None):
     root = base / "project"
     root.mkdir()
     env = os.environ.copy()
     for name in ("AEK_NOTION_TOKEN", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "CONTEXT7_API_KEY"):
         env.pop(name, None)
     env["AEK_HOME"] = str(base / "home")
+    python = sys.executable
 
     def run(argv, data=None, error=None):
         proc = subprocess.run(argv, input=json.dumps(data) if data is not None else None,
@@ -29,7 +33,7 @@ def walkthrough(base):
 
     def aek(*args, data=None, error=None, checkout=root):
         data_args = ("--data", "-") if data is not None else ()
-        raw = run([sys.executable, "-m", "aek", "--root", str(checkout), *args, *data_args], data, error)
+        raw = run([str(python), "-m", "aek", "--root", str(checkout), *args, *data_args], data, error)
         return json.loads(raw) if raw else None
 
     def git(*args, checkout=root):
@@ -49,6 +53,9 @@ def walkthrough(base):
     assert initial["tasks"] == []
     assert all(item["readiness"]["configuration"] == "disabled" for item in initial["integrations"]
                if item["name"] in {"graphify", "serena", "notion-mcp"})
+    policy_file = root / "AGENTS.md"
+    with policy_file.open("a", encoding="utf-8") as stream:
+        stream.write("\nPreserve the fixture owner's explicit review policy.\n")
     git("add", ".")
     git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "AEK adapters")
     revision = git("rev-parse", "HEAD")
@@ -223,13 +230,38 @@ def walkthrough(base):
     project_file.write_bytes(config.replace(b'"continuity-demo"', b'"different-project"'))
     aek("workflow", "context", "build", "--resume", error="belonging to this project")
     project_file.write_bytes(config)
+    upgrade = None
+    if upgrade_to:
+        old_version = run([str(python), "-m", "aek", "--version"]).strip().split()[-1]
+        assert old_version == "1.0.0rc1"
+        records = snapshot(root)
+        policy = policy_file.read_bytes()
+        registration = aek("projects", "status", "continuity-demo")["recorded"]
+        tools = base / "upgrade-tools"
+        env.update(UV_TOOL_DIR=str(tools), UV_TOOL_BIN_DIR=str(base / "upgrade-bin"), UV_PYTHON_DOWNLOADS="never")
+        run(["uv", "tool", "install", "--offline", "--python", str(python), str(upgrade_to)])
+        python = tools / "ai-engineering-agent-kit" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+        new_version = run([str(python), "-m", "aek", "--version"]).strip().split()[-1]
+        assert new_version == "1.0.0"
+        assert aek("upgrade", "--dry-run")["changes"] == {}
+        assert aek("validate")["valid"]
+        assert snapshot(root) == records and policy_file.read_bytes() == policy and project_file.read_bytes() == config
+        assert aek("projects", "status", "continuity-demo")["recorded"] == registration
+        assert aek("workflow", "context", "build", "--resume") == state
+        assert aek("workflow", "artifact", "phase:tiles", "--task", "plan") == report
+        assert aek("memory", "search", "--task", "build") == memory
+        upgrade = {"from": old_version, "to": new_version, "managed_changes": 0, "retained_records": len(records)}
     return {"tasks": ["research", "design", "plan", "build", "verify", "deliver"], "templates": sorted(catalog),
             "configured_capabilities": ["core", "full", "custom"], "failed_verification_recovered": True,
             "restore": "same checkout, original retained", "memory_observations": len(memory["results"]),
             "negative": ["changed Git state", "missing remote write approval", "project isolation", "identity mismatch"],
-            "python": sys.version.split()[0]}
+            "python": sys.version.split()[0], "upgrade": upgrade}
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--upgrade-to", type=Path, help="Exercise an executable-only RC to final wheel upgrade")
+    args = parser.parse_args()
     with TemporaryDirectory(prefix="aek-continuity-") as tmp:
-        print(json.dumps(walkthrough(Path(tmp).resolve()), sort_keys=True))
+        upgrade_to = args.upgrade_to.resolve(strict=True) if args.upgrade_to else None
+        print(json.dumps(walkthrough(Path(tmp).resolve(), upgrade_to=upgrade_to), sort_keys=True))
