@@ -36,7 +36,7 @@ def test_repeatable_native_adapters(tmp_path, profile):
 def test_conflict_preflight_and_provider_selection(tmp_path):
     policy = tmp_path / "AGENTS.md"
     policy.write_text("Existing policy", encoding="utf-8")
-    with pytest.raises(Error, match="Existing files differ"):
+    with pytest.raises(Error, match=r"Existing files differ: AGENTS.md.*--show-file PATH"):
         installation.init(tmp_path)
     assert list(tmp_path.iterdir()) == [policy]
     assert policy.read_text(encoding="utf-8") == "Existing policy"
@@ -45,6 +45,18 @@ def test_conflict_preflight_and_provider_selection(tmp_path):
     assert not (tmp_path / ".claude").exists()
     with pytest.raises(Error, match="Existing settings differ"):
         installation.init(tmp_path, profile="robotics")
+
+
+def test_invalid_project_toml_reports_location_without_echoing_contents(tmp_path, capsys):
+    installation.init(tmp_path)
+    configuration = tmp_path / core.CONFIG
+    raw = b"private-fixture-value = ["
+    configuration.write_bytes(raw)
+    assert main(["--root", str(tmp_path), "validate"]) == 2
+    error = capsys.readouterr().err
+    assert "Invalid TOML in .aek/project.toml" in error
+    assert "private-fixture-value" not in error
+    assert configuration.read_bytes() == raw
 
 
 def test_interrupted_install_recovers(tmp_path, monkeypatch):

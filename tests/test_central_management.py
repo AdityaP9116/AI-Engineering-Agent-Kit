@@ -311,7 +311,8 @@ def test_partial_init_can_continue_from_fresh_preview(home, tmp_path, capsys, mo
     monkeypatch.setattr(installation, "publish_bytes", interrupt_at_instructions)
     cli(root, capsys, "init", "--approve-init", first["digest"], error="OSError")
     config = root / ".aek/project.toml"
-    assert config.is_file() and not (root / "AGENTS.md").exists()
+    assert not config.exists() and not (root / "AGENTS.md").exists()
+    assert not (root / ".aek/local/state.sqlite3").exists()
     monkeypatch.setattr(installation, "publish_bytes", publish)
     cli(root, capsys, "init", "--approve-init", first["digest"], error="current preview")
     fresh = cli(root, capsys, "init", "--dry-run")

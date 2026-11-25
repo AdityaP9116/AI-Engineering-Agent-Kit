@@ -8,11 +8,20 @@ From a reviewed checkout, build the release and install its wheel offline.
 
 ```console
 uv build --offline
-uv tool install --offline dist/ai_engineering_agent_kit-0.4.0-py3-none-any.whl
+uv tool install --offline --python 3.12 --force dist/ai_engineering_agent_kit-0.4.1-py3-none-any.whl
 aek --version
 ```
 
-`uv tool install .` installs from the selected checkout. For a configured package index, `uv tool install "ai-engineering-agent-kit==0.4.0"` selects that exact release when it is published there. Use `uv tool upgrade ai-engineering-agent-kit` for an existing index installation within its original version constraints. For reviewed local wheels, pass the new wheel path to `uv tool install`. Verify the executable version and artifact hash separately. [Official uv tool guidance](https://docs.astral.sh/uv/guides/tools/#upgrading-tools).
+The command replaces the OS-local executable using the exact supplied wheel. Verify the wheel hash and executable version first. Then run the project upgrade preview separately in each initialized checkout. [Install and confirm PATH](installation.md)
+
+## Configuration ownership
+
+| Owner | Data |
+| --- | --- |
+| OS-local AEK home | Nonsecret defaults, project registry and recorded host observations. |
+| Git checkout | `.aek/project.toml` and user policy. Managed skills and adapter ownership are reviewed through `aek upgrade inventory`. |
+| Private project state | `.aek/local/` contains project records, journals and integration references. Keep private backups. |
+| Native host or approved environment | Runtime permissions, plugin configuration, authentication, tokens and remote access. Manage credentials separately from Git and preferences. |
 
 Installing or replacing the executable leaves existing adapters until you approve a project upgrade. Provider runtimes, third-party skills and remote authorizations continue through their respective workflows.
 
@@ -51,6 +60,8 @@ Existing flags and the project-only `aek init` workflow remain supported. Initia
 
 Registration records a project ID, checkout path and Git repository identity when available. Multiple verified checkouts of the same project can use distinct registry keys. Repository and project identity conflicts are rejected. `projects list` and `projects status` show stored observations. Use `--inspect` for one checkout's current state. `projects refresh`, `projects unavailable`, `projects move` and `projects unregister` use the same preview and approval flow. Move requires a matching repository identity and an unavailable previous path. Unregistration removes the registry reference while retaining the checkout and its local state.
 
+Prefer separate registration after initialization. `aek registry --help` describes the compatibility commands for an explicitly named portfolio-transfer directory.
+
 ## Inventory, upgrade and rollback
 
 ```console
@@ -67,6 +78,12 @@ The inventory shows recorded and observed hashes, expected template hashes, prov
 An approved upgrade stores scoped before and after hashes and bounded backup bytes in the project-local journal. Publication is atomic per file. A partial operation remains pending. Repeat the same approved command to resume, after inspecting `upgrade history` if needed. A path that matches neither reviewed state requires manual review before retry. For an interrupted first initialization, obtain a fresh init preview for the remaining missing files.
 
 Rollback applies to the latest completed upgrade and verifies its recorded outputs. A changed output blocks rollback. A removed output must belong to the approved operation. AEK retains the twelve latest completed framework operations and their backups. It leaves unrelated project records intact. AEK serializes its own framework commands with SQLite. An external editor can still race between the final hash check and a filesystem operation.
+
+## Backup and restore
+
+Before replacing the executable or applying an adapter upgrade, stop processes that use the checkout's AEK store. Make a private copy of the complete `.aek/local/` directory, project TOML and the managed file generation named in your inventory. Archive the OS-local user home separately if registration and user defaults also need recovery. Keep credentials and live host state outside these copies.
+
+Prefer resuming a pending operation with the original approval. To undo a completed operation, first use the reviewed project rollback. For a private-state restore, use the same checkout identity and the configuration and managed files that match the backup. Stop every writer, move the current private directory aside, and copy the complete saved directory into place. Keep both copies while verifying `aek validate`, `aek projects status KEY --inspect` and a known workflow or handoff. Restoring an older store also restores its older journal and discards later records from the active copy. Do not mix individual database and journal files from different backup times.
 
 ## Compatibility and diagnostics
 

@@ -1,57 +1,91 @@
-# Installation
+# Installation and troubleshooting
 
-AEK supports Python 3.11 and newer. Use uv 0.12.6 for offline builds with the bundled build backend. A compatible `uv_build` version can also be obtained by online build frontends.
+Recommended setup uses the reviewed AEK wheel and uv on Windows PowerShell or Ubuntu (including WSL2). The package supports Python 3.11–3.13. Use Python 3.12 for a new install. Git is required for the recommended repository journey. Node, OpenSpec, native clients, plugins, model subscriptions and credentials are optional for the local CLI path.
 
-## Ubuntu and WSL2
+## Install an exact version
 
-Use uv and Git inside Ubuntu for projects developed in WSL. Prefer a checkout on the Linux filesystem. Install host clients inside that environment if you want to use their CLIs there.
+Obtain the wheel for the exact version and compare its SHA-256 to the checksum supplied with the distribution. The examples select the 0.4.1 candidate. For a verified source snapshot, build the artifacts with `uv build --offline` using a compatible build toolchain. On a machine without Python 3.12, provision it before going offline, for example with `uv python install 3.12`. The wheel has zero runtime dependencies.
 
-```sh
-cd /path/to/AI-Engineering-Agent-Kit
-uv python install 3.12
-uv tool install --python 3.12 .
-cd /path/to/project
+### Windows PowerShell
+
+~~~powershell
+$wheel = 'C:/artifacts/ai_engineering_agent_kit-0.4.1-py3-none-any.whl'
+Get-FileHash -Algorithm SHA256 -LiteralPath $wheel
+uv tool install --offline --python 3.12 $wheel
+$env:Path = "$(uv tool dir --bin);$env:Path"
+Get-Command aek
+aek --version
+aek doctor --global
+~~~
+
+### Ubuntu and WSL2
+
+Install the tools inside Ubuntu. Use a native Linux checkout and a separate Ubuntu AEK home.
+
+~~~sh
+wheel=/path/to/ai_engineering_agent_kit-0.4.1-py3-none-any.whl
+sha256sum "$wheel"
+uv tool install --offline --python 3.12 "$wheel"
+export PATH="$(uv tool dir --bin):$PATH"
+command -v aek
+aek --version
+aek doctor --global
+~~~
+
+PATH assignments above apply to the current shell. For persistent setup, review the shell changes proposed by `uv tool update-shell` and open a new terminal. If an older `aek` is already on PATH, check the resolved executable before retrying. Install or replace an older executable using the reviewed new wheel and `uv tool install --offline --python 3.12 --force <wheel>`. Project-managed adapter files have a separate upgrade step. [Official uv tool guidance](https://docs.astral.sh/uv/guides/tools/) · [Adapter upgrade and recovery](central-management.md#inventory-upgrade-and-rollback)
+
+## Start a local Git project
+
+Create the directory and initialize Git with `git init` for a new project. For an existing project, enter the checkout root. Run from that directory, or pass `aek --root PATH` before the command.
+
+~~~sh
 aek doctor
-aek init --id my-project --profile ml-research --dry-run
-aek init --id my-project --profile ml-research
+aek init --id my-project --no-notion-mcp --dry-run
+aek init --id my-project --no-notion-mcp
 aek validate
-```
+aek context brief --level 1
+~~~
 
-## Windows PowerShell
+Use `--profile` to select bundled domain guidance and `--provider codex` or `--provider claude` when only one set of adapters is wanted. The built-in default generates both. Use `--no-central` to start with built-in defaults and bypass the user home during initialization. Core commands need no account, host connection or plugin. [Engineering workflow](workflows.md)
 
-```powershell
-Set-Location 'C:/path/to/AI-Engineering-Agent-Kit'
-uv tool install .
-$project = 'C:/path/to/project'
-aek --root $project doctor
-aek --root $project init --profile ai-kernels --dry-run
-aek --root $project init --profile ai-kernels
-aek --root $project validate
-```
+## Adopt a repository with custom instructions
 
-For a local wheel, run `uv tool install --offline /path/to/ai_engineering_agent_kit-0.4.0-py3-none-any.whl`. Existing Python 3.11 is sufficient. If the shell does not find `aek`, use the uv tool bin location shown by `uv tool dir --bin`.
+Use the same preview with the intended settings. A conflicting preview exits 1 and reports `conflict` for that path in `files`. Applying with the conflict exits 2 before writing adapters or project state. Get the proposed file, for example with `aek init --id my-project --no-notion-mcp --show-file AGENTS.md`. It returns JSON with a `content` field. Merge the proposal into the existing instructions after review, retaining local policy. AEK recognizes the complete generated policy inside a custom file. Preview again and apply when it reports no conflicts. An interrupted additive initialization may already have published individual complete files. New project settings are published after the managed adapters. Local project records are created after the settings are written. Preview remaining files and rerun using the same settings.
 
-## Existing settings and reinstalling
+For an approved optional Notion host entry, preview `.codex/config.toml` or `.mcp.json` with the same settings and preserve other server entries. Choose only reviewed integrations. See [Notion V2](notion-v2.md) and [compatibility](compatibility.md).
 
-The installer copies portable skills into `.agents/skills/aek-*/` and `.claude/skills/aek-*/`. Select a single host with `--provider codex` or `--provider claude`. Select both by omitting the option. Shared instructions live in generated `AGENTS.md`. Claude loads the project policy through `CLAUDE.md`.
+## Register and manage checkouts
 
-`init --dry-run` reports creates, unchanged files and conflicts. `init --show-file AGENTS.md` returns the proposed content. To retain existing instructions, review and integrate the generated policy in the existing file. AEK recognizes the generated instructions inside that file. If Notion is enabled, merge the generated server entry into the existing provider configuration with `--show-file .codex/config.toml` or `--show-file .mcp.json`. AEK recognizes compatible server entries and preserves unrelated settings. Until conflicts are resolved, apply exits before writing files.
+Register after initialization. Multiple projects use one OS-local executable and AEK home, while every checkout keeps its own settings and records.
 
-A conflicting dry run exits with status 1 and marks the path as `conflict` in the JSON file map. Applying while that conflict remains exits with status 2. The `--show-file` response is JSON. Review and merge its `content` field into the existing instructions, then preview again before applying.
+~~~sh
+aek projects register /absolute/path/to/project --as engineering
+aek projects register /absolute/path/to/project --as engineering --approve DIGEST
+aek projects status engineering --inspect
+~~~
 
-The project configuration is `.aek/project.toml`. Explicit values that disagree with established settings fail. To change modes, profiles or providers, review the configuration and rerun dry-run. Remove or archive obsolete generated files after checking for user edits. Initialization adds missing files. If interrupted, preview the remaining files before rerunning. For an existing project's managed adapter updates, use `aek upgrade` and approve the exact manifest. Use `aek upgrade history` to inspect interrupted operations and `aek upgrade rollback` to preview restoration. [Central management and recovery](central-management.md). Filesystems need atomic no-replace publication support (Windows rename or POSIX hard links within the project filesystem).
+On Windows use an absolute path such as `C:/code/my-project`. Replace `DIGEST` with the value printed by the reviewed preview. Use `aek projects list` from the same OS to locate registered projects. [Configuration ownership, planned upgrades and rollback](central-management.md)
 
-The SQLite database and Notion links live under `.aek/local/`. Keep a private backup before removing or relocating this directory. To uninstall, use the inventory from `aek init --dry-run` and manually remove only reviewed AEK files and entries. Use `uv tool uninstall ai-engineering-agent-kit` to remove the CLI from uv's tool environment.
+## Troubleshooting
+
+| Symptom | Check and action |
+| --- | --- |
+| Missing Python | Run `uv python find --offline 3.12`. Provision Python and uv in the target OS before an offline install. |
+| Git missing or wrong checkout | Run `git --version` and `git rev-parse --show-toplevel`. Use Git in the same OS as the checkout and pass the correct root. |
+| Shell cannot find AEK or loads an older executable | Inspect `uv tool dir --bin` and the shell resolution as above. Recheck `aek --version` after updating PATH. |
+| Existing project file conflicts | Read the preview file map and merge the generated `content` from `--show-file`. A fresh preview reports the remaining conflicts. |
+| Invalid configuration | Check `.aek/project.toml` for valid TOML and known schema and keys. Inspect `aek config show` for user defaults. Run `aek validate` after corrections. |
+| Missing optional integration | Run `aek integrations --project` and the subsystem status or doctor command. Use native Git-aware lookup when semantic or graph tools are unavailable. Keep local planning if OpenSpec is missing. |
+| Registration missing or points to another checkout | Compare `aek projects list` and `projects status KEY --inspect` in the current OS. Preview a register or move of the intended checkout and verify both path and identity. |
+| Upgrade rejected or interrupted | Run `aek upgrade history`. For a pending journal, rerun its originally approved command with the same digest and executable. A file that matches neither reviewed state requires manual reconciliation. |
+| Need to revert or restore | Use a fresh rollback preview for the latest completed upgrade. Restore a stopped, matching private-state backup when needed. [Recovery steps](central-management.md#backup-and-restore) |
 
 ## Optional codebase intelligence
 
 Native lookup works in a Git worktree. Graphify and Serena install separately, into the operating system where the tools will run. Run `aek intelligence status` to inspect availability. Use the [codebase intelligence guide](codebase-intelligence.md) to preview scoped index creation and explicit Serena host configuration. To add the new skill to an existing project, start with `aek init --dry-run`. Exact legacy generated copies are accepted without replacement.
 
-## Registry
 
-Use `aek projects` for OS-local registration and checkout lifecycle management. The explicit registry-directory mode remains available for existing portfolio workflows. [Central project registry](central-management.md#initialize-or-register).
 
-Use a dedicated private directory and initialize the project with `--registry-directory /path/to/registry`. Refresh the mapping after research or Notion changes with `aek registry sync --directory /path/to/registry`. Inspect it using `aek registry list --directory /path/to/registry`. The registry associates project ID, name, repository, portfolio, mode, profile, status, owner metadata, phase statuses, and last verified transfer. It does not grant access to other repositories or portfolios.
 
 ## Environment coordination
 

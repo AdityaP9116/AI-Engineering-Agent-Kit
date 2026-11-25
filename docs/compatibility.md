@@ -64,3 +64,5 @@ Windows and Ubuntu run the packaged suites with Python and, for pinned software 
 ## Central management
 
 Use separate AEK homes and tool installations on native Windows and Ubuntu under WSL. A shared live registry is refused. Schema 1 projects can keep their existing settings and register only when needed. Use `aek doctor --global` to inspect stored metadata and `aek integrations --project` to inspect one checkout's recorded host observations. [Phase 8 audit](audits/central-management-validation.md).
+
+Phase 13 qualifies the exact wheel install and 0.4.0 to 0.4.1 migration on Python 3.12. [Current install and troubleshooting](installation.md) · [Project upgrade and recovery](central-management.md)

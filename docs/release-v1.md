@@ -44,6 +44,8 @@ The user home owns nonsecret defaults and registration references. The checkout 
 
 ## Release acceptance checklist
 
+Phase 13 evidence covers the installation, checkout adoption, registration and previous-version recovery portions of this checklist. [Phase 13 acceptance](audits/phase13-installation-acceptance.md)
+
 - [ ] Version, artifact hashes and reproducible clean-install commands are recorded for Windows and Ubuntu. Runtime dependency claims match the built package metadata.
 - [ ] New and existing Git checkout journeys demonstrate preview, generated adapter files, custom-policy preservation and clear remediation for conflicts.
 - [ ] Default and annotated optional components have documented owner, prerequisites, exact evidence and failure/fallback behavior. No optional integration blocks the core path.

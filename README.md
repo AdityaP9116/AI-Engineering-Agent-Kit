@@ -4,19 +4,17 @@ AEK gives Codex and Claude Code a shared engineering workflow, evidence-backed r
 
 ## Quick start
 
-Install from an unpacked source checkout with uv and Python 3.11 or newer. Python 3.12 is preferred for new setups.
+Use the reviewed wheel for the exact version and Python 3.12 for new setups. Follow the [Windows or Ubuntu installation guide](docs/installation.md) to verify the artifact, install it offline and configure PATH.
 
 ```sh
-cd AI-Engineering-Agent-Kit
-uv tool install .
 aek --root /path/to/project doctor
-aek --root /path/to/project init --profile ai-kernels --dry-run
-aek --root /path/to/project init --profile ai-kernels
+aek --root /path/to/project init --profile ai-kernels --no-notion-mcp --dry-run
+aek --root /path/to/project init --profile ai-kernels --no-notion-mcp
 aek --root /path/to/project validate
 aek --root /path/to/project context brief --level 1
 ```
 
-Supply an existing directory. `aek init`, `aek install`, and `aek new-project` use the same installer. It checks the checkout, generates project-local files, and reports conflicts before applying changes. Use [installation and recovery](docs/installation.md) for existing instructions and MCP configuration.
+Supply a Git checkout directory. `aek init` generates project-local files and reports conflicts before applying changes. Use [installation and recovery](docs/installation.md) for existing instructions, registration and MCP configuration.
 
 ## What works
 
