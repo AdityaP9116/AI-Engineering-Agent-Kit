@@ -146,6 +146,16 @@ def qualify(base, old, candidate):
     assert not (other / ".aek").exists()
     aek("init", "--id", "phase13-fresh", *flags, project=other)
     assert aek("validate", project=other)["valid"]
+    core = {row["name"]: row["readiness"] for row in
+            aek("integrations", "--project", project=other)["integrations"]}
+    assert core["graphify"]["configuration"] == core["serena"]["configuration"] == "disabled"
+    assert core["notion-rest"]["authorization"] == "required"
+    with (existing / ".aek/project.toml").open("a", encoding="utf-8") as stream:
+        stream.write("\n[intelligence]\ngraphify = true\n")
+    custom_status = {row["name"]: row["readiness"] for row in
+                     aek("integrations", "--project", project=existing)["integrations"]}
+    assert custom_status["graphify"]["configuration"] == "configured"
+    assert custom_status["graphify"]["qualification"] == "not-qualified"
     new_registration = ("projects", "register", str(other), "--as", "second")
     second = aek(*new_registration)
     aek(*new_registration, "--approve", second["digest"])

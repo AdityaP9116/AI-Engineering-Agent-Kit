@@ -8,6 +8,7 @@ Phase 13 establishes the local installation, adoption, registration and recovery
 - Conflicting adoption names the affected files and points to `--show-file`. New project settings are published after adapters. A rejected adoption leaves no new settings, adapters or database. During interrupted adapter publication, complete files may already exist, but project settings and the local store are still absent. A fresh preview resumes the additive work.
 - A malformed project TOML file produces a concise diagnostic naming `.aek/project.toml` without echoing its contents. [Installation and troubleshooting](../installation.md)
 - Central management distinguishes the executable from project-managed files and documents the ownership, backup, resume and rollback sequence. [Central management](../central-management.md)
+- The existing integration report separates executable presence, project configuration, authorization requirements and qualification. Core, Full and Custom use the existing project and host settings. The canonical release plan now defines standalone modules, composable recipes and independent execution depth for later phases. [Capability configurations](../central-management.md#capability-configurations) · [Modular release plan](../release-v1.md#product-configuration-and-workflow-model)
 
 ## Artifact provenance and exact setup
 
@@ -15,8 +16,8 @@ The previous executable was 0.4.0 built offline from the unchanged reviewed sour
 
 | Platform and Python | 0.4.0 wheel SHA-256 | Tested 0.4.1 wheel SHA-256 |
 | --- | --- | --- |
-| Windows, 3.12.14 | `97b3001b3c5e1090a090af6716d1b5d48fd19450db8f5674fc651d6ff610bbb0` | `c0bdb578e04e06c89996ea251c069563bbe9ee74233f555f6ef0f1f0898d70a3` |
-| Ubuntu WSL2, 3.12.3 | `268a5daa7e27849de3e637fee9efe88627304e255f87cc37c27326c84f10439f` | `e3cf28e67157acb6424fd2c428ea86c4b7c86e36960df2df0bceeb9237a2ec4b` |
+| Windows, 3.12.14 | `97b3001b3c5e1090a090af6716d1b5d48fd19450db8f5674fc651d6ff610bbb0` | `051fb221505b1155bd52beccc4a50ab070550e98b225878e89ca013ffdbe0eed` |
+| Ubuntu WSL2, 3.12.3 | `268a5daa7e27849de3e637fee9efe88627304e255f87cc37c27326c84f10439f` | `dbfd60f48117bdd96bc3241b4d873d60c7826331a26e35d62bdf3b44b1d6f016` |
 
 The supported setup commands are `uv tool install --offline --python 3.12 PATH_TO_WHEEL` and `aek --version`. Add `uv tool dir --bin` to PATH as shown for the target OS. To replace the installed executable with a reviewed wheel, add `--force`. The fixture uses isolated uv tool directories and an isolated AEK home. It selects the same installed Python 3.12 by its executable path, with uv Python downloads disabled.
 
@@ -29,6 +30,8 @@ python examples/installation_recovery.py PATH_TO_0_4_0_WHEEL PATH_TO_0_4_1_WHEEL
 ## Cross-platform results
 
 Both platforms exercised conflict-safe adoption and registration under 0.4.0, and a fresh 0.4.1 Git project. The previous executable recorded a proposed decision, completed and verified workflow, task-bound handoff and project record. Its custom policy and settings were compared byte for byte. The same OS-local user home held two distinct registrations, and the fresh project's handoff list was empty.
+
+The installed candidate distinguished a fresh Core checkout (Graphify and Serena disabled) from a Custom checkout that selected Graphify. Both exercised local paths without integration activation. The read-only status retained an explicit Notion authorization boundary and reported Graphify as unqualified even in the configured checkout. Full is a documented configuration whose integrations require independent qualification.
 
 The candidate preview contained exactly two updated bundled initialization skills. An invalid digest left both files intact. The fault fixture deliberately exited the installed candidate process after one real file publication. The normal CLI then found a committed pending journal and resumed with the original digest. Both files matched the approved hashes. Approved rollback restored both old files. With writers stopped, copying back the matching private-store backup restored the exact project records. The 0.4.0 executable was then reinstalled separately and validated the rolled-back checkout.
 

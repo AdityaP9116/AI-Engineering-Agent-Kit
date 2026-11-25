@@ -8,7 +8,18 @@ from pathlib import Path
 
 from aek import environment_registry as env
 from aek import installation, project_registry, project_upgrade, user_config
-from aek.core import CONFIG, MODES, PROFILES, Error, Store, get, project_path, records, settings
+from aek.core import (
+    CONFIG,
+    MODES,
+    PROFILES,
+    Error,
+    Store,
+    get,
+    project_path,
+    records,
+    settings,
+    trusted_command,
+)
 from aek.workspace import digest
 
 COMMANDS = {"config", "projects", "upgrade", "integrations"}
@@ -168,6 +179,24 @@ CATALOG = {
 REMOTE = {"notion-rest", "notion-mcp", "context7"}
 
 
+def _readiness(name, executable, configured, local_root):
+    availability = "not-inspected"
+    if executable and local_root is not None:
+        availability = "available" if trusted_command(executable, local_root) else "missing"
+    if configured is True:
+        configuration = "configured"
+    elif configured is False:
+        configuration = "not-configured" if name == "notion-rest" else "disabled"
+    else:
+        configuration = "not-observed"
+    return {
+        "local_executable": availability,
+        "configuration": configuration,
+        "authorization": "required" if name in REMOTE else "see-integration-policy",
+        "qualification": "not-qualified",
+    }
+
+
 def integration_status(root=None, environment=None):
     from aek import skill_registry
 
@@ -202,11 +231,22 @@ def integration_status(root=None, environment=None):
         notion_present = False
     entries = []
     for name, (upstream, contract, license_name, executable, role) in CATALOG.items():
+        configured = None
+        if cfg and name in {"graphify", "serena"}:
+            configured = cfg.get("intelligence", {}).get(name, False)
+        elif cfg and name == "notion-mcp":
+            configured = cfg["project"]["notion_mcp"]
+        elif name == "notion-rest":
+            configured = notion_present
+        readiness = _readiness(name, executable, configured if cfg else None, root if not environment else None)
+        if cfg and name == "notion-rest":
+            readiness["repository_lookup"] = (
+                "enabled" if cfg.get("intelligence", {}).get("notion", False) else "disabled"
+            )
         entries.append({"name": name, "upstream": upstream, "contract": contract, "license": license_name,
                         "capability": role, "required_executable": executable, "remote_service": name in REMOTE,
-                        "configured": cfg.get("intelligence", {}).get(name, False) if cfg and name in
-                        {"graphify", "serena"} else cfg["project"]["notion_mcp"] if cfg and name == "notion-mcp"
-                        else notion_present if name == "notion-rest" else None,
+                        "configured": configured,
+                        "readiness": readiness,
                         "availability": [{"id": row["id"], "fresh": row["fresh"], "tool": row["tools"].get(executable),
                                           "recorded": row["integrations"].get(name)} for row in observations
                                          if name in row["integrations"] or executable in row["tools"]],

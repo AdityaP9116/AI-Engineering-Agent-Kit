@@ -62,6 +62,25 @@ Registration records a project ID, checkout path and Git repository identity whe
 
 Prefer separate registration after initialization. `aek registry --help` describes the compatibility commands for an explicitly named portfolio-transfer directory.
 
+## Capability configurations
+
+Core, Full and Custom describe how a checkout is configured. They use the existing project TOML, approved local records and native host settings. No new preset key or activation command is needed.
+
+- **Core** starts with the [credential-free install](installation.md#start-a-local-git-project). Leave optional intelligence providers disabled and use native Git retrieval, local knowledge and memory, local workflows and the bundled adapters. Use `--no-notion-mcp` on initialization.
+- **Full** opts into relevant integrations individually after reviewing prerequisites and authorization. Configure native plugins in the host. Use the existing intelligence, Notion and memory settings. Selecting Full never installs or launches everything.
+- **Custom** chooses a subset with the same controls. For example, add or edit the existing `[intelligence]` section in `.aek/project.toml` to select Graphify while retaining native fallback.
+
+~~~toml
+[intelligence]
+graphify = true
+serena = false
+notion = false
+~~~
+
+Use Node and OpenSpec 2.x for native spec validation and a separately installed host plugin for Superpowers. Graphify needs a reviewed executable and scoped current index. Serena needs the native host configuration and language server. For Notion, `[project].notion_mcp` describes the desired native adapter. Host OAuth differs from a verified REST portfolio and explicit read or write approval. `[intelligence].notion` allows the repository retrieval path to consider Notion under its separate scoped-read approval. The local memory CLI works offline and Claude-Mem uses a separately reviewed import path. Specialist recommendations and delegation keep their existing manual approval flow. [Integration readiness and fallbacks](compatibility.md#capability-readiness-and-fallbacks)
+
+The engineering profile selects bundled domain guidance. The runtime mode controls routing and context budget. Both differ from capability configuration, workflow choice and execution depth. [Canonical release specification](release-v1.md#product-configuration-and-workflow-model)
+
 ## Inventory, upgrade and rollback
 
 ```console

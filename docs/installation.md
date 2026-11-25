@@ -68,6 +68,8 @@ On Windows use an absolute path such as `C:/code/my-project`. Replace `DIGEST` w
 
 ## Troubleshooting
 
+Use the [capability configuration guide](central-management.md#capability-configurations) after local setup to select optional integrations and check their readiness.
+
 | Symptom | Check and action |
 | --- | --- |
 | Missing Python | Run `uv python find --offline 3.12`. Provision Python and uv in the target OS before an offline install. |

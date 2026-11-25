@@ -203,7 +203,36 @@ def test_diagnostic_observation_is_scoped_and_no_tools_launch(home, tmp_path, ca
     report = cli(root, capsys, "integrations", "--project", "--environment", "host")
     item = next(row for row in report["integrations"] if row["name"] == "graphify")
     assert item["availability"] == [{"id": "host", "fresh": False, "tool": "unsupported", "recorded": "unverified"}]
+    assert item["readiness"]["local_executable"] == "not-inspected"
     assert report["canonical_skills"] and not home.exists()
+
+
+def test_integration_readiness_keeps_configuration_and_availability_separate(
+    home, tmp_path, capsys, monkeypatch,
+):
+    from aek import management_cli
+
+    root = checkout(tmp_path / "project")
+    config = root / ".aek/project.toml"
+    with config.open("a", encoding="utf-8") as stream:
+        stream.write("\n[intelligence]\ngraphify = true\n")
+    monkeypatch.setattr(
+        management_cli, "trusted_command",
+        lambda name, _: "/mock/serena" if name == "serena" else None,
+    )
+    catalog = cli(root, capsys, "integrations")
+    assert all(item["readiness"]["configuration"] == "not-observed"
+               for item in catalog["integrations"])
+    report = cli(root, capsys, "integrations", "--project")
+    items = {row["name"]: row["readiness"] for row in report["integrations"]}
+    assert items["graphify"]["configuration"] == "configured"
+    assert items["graphify"]["local_executable"] == "missing"
+    assert items["serena"]["configuration"] == "disabled"
+    assert items["serena"]["local_executable"] == "available"
+    assert items["notion-rest"]["configuration"] == "not-configured"
+    assert items["notion-rest"]["authorization"] == "required"
+    assert items["notion-rest"]["repository_lookup"] == "disabled"
+    assert all(row["qualification"] == "not-qualified" for row in items.values())
 
 
 def test_legacy_inventory_preserves_customizations_and_rejects_stale_plan(tmp_path, capsys):
