@@ -33,3 +33,15 @@ AEK SHALL reuse project workflow records and local artifact references for stand
 
 - **WHEN** a reviewed module records its task-bound handoff and the operator explicitly requests the next selected module
 - **THEN** the workflow SHALL retain the same task identity and check dependencies, artifact freshness and applicable approvals before progressing.
+
+### Requirement: Durable project evidence and task resumption
+
+AEK SHALL resolve exact project-local evidence and resume a task from its recorded contract and handoff in a fresh process. It SHALL describe Git observations, pin freshness, dependency status and applicable approval separately from historical review.
+
+#### Scenario: A later workflow reuses a reviewed local artifact
+- **WHEN** an operator selects the task and reads an explicitly linked artifact
+- **THEN** AEK SHALL identify the current record and retained pin without granting execution permission, and SHALL surface stale upstream evidence and missing records.
+
+#### Scenario: A handoff is resumed or restored
+- **WHEN** an operator resumes a task in its verified project checkout after a session or a supported private-state restore
+- **THEN** AEK SHALL select the task-bound handoff, compare the current repository observation with the recorded one if available, and preserve incomplete or failed verification.

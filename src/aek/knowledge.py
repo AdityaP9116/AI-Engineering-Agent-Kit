@@ -105,7 +105,7 @@ def knowledge(conn, key: str, data: dict) -> dict:
     return put(conn, "knowledge", key, value)
 
 
-def handoff(conn, key: str, data: dict) -> dict:
+def handoff(conn, key: str, data: dict, *, root=None, project=None) -> dict:
     fields = ("completed", "modified_files", "tests", "decisions", "issues", "findings", "questions")
     value = {
         "id": identifier(key), "kind": "handoff",
@@ -117,6 +117,10 @@ def handoff(conn, key: str, data: dict) -> dict:
     if data.get("task_id") is not None:
         task = required(conn, "workflow", identifier(data["task_id"]))
         value["task_id"] = task["id"]
+        if root is not None and task.get("contract"):
+            from aek.workflow_continuity import capture
+
+            value["continuity"] = capture(root, project, task)
     value["title"] = value["objective"]
     value["summary"] = " ".join((*value["completed"], *value["issues"], value["next_action"]))
     return put(conn, "handoff", key, value)
@@ -126,9 +130,19 @@ def estimated_tokens(value) -> int:
     return (len(json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode()) + 3) // 4
 
 
+def latest_handoff(conn, task=None):
+    match = conn.execute(
+        """SELECT id FROM records WHERE kind='handoff'
+           AND (? IS NULL OR json_extract(data, '$.task_id')=?)
+           ORDER BY json_extract(data, '$.updated_at') DESC, id DESC LIMIT 1""",
+        (task, task),
+    ).fetchone()
+    return required(conn, "handoff", match[0]) if match else None
+
+
 def brief(
     cfg: dict, conn, query: str = "", *, related: tuple = (),
-    budget: int | None = None, level: int = 2,
+    budget: int | None = None, level: int = 2, task=None,
 ) -> dict:
     mode = MODES[cfg["project"]["mode"]]
     scope = "snapshot" if level == 1 else "focused"
@@ -141,10 +155,10 @@ def brief(
     selected = []
     omitted = []
     conflicts = {}
-    latest = sorted(records(conn, "handoff"), key=lambda row: (row["updated_at"], row["id"]))
     if level == 2:
+        handoff = latest_handoff(conn, task)
         words = set(WORDS.findall(query.casefold()))
-        projects = [(cfg["project"]["id"], records(conn, "knowledge") + latest[-1:]), *related]
+        projects = [(cfg["project"]["id"], records(conn, "knowledge") + ([handoff] if handoff else [])), *related]
         scored = []
         for project, candidates in projects:
             for row in candidates:

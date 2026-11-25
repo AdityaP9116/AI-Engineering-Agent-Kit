@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 
 from aek import intelligence_source as git
-from aek.core import Error, identifier, project_path, required, strings
+from aek.core import Error, identifier, project_path, required, settings, strings
 from aek.workspace import digest
 
 # Output kind and stop apply to both standalone and recipe selections.
@@ -64,24 +64,43 @@ def catalog():
     }
 
 
-def artifact(root, conn, reference):
+def artifact_record(conn, reference):
     kind, _, key = reference.partition(":")
     if kind not in _CONTEXT:
         raise Error("Use a same-project phase:ID, knowledge:ID or workflow:ID artifact")
-    row = required(conn, kind, identifier(key))
+    return kind, required(conn, kind, identifier(key))
+
+
+def artifact(root, conn, reference, *, _seen=frozenset(), _checked=None):
+    if _checked is None:
+        _checked = {}
+    if reference in _checked:
+        return _checked[reference]
+    if reference in _seen or len(_seen) >= 16 or len(_checked) >= 128:
+        raise Error("Workflow artifact dependencies are cyclic or exceed the review bound")
+    kind, row = artifact_record(conn, reference)
     if kind == "knowledge" and row["status"] in {"rejected", "superseded"}:
         raise Error("Artifact has been rejected or superseded")
     if kind in {"phase", "workflow"} and row["stage"] != "COMPLETE":
         raise Error("Artifact must reference a completed record")
+    if kind == "workflow" and (contract := row.get("contract")):
+        if contract["project"] != settings(root)["project"]["id"]:
+            raise Error("Workflow artifact belongs to a different project")
+        require_current(root, conn, inputs(contract), _seen=_seen | {reference}, _checked=_checked)
+        if row["change"]:
+            check_plan_binding(root, conn, row)
     value = row
     if kind == "phase":
         from aek import research
         from aek.scientific_evidence import EvidenceReview
 
-        review = EvidenceReview(root, conn, key)
-        current = [review.annotate(review.record(item)) for item in research.synthesis_references(row)]
-        if not current:
+        review = EvidenceReview(root, conn, row["id"])
+        cited = [review.record(item) for item in research.synthesis_references(row)]
+        if not cited:
             raise Error("Research artifact requires source-linked synthesis")
+        if any(item is None for item in cited):
+            raise Error("Research synthesis references missing evidence")
+        current = [review.annotate(item) for item in cited]
         for item in current:
             state = item.get("evidence_freshness", {}).get("state")
             before = row.get("evidence_at_completion", {}).get(item["id"], {}).get("state")
@@ -89,12 +108,16 @@ def artifact(root, conn, reference):
             if state == "historical-only" and (before != state or not limitation):
                 raise Error("Research artifact now contains historical-only evidence; review a new synthesis")
         value = {"phase": row, "cited": current}
-    return {"ref": reference, "sha256": digest(value), "read_with": _CONTEXT[kind][0]}
+    pin = {"ref": reference, "sha256": digest(value), "read_with": _CONTEXT[kind][0]}
+    _checked[reference] = pin
+    return pin
 
 
-def require_current(root, conn, pins):
+def require_current(root, conn, pins, *, _seen=frozenset(), _checked=None):
+    if _checked is None:
+        _checked = {}
     for pin in pins:
-        if artifact(root, conn, pin["ref"]) != pin:
+        if artifact(root, conn, pin["ref"], _seen=_seen, _checked=_checked) != pin:
             raise Error(f"Artifact changed since selection: {pin['ref']}. Review a fresh task contract")
 
 
@@ -217,10 +240,10 @@ def check_plan_binding(root, conn, task, *, replan=False):
         bound = task.get("plan", {}).get("fingerprint")
         if not replan and bound is not None and approved["fingerprint"] != bound:
             raise Error("Plan changed after acceptance. Return to diagnosis and plan again")
-        return
+        return {"source": "openspec", "change": task["change"], "fingerprint": approved["fingerprint"]}
     contract = task["contract"]
     if any(row["module"] == "planning" for row in contract["completed"]):
-        return
+        return {"source": "reviewed-workflow-plan", "task": task["id"]}
     for pin in contract["inputs"]:
         kind, _, key = pin["ref"].partition(":")
         if kind != "workflow":
@@ -236,7 +259,7 @@ def check_plan_binding(root, conn, task, *, replan=False):
         ):
             require_current(root, conn, inputs(previous_contract))
             check_plan_binding(root, conn, previous)
-            return
+            return {"source": "reviewed-workflow-plan", "task": previous["id"]}
     raise Error("Implementation requires current OpenSpec approval or a reviewed matching planning task")
 
 
@@ -264,9 +287,10 @@ def task_context(root, cfg, conn, task):
     for pin in inputs(contract):
         try:
             state = "current" if artifact(root, conn, pin["ref"]) == pin else "changed"
-        except Error:
-            state = "unavailable-or-stale"
-        pins.append(pin | {"state": state})
+        except (Error, OSError) as exc:
+            pins.append(pin | {"state": "unavailable-or-stale", "reason": str(exc)})
+        else:
+            pins.append(pin | {"state": state})
     return {
         "project": contract["project"], "task": task["id"], "objective": task["objective"],
         "criteria": task["criteria"], "module": module, "stage": task["stage"],

@@ -58,7 +58,7 @@ The role catalog applies the existing specialist briefs to literature and indust
 
 ### Architecture and requirements traceability
 
-Phase 14 uses seven logical responsibilities: project management, task contracts and execution policy, modular workflow, capability coordination, artifact-driven execution, verification and decision gates, and persistent engineering knowledge. These share the existing project registry, workflow rows and local evidence store. The first six responsibilities establish the local modular path. Phase 15 completes durable cross-session coordination.
+The seven logical responsibilities are project management, task contracts and execution policy, modular workflow, capability coordination, artifact-driven execution, verification and decision gates, and persistent engineering knowledge. They share the existing project registry, workflow rows and local evidence store. Phase 14 provides the local modular path. Phase 15 connects current and historical evidence to that path through exact artifact reads, task-bound resumption and same-checkout private-state recovery. Git and OpenSpec retain their authority over source and formal requirements. Project memory and optional Notion views preserve separate provenance and approvals. [Knowledge ownership and continuity](knowledge-continuity.md)
 
 | Requirement | Existing interface and bounded extension | Milestone, acceptance and limit |
 | --- | --- | --- |
@@ -67,13 +67,13 @@ Phase 14 uses seven logical responsibilities: project management, task contracts
 | Task contract | Existing objective, criteria and OpenSpec links plus exact scope, constraints, non-goals, deliverables, verification and input pins. | 14 explicit contract and refusal of changed inputs; no parallel approval schema. |
 | Five execution dimensions | Phase 13 capability settings, module/recipe selection, depth, autonomy and resources. | 14 task-level choices with safe defaults. Advisory preferences confer no access, enforceable quotas or scope expansion. |
 | Common contracts | Twelve catalog definitions under the existing workflow steps. | 14 research, planning, implementation and verification exercised locally. Other modules share recording and gates. Specific domain runtimes remain separate. |
-| Artifact-driven work | Exact references to completed research, local knowledge and reviewed tasks. Scope-reviewed Git snapshots and retained handoffs. | 14 recipe reuse; 15 durable cross-session retrieval, backup and freshness review. |
+| Artifact-driven work | Exact references to completed research, local knowledge and reviewed tasks. Scope-reviewed Git snapshots and retained handoffs. | 14 recipe reuse; 15 exact cross-session retrieval, freshness checks and same-checkout recovery. |
 | Specialist coordination | Bundled skill library, integration readiness and suggested role; retain approved manual delegation. | 14 selective guidance and Core fallback; live activation and autonomous dispatch outside the qualified path. |
 | Research knowledge | Existing sources, hypotheses, findings, scientific freshness and synthesis. | 14 completed source-linked phase can feed planning; 15 durable continuity and optional authorized Notion. |
-| Progressive context | Task contract, project orientation, exact evidence and scoped Git retrieval. Expand investigation deliberately. | 14 scoped local context; generalized persistent caching deferred. |
+| Progressive context | Task contract, project orientation, task-bound handoff, exact evidence and scoped Git retrieval. Expand investigation deliberately. | 14 scoped local context; 15 bounded task retrieval and resumption. Generalized persistent caching deferred. |
 | Decision gates and drift | Existing review, per-criterion verification, OpenSpec pins and fresh handoffs. | 14 no automatic module transition, stale approval and out-of-scope submissions refused. Host permissions remain authoritative. |
 | Recipes and templates | Common module sequences for engineering, software, research, kernel, robotics and hackathons. | 14 representative recipes; 16 qualify a small template set built on existing profiles. |
-| Cross-project knowledge | Existing explicit related-project and portable-memory review paths. | 15 reviewed reuse where provenance and access hold. Automatic propagation deferred. |
+| Cross-project knowledge | Existing explicit related-project and portable-memory review paths. | 15 allowlisted searches and same-project transfer. Reuse in a different project requires an independently reviewed local record. Automatic propagation deferred. |
 | Consolidated status | Project registry, task list, task context, existing readiness and handoffs. | 14 scoped task view; 16 consolidate blockers, approvals, capabilities and verification. |
 | Release sequence | Installation foundation → modular work → continuity → usability → release. | 13–17 remain finite. Each transition requires its own acceptance evidence. |
 | Scope discipline | Stop at reviewed module artifacts or record blockers. Preserve local alternatives. | 14 validate negative cases. Native issue #31599 only blocks the separate authenticated pilots. |
