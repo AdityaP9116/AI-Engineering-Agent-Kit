@@ -68,6 +68,7 @@ The demo uses a temporary directory and a simulated kernel task. The default eva
 - [Architecture and implementation plan](docs/architecture.md)
 - [Compatibility and upstream integrations](docs/compatibility.md)
 - [Contribution and verification](docs/contributing.md)
+- [Product audit, v1.0 scope and release roadmap](docs/release-v1.md)
 
 MIT licensed. Upstream integrations are installed separately.
 
