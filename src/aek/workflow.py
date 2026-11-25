@@ -7,6 +7,7 @@ import re
 import subprocess
 from pathlib import Path
 
+from aek import workflow_modules as modular
 from aek.core import (
     Error,
     get,
@@ -16,6 +17,7 @@ from aek.core import (
     project_path,
     put,
     required,
+    settings,
     strings,
     trusted_command,
 )
@@ -23,7 +25,7 @@ from aek.routing import task_profile
 
 STAGES = (
     "UNDERSTAND", "DIAGNOSE_OR_RESEARCH", "PLAN", "EXECUTE", "VERIFY",
-    "REVIEW", "RECORD", "COMPLETE", "BLOCKED",
+    "REVIEW", "RECORD", "MODULE_COMPLETE", "COMPLETE", "BLOCKED",
 )
 RETRY_LIMIT = 2
 
@@ -90,7 +92,7 @@ def approve_plan(conn, root: Path, change: str, approver: str) -> dict:
     return put(conn, "plan", change, payload, replace=True)
 
 
-def create(conn, key: str, objective: str, criteria: list[str], task: dict, change=None) -> dict:
+def create(conn, key: str, objective: str, criteria: list[str], task: dict, change=None, *, contract=None) -> dict:
     normalized = task_profile(task)
     criteria = strings(criteria, "Acceptance criteria")
     if not criteria or len(set(criteria)) != len(criteria):
@@ -107,6 +109,8 @@ def create(conn, key: str, objective: str, criteria: list[str], task: dict, chan
         "created_at": now(), "updated_at": now(),
         "workflow": ("small", "moderate", "major")[max(normalized["complexity"], normalized["risk"]) - 1],
     }
+    if contract is not None:
+        value["contract"] = contract
     return put(conn, "workflow", key, value)
 
 
@@ -136,6 +140,31 @@ def advance(conn, root: Path, key: str, event: str, evidence: dict) -> dict:
     task = required(conn, "workflow", identifier(key))
     stage = task["stage"]
     before = stage
+    contract = task.get("contract")
+    if contract and settings(root)["project"]["id"] != contract["project"]:
+        raise Error("Modular task project identity changed")
+    module = modular.current(contract) if contract else None
+    if event in {"submit", "next"} and not contract:
+        raise Error("This event requires a modular workflow")
+    if contract and event in {"plan", "execute", "submit", "verify", "review", "record", "next"}:
+        modular.check_inputs(root, conn, contract)
+        if module == "implementation" or task["change"]:
+            modular.check_plan_binding(root, conn, task, replan=event == "plan")
+        if contract["base"] and module != "implementation":
+            current = modular.code_evidence(root, contract, allow_empty=True)
+            accepted = next((row["code"] for row in contract["completed"] if row.get("code")), None)
+            if (accepted and current != accepted) or (not accepted and current["paths"]):
+                raise Error("Unexpected Git changes outside the implementation stage")
+        if (event == "next" and module == "implementation" and stage == "MODULE_COMPLETE"
+                and modular.code_evidence(root, contract) != contract["completed"][-1]["code"]):
+            raise Error("Implementation changed after module review")
+        if stage in {"VERIFY", "REVIEW", "RECORD"} and event in {"verify", "review", "record"}:
+            modular.require_current(root, conn, contract["submission"]["outputs"])
+            code = contract["submission"].get("code")
+            if code and modular.code_evidence(root, contract) != code:
+                raise Error("Implementation changed since submission. Return to diagnosis")
+    if contract and event in {"submit", "execute"} and (event == "execute") != (module == "implementation"):
+        raise Error("Use execute for scoped implementation and submit for other module evidence")
     if event == "block" and stage not in {"BLOCKED", "COMPLETE"}:
         details = {"reason": line(evidence.get("reason"), "Blocker"), "resume_to": stage}
         stage = "BLOCKED"
@@ -162,7 +191,7 @@ def advance(conn, root: Path, key: str, event: str, evidence: dict) -> dict:
         details = _plan(conn, root, task, evidence)
         task["plan"] = details
         stage = "EXECUTE"
-    elif (event, stage) == ("execute", "EXECUTE"):
+    elif event in {"execute", "submit"} and stage == "EXECUTE":
         if task["change"]:
             approved = required(conn, "plan", task["change"])
             if approved["fingerprint"] != task["plan"]["fingerprint"] or (
@@ -173,6 +202,11 @@ def advance(conn, root: Path, key: str, event: str, evidence: dict) -> dict:
             "summary": line(evidence.get("summary"), "Implementation summary"),
             "artifacts": strings(evidence.get("artifacts", []), "Artifacts"),
         }
+        if contract:
+            details["outputs"] = modular.submitted_artifacts(root, conn, contract, evidence)
+            if module == "implementation":
+                details["code"] = modular.code_evidence(root, contract)
+            contract["submission"] = details
         task["attempt"] += 1
         stage = "VERIFY"
     elif (event, stage) == ("verify", "VERIFY"):
@@ -211,20 +245,41 @@ def advance(conn, root: Path, key: str, event: str, evidence: dict) -> dict:
             raise Error("Handoff must reference this workflow")
         details = {"handoff": handoff["id"], "summary": line(evidence.get("summary"), "Record summary")}
         stage = "COMPLETE"
-    elif event == "rediagnose" and stage in {"PLAN", "EXECUTE"}:
+        if contract:
+            if any(row["handoff"] == handoff["id"] for row in contract["completed"]):
+                raise Error("Create a fresh task handoff for this module")
+            contract["completed"].append({
+                "module": module, "plan": task["plan"], "handoff": handoff["id"], **contract.pop("submission"),
+            })
+            if contract["index"] + 1 < len(contract["modules"]):
+                stage = "MODULE_COMPLETE"
+    elif (event, stage) == ("next", "MODULE_COMPLETE"):
+        contract["index"] += 1
+        details = {"module": modular.current(contract)}
+        task.pop("plan", None)
+        task.pop("diagnosis", None)
+        task["failures"], task["attempt"] = {}, 0
+        stage = "UNDERSTAND"
+    elif event == "rediagnose" and (stage in {"PLAN", "EXECUTE"} or (
+        contract and stage in {"VERIFY", "REVIEW", "RECORD"}
+    )):
         details = {"reason": line(evidence.get("reason"), "Rediagnosis reason")}
         stage = "DIAGNOSE_OR_RESEARCH"
     else:
         raise Error(f"Event {event} cannot run in {stage}")
     task["stage"] = stage
     task["updated_at"] = now()
-    task["history"].append({"event": event, "from": before, "to": stage, "evidence": details, "at": now()})
+    entry = {"event": event, "from": before, "to": stage, "evidence": details, "at": now()}
+    if contract:
+        entry["module"] = module
+    task["history"].append(entry)
     return put(conn, "workflow", key, task, replace=True)
 
 
 def _reuses_diagnostic_evidence(task: dict, details: dict) -> bool:
     return any(
         event["event"] == "diagnose"
+        and ("contract" not in task or event.get("module") == modular.current(task["contract"]))
         and _same_hypothesis(event["evidence"]["hypothesis"], details["hypothesis"])
         and (event["evidence"]["evidence"] == details["evidence"] or (
             event["evidence"]["experiment"] == details["experiment"]
