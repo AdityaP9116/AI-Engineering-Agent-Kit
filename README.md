@@ -1,10 +1,10 @@
 # AI Engineering Agent Kit
 
-AEK gives Codex and Claude Code a shared engineering workflow, evidence-backed research records, capability-based model recommendations, and selective project memory. It runs locally with zero runtime dependencies. Notion and third-party plugins are opt-in.
+AEK organizes engineering tasks around reviewed plans, scoped changes, evidence and durable handoffs. The local CLI has zero runtime dependencies and works without a model account. It generates project-local Codex and Claude Code guidance. Native host permissions remain in effect, and third-party integrations are opt-in. [v1.0 release notes](docs/release-notes-v1.0.0.md) · [Compatibility](docs/compatibility.md)
 
 ## Quick start
 
-Use the reviewed wheel for the exact version and Python 3.12 for new setups. Follow the [Windows or Ubuntu installation guide](docs/installation.md) to verify the artifact, install it offline and configure PATH.
+Install the verified 1.0.0 wheel offline with Python 3.12. Follow the [Windows or Ubuntu installation guide](docs/installation.md) to check its SHA-256 and configure PATH.
 
 ```sh
 aek profile list
@@ -15,6 +15,8 @@ aek workflow catalog
 ```
 
 Run from an existing Git checkout with a starting commit. Review the preview and use its digest for the second invocation. The same preview reports conflicts in an adopted repository. [Installation and the first project](docs/installation.md) · [Workflow selection and resumption](docs/workflows.md)
+
+Choose a module or recipe with `aek workflow start`. After saving a task-bound handoff, reopen the checkout and run `aek workflow context TASK --resume`. [Practical owner setup](docs/owner-setup.md) · [Upgrade and recovery](docs/central-management.md#inventory-upgrade-and-rollback)
 
 ## What works
 
