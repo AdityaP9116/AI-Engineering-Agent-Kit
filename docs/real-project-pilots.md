@@ -75,6 +75,8 @@ For the disposable Linux rehearsal, collect the writable command responses, allo
 
 The Phase 11.3 probe uses cgroup v2 to verify that the trusted supervisor stopped detached descendants. Mount-target recovery remains a separate failed gate. [Hard-kill qualification and reproduction commands](audits/phase11-hard-kill-qualification.md)
 
+The Phase 11.4 offline measurement replay keeps timing, resource and usage observations separate from approval and grading. [Measurement contract and external dependency](audits/phase11-performance-instrumentation.md)
+
 ## Grade and import
 
 Before running a native trial, an independent reviewer prepares the private grader and its file manifest outside the trial's readable paths. Record a SHA-256 commitment of `grader.manifest` in the controls. The reviewer checks all listed file hashes before using the grader in an isolated execution environment. Maintain public requirements in the tasks and keep held-out fixtures, test expectations and traces private. Disable candidate network access, credential mounts, host sockets and write access to the grader. Stage approved dependencies independently. When that isolation is unavailable, stop at static replay and use `blocked`, `inconclusive` or `completed` as appropriate.
