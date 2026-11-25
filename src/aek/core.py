@@ -149,6 +149,8 @@ def settings(root: Path) -> dict:
             data = tomllib.load(handle)
     except FileNotFoundError as exc:
         raise Error("Run aek init in this repository first") from exc
+    except tomllib.TOMLDecodeError as exc:
+        raise Error(f"Invalid TOML in {CONFIG}. Correct the project configuration and retry") from exc
     if set(data) - {"schema", "project", "context", "models", "api", "intelligence"} or type(data.get("schema")) is not int or data["schema"] != 1:
         raise Error("Unsupported project configuration schema or section")
     project = data.get("project")

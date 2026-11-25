@@ -1,5 +1,26 @@
 # Compatibility and upstream integrations
 
+## Capability readiness and fallbacks
+
+Run `aek integrations --project` from an initialized checkout. The `readiness` object reports independent facts alongside existing configuration fields and recorded observations.
+
+| Field | Interpretation |
+| --- | --- |
+| `local_executable` | `available` or `missing` reflects trusted PATH resolution. `not-inspected` applies to catalog mode, a selected recorded environment, or an integration without a standalone launcher. Presence alone supplies neither a version check nor execution evidence. |
+| `configuration` | `configured` reports an enabled project setting or attached REST mapping. `disabled` reports a disabled local path. `not-configured` means a REST mapping is absent. `not-observed` includes settings owned by the host or an uninspected project. |
+| `authorization` | `required` flags the authorization boundary for Notion REST/MCP and Context7. It reports a requirement independently of the user's current credential or grant status. Other entries defer to native and project policies. |
+| `qualification` | `not-qualified` means this inspection did not exercise the integration. Treat scoped receipts and recorded environment observations as separate evidence. |
+
+| Integration | When unavailable |
+| --- | --- |
+| OpenSpec and Superpowers | Use AEK's local planning path where applicable and its bundled host instructions. Preserve the existing review and approval for substantial work. |
+| Graphify and Serena | Use bounded native Git-aware context. Verify the executable, index or MCP and language server before use. |
+| Notion REST and MCP | Use local decisions, research and handoffs. Remote permissions require separate evidence. |
+| Memory adapters and scientific tools | Use reviewed local records, citations and artifact references. Enable portable imports or pinned external runtimes only when required. |
+| Specialist coordination | Continue in the primary session until a supported specialist and an approved scope are available. |
+
+Use subsystem guides for operational checks. [Native context](codebase-intelligence.md) · [Notion V2](notion-v2.md) · [Session memory](session-memory.md) · [Scientific research](scientific-research.md) · [Coordination](environment-coordination.md)
+
 ## Initial environment report
 
 Initial environment observed on November 20, 2026 in the Windows Codex workspace. The release verification also used Ubuntu under WSL2.
@@ -64,3 +85,5 @@ Windows and Ubuntu run the packaged suites with Python and, for pinned software 
 ## Central management
 
 Use separate AEK homes and tool installations on native Windows and Ubuntu under WSL. A shared live registry is refused. Schema 1 projects can keep their existing settings and register only when needed. Use `aek doctor --global` to inspect stored metadata and `aek integrations --project` to inspect one checkout's recorded host observations. [Phase 8 audit](audits/central-management-validation.md).
+
+Phase 13 qualifies the exact wheel install and 0.4.0 to 0.4.1 migration on Python 3.12. [Current install and troubleshooting](installation.md) · [Project upgrade and recovery](central-management.md)

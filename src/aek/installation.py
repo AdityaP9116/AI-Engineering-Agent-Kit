@@ -163,8 +163,14 @@ def apply_files(root: Path, paths: dict[str, str], dry_run: bool) -> dict[str, s
     if dry_run:
         return results
     if conflicts:
-        raise Error("Existing files differ. Review and merge manually: " + ", ".join(conflicts))
-    for name, result in results.items():
+        raise Error(
+            "Existing files differ: " + ", ".join(conflicts)
+            + ". Run aek init --dry-run to review conflicts and aek init --show-file PATH "
+            "to view the proposed content. Preserve custom instructions and merge manually."
+        )
+    # A new checkout advertises its project settings only after adapter publication.
+    for name in sorted(results, key=lambda path: path == CONFIG):
+        result = results[name]
         if result != "create":
             continue
         path = project_path(root, name)
