@@ -116,18 +116,26 @@ def parser() -> argparse.ArgumentParser:
     models.add_parser("api-status").add_argument("key")
 
     work = _commands(commands.add_parser("workflow"))
+    from aek import workflow_modules
+
     start = _data(work.add_parser("start"))
     start.add_argument("key")
     start.add_argument("--objective", required=True)
     start.add_argument("--criterion", action="append", required=True)
     start.add_argument("--change")
+    workflow_selection = start.add_mutually_exclusive_group()
+    workflow_selection.add_argument("--module", choices=workflow_modules.MODULES)
+    workflow_selection.add_argument("--recipe", choices=workflow_modules.RECIPES)
+    work.add_parser("catalog", help="List module contracts and recipes")
+    work.add_parser("list", help="List project tasks and their current state")
+    work.add_parser("context", help="Show scoped context and capability guidance").add_argument("key")
     show = work.add_parser("show")
     show.add_argument("key")
     step = _data(work.add_parser("step"), required=True)
     step.add_argument("key")
     step.add_argument("event", choices=[
         "understand", "diagnose", "plan", "execute", "verify",
-        "review", "record", "block", "resume", "rediagnose",
+        "review", "record", "block", "resume", "rediagnose", "submit", "next",
     ])
     spec = _commands(commands.add_parser("openspec"))
     approve = spec.add_parser("approve")
@@ -370,7 +378,7 @@ def _state_command(args, root, cfg):
     if name == "context" and action == "brief" and args.level == 1 and args.related:
         raise Error("Cross-project retrieval requires focused context level 2")
     related = _related(args.related, root) if name == "context" and action == "brief" else ()
-    read_only = action in {"show", "list", "report", "brief"}
+    read_only = action in {"show", "list", "report", "brief", "context"}
     if name == "workflow" and action == "step":
         from aek.memory import capture_workflow
 
@@ -380,8 +388,26 @@ def _state_command(args, root, cfg):
         return result | {"memory_capture": capture} if capture else result
     with store.transaction(write=not read_only) as conn:
         if name == "workflow":
+            from aek import workflow_modules
+
             if action == "start":
-                return workflow.create(conn, args.key, args.objective, args.criterion, data, args.change)
+                contract = None
+                if args.module or args.recipe:
+                    contract = workflow_modules.create_contract(
+                        root, conn, project, args.module, args.recipe, data.pop("contract", {}),
+                    )
+                return workflow.create(
+                    conn, args.key, args.objective, args.criterion, data, args.change, contract=contract,
+                )
+            if action == "list":
+                return [{key: row[key] for key in ("id", "objective", "stage", "change")} | {
+                    "module": workflow_modules.current(row["contract"]) if "contract" in row else None,
+                    "dependencies": row.get("contract", {}).get("dependencies", []),
+                } for row in records(conn, "workflow")]
+            if action == "context":
+                return workflow_modules.task_context(
+                    root, cfg, conn, required(conn, "workflow", identifier(args.key)),
+                )
             return required(conn, "workflow", identifier(args.key))
         if name == "openspec":
             return workflow.approve_plan(conn, root, args.change, args.approved_by)
@@ -418,6 +444,10 @@ def run(args):
     from aek import management_cli
 
     name = args.command
+    if name == "workflow" and args.action == "catalog":
+        from aek import workflow_modules
+
+        return workflow_modules.catalog()
     if name in management_cli.COMMANDS or (name == "doctor" and args.global_status):
         return management_cli.run(args)
     if name in {"init", "install", "new-project"}:

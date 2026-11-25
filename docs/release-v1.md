@@ -21,13 +21,15 @@ The user home owns nonsecret defaults and registration references. The checkout 
 
 ## Product configuration and workflow model
 
-AEK has three independently chosen dimensions. Each uses the same local store, source references, verification records and approval boundaries.
+AEK has five independently chosen dimensions. Each uses the same local store, source references, verification records and approval boundaries.
 
 | Dimension | Choices | Contract |
 | --- | --- | --- |
 | Capability configuration | Core, Full, Custom | Core uses local Git-backed context, knowledge, memory, workflow and bundled host adapters. Full makes explicitly selected and authorized integrations available for relevant work, including Superpowers, OpenSpec, Graphify, Serena, Notion V2, supported memory adapters, scientific and domain skills, and manual specialist recommendations and delegation. Custom selects a subset. These are configurations of one distribution. Full does not imply installation, authorization or qualification. |
 | Workflow selection | Standalone module or explicit recipe | A standalone module stops at its own reviewed artifact. A recipe composes the same modules and passes shared project evidence between them. |
 | Execution depth | Lightweight, Balanced, Comprehensive | Controls rigor and breadth within the chosen workflow. Lightweight still requires evidence and review appropriate to the task. Balanced adds relevant alternatives and checks. Comprehensive broadens scope within approval and strengthens independent verification. Depth never changes capabilities, access, or the module's exit condition. Existing runtime mode and retrieval budgets remain separate settings. |
+| Autonomy | Guided, Collaborative, Autonomous | Guided emphasizes interaction. Collaborative proceeds through agreed work and decision checkpoints. Autonomous proceeds within authorized scope. Mandatory review, verification, approvals and limits apply in every case. |
+| Resource preferences | Economical, Balanced, Maximum | Advisory guidance for context breadth, research, tools, specialist help and verification effort. Actual limits depend on host and project controls. |
 
 ### Standalone modules
 
@@ -51,6 +53,31 @@ Phase 14 defines one contract per module covering input and acceptance criteria,
 Initial recipes prioritize deep research, project planning, feature development, code review and the complete engineering lifecycle. Bug fixing composes debugging, scoped implementation and verification. Kernel optimization composes feasibility, an authorized performance change and verification. Scientific research composes research, experimentation and documentation. Robotics and hackathon development reuse planning, implementation, verification and delivery with the applicable domain skills. Session resumption reads a prior handoff before entering the explicitly selected module. Complete engineering reuses these contracts from ideation or planning to delivery and retrospective.
 
 Load only skills, agents and tools relevant to the selected work and available under current authorization. Use existing host or manual specialist handoffs. Research-only stops before implementation, planning-only stops after plan review, and review-only cannot add write scope. Autonomous routing, dispatch, escalation and background automation remain deferred. [Phase 13 configuration and readiness](central-management.md#capability-configurations)
+
+The role catalog applies the existing specialist briefs to literature and industry review, technical feasibility, architecture and interfaces, software and domain implementation, independent correctness, measured optimization, experimental design and delivery. Choose a distinct specialist only when the task benefits from their expertise or independent review. One operator or agent can fill multiple roles where independence is unnecessary. [Specialist briefs](../.aek/SPECIALISTS.md) · [Supported coordination](environment-coordination.md)
+
+### Architecture and requirements traceability
+
+Phase 14 uses seven logical responsibilities: project management, task contracts and execution policy, modular workflow, capability coordination, artifact-driven execution, verification and decision gates, and persistent engineering knowledge. These share the existing project registry, workflow rows and local evidence store. The first six responsibilities establish the local modular path. Phase 15 completes durable cross-session coordination.
+
+| Requirement | Existing interface and bounded extension | Milestone, acceptance and limit |
+| --- | --- | --- |
+| Architectural responsibilities | Registry, workflow, context, approvals and SQLite records. Group through the task contract and retained module evidence. | 14 local; one task identity across a composed recipe, no new service. |
+| Project and task hierarchy | Registered checkouts and project-local tasks, with explicit dependencies. Use existing snapshots for mission, constraints, blockers and progress. | 14 list and dependency gates; 16 consolidated project view. Scheduling deferred. |
+| Task contract | Existing objective, criteria and OpenSpec links plus exact scope, constraints, non-goals, deliverables, verification and input pins. | 14 explicit contract and refusal of changed inputs; no parallel approval schema. |
+| Five execution dimensions | Phase 13 capability settings, module/recipe selection, depth, autonomy and resources. | 14 task-level choices with safe defaults. Advisory preferences confer no access, enforceable quotas or scope expansion. |
+| Common contracts | Twelve catalog definitions under the existing workflow steps. | 14 research, planning, implementation and verification exercised locally. Other modules share recording and gates. Specific domain runtimes remain separate. |
+| Artifact-driven work | Exact references to completed research, local knowledge and reviewed tasks. Scope-reviewed Git snapshots and retained handoffs. | 14 recipe reuse; 15 durable cross-session retrieval, backup and freshness review. |
+| Specialist coordination | Bundled skill library, integration readiness and suggested role; retain approved manual delegation. | 14 selective guidance and Core fallback; live activation and autonomous dispatch outside the qualified path. |
+| Research knowledge | Existing sources, hypotheses, findings, scientific freshness and synthesis. | 14 completed source-linked phase can feed planning; 15 durable continuity and optional authorized Notion. |
+| Progressive context | Task contract, project orientation, exact evidence and scoped Git retrieval. Expand investigation deliberately. | 14 scoped local context; generalized persistent caching deferred. |
+| Decision gates and drift | Existing review, per-criterion verification, OpenSpec pins and fresh handoffs. | 14 no automatic module transition, stale approval and out-of-scope submissions refused. Host permissions remain authoritative. |
+| Recipes and templates | Common module sequences for engineering, software, research, kernel, robotics and hackathons. | 14 representative recipes; 16 qualify a small template set built on existing profiles. |
+| Cross-project knowledge | Existing explicit related-project and portable-memory review paths. | 15 reviewed reuse where provenance and access hold. Automatic propagation deferred. |
+| Consolidated status | Project registry, task list, task context, existing readiness and handoffs. | 14 scoped task view; 16 consolidate blockers, approvals, capabilities and verification. |
+| Release sequence | Installation foundation → modular work → continuity → usability → release. | 13–17 remain finite. Each transition requires its own acceptance evidence. |
+| Scope discipline | Stop at reviewed module artifacts or record blockers. Preserve local alternatives. | 14 validate negative cases. Native issue #31599 only blocks the separate authenticated pilots. |
+| Implementation policy | Reuse existing stores and authorization, require Windows and Ubuntu receipts and clear evidence provenance. | 14 installed model-free acceptance; 17 authorized publication and exact artifact verification. |
 
 ## Finite implementation milestones
 

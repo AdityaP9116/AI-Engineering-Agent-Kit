@@ -20,6 +20,28 @@ Run `aek workflow step task-id EVENT --data INPUT.json`. Inputs are project-rela
 
 Failed verification reopens diagnosis. Repeating the same hypothesis requires new evidence and a new diagnostic experiment or result. After two unsuccessful attempts under a normalized hypothesis, a different evidence-backed hypothesis is required. Evidence validity and reviewer identity depend on the people and tools recording them. The workflow does not run arbitrary user commands.
 
+## Standalone modules and recipes
+
+Use `aek workflow catalog` for the twelve contracts and reusable recipe sequences. A plain `workflow start` still uses the original lifecycle. Choose one `--module` or `--recipe` to use the modular path.
+
+~~~sh
+aek workflow start research-task --module research --objective "Evaluate candidate inputs" --criterion "Source-backed synthesis reviewed"
+aek workflow context research-task
+aek workflow list
+~~~
+
+Use `--data task.json` or JSON on stdin for an optional `contract` object. Keep routing inputs at the top level, as before. The contract accepts `constraints`, `non_goals`, `deliverables`, `verification`, existing workflow IDs in `dependencies` and same-project references in `inputs`. Set `capability` (core, full, custom), `depth` (lightweight, balanced, comprehensive), `autonomy` (guided, collaborative, autonomous) and `resources` (economical, balanced, maximum) independently. Defaults are Core, Balanced depth, Collaborative and Balanced resources. Custom may list selected `integrations`. The advisory choices give the operator or host guidance. Native permissions and enforceable host limits still govern execution.
+
+1. Start with `workflow context KEY` for the current contract, project orientation, relevant role and skill, and task-specific artifact pointers. Follow the returned reader command for an exact artifact. Use `aek context retrieve` for focused retrieval and `aek intelligence query TERM --backend native` for source. Broaden only when the result leaves a concrete gap.
+2. Record understand, diagnose and plan with the normal `workflow step` commands. Use existing exact OpenSpec approval via `--change` where required. To prepare for a later standalone implementation, give the planning contract `planned_files`. An implementation contract names its exact writable `files`, starts from a clean committed Git checkout, and uses either current OpenSpec approval or a completed planning task with corresponding objective, criteria and file scope. An explicit composed recipe can reuse its own reviewed planning stage.
+3. Submit local research or other non-code work with `workflow step KEY submit --data INPUT.json`. Provide a `summary` and `outputs`, for example `["phase:my-research"]`. Research and experimentation require a completed, source-linked synthesis via the existing research commands. Other modules use reviewed `knowledge:ID` records. A completed `workflow:ID` can link prior reviewed work. Implementation uses `execute` with source scope and outputs. AEK records evidence and checks the submitted Git snapshot. The engineer or authorized native host makes edits and runs tests.
+4. Verify every criterion, record the review, and create a task-bound `handoff`. Record it with the existing `record` step. An accepted standalone module then stops at `COMPLETE`. A recipe stops at `MODULE_COMPLETE` before each subsequent module. Run `workflow step KEY next --data next.json` with an empty JSON object only when the next activity is wanted. The last module ends at `COMPLETE`.
+5. Changed inputs, incomplete dependencies, stale approvals, off-scope changes or a changed submitted Git snapshot prevent progression. Failed criteria return the task to diagnosis. An accepted handoff carries the pinned module output references and original task identity in the workflow record. Record unresolved gaps in the handoff. Cross-session integration and broader retrieval remain Phase 15 work.
+
+Core proposes only local fallback. Full and Custom inspect relevant catalog entries without activating them. An installed executable is still subject to configuration, authorization and qualification. Prefer local source, existing decisions and reviewed evidence for offline work. A role is a responsibility and may be performed by the primary agent. Use existing authorization for manual specialist assignments.
+
+The Git submission guard covers changes visible in index, worktree, committed history relative to the baseline and unignored files. It is a point-in-time check. Native permissions and independent review remain responsible for reads, ignored data, and temporary filesystem effects. Non-implementation module operations record local evidence only and cannot use the modular implementation event. [Canonical module model](release-v1.md#product-configuration-and-workflow-model)
+
 ## OpenSpec and Superpowers
 
 Significant changes require an approved OpenSpec change. Create the proposal, design, task list and spec deltas with OpenSpec's native workflow. When the 2.x CLI is installed, `aek openspec check change-id` runs `openspec validate change-id --strict`. After actual review, use `aek openspec approve change-id --approved-by reviewer`, then pass `--change change-id` to workflow start. A same-ID approved plan is picked up automatically. Task checkbox completion does not change the approved fingerprint. An edited requirement, task description or design needs reapproval.
