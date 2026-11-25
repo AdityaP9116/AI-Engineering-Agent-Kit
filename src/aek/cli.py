@@ -128,7 +128,12 @@ def parser() -> argparse.ArgumentParser:
     workflow_selection.add_argument("--recipe", choices=workflow_modules.RECIPES)
     work.add_parser("catalog", help="List module contracts and recipes")
     work.add_parser("list", help="List project tasks and their current state")
-    work.add_parser("context", help="Show scoped context and capability guidance").add_argument("key")
+    work_context = work.add_parser("context", help="Show scoped context and capability guidance")
+    work_context.add_argument("key")
+    work_context.add_argument("--resume", action="store_true", help="Check the task handoff and current evidence")
+    work_artifact = work.add_parser("artifact", help="Read one local artifact and check its identity")
+    work_artifact.add_argument("reference")
+    work_artifact.add_argument("--task", help="Require the artifact to be linked to this task")
     show = work.add_parser("show")
     show.add_argument("key")
     step = _data(work.add_parser("step"), required=True)
@@ -174,6 +179,8 @@ def parser() -> argparse.ArgumentParser:
         phase.add_argument("key")
         if action != "show":
             _data(phase, required=True)
+        else:
+            phase.add_argument("--item", help="Read one evidence record with its current freshness")
     phases.add_parser("list")
     item = _data(phases.add_parser("add"), required=True)
     item.add_argument("phase")
@@ -378,7 +385,7 @@ def _state_command(args, root, cfg):
     if name == "context" and action == "brief" and args.level == 1 and args.related:
         raise Error("Cross-project retrieval requires focused context level 2")
     related = _related(args.related, root) if name == "context" and action == "brief" else ()
-    read_only = action in {"show", "list", "report", "brief", "context"}
+    read_only = action in {"show", "list", "report", "brief", "context", "artifact"}
     if name == "workflow" and action == "step":
         from aek.memory import capture_workflow
 
@@ -405,9 +412,16 @@ def _state_command(args, root, cfg):
                     "dependencies": row.get("contract", {}).get("dependencies", []),
                 } for row in records(conn, "workflow")]
             if action == "context":
-                return workflow_modules.task_context(
-                    root, cfg, conn, required(conn, "workflow", identifier(args.key)),
-                )
+                task = required(conn, "workflow", identifier(args.key))
+                if args.resume:
+                    from aek.workflow_continuity import resume
+
+                    return resume(root, conn, project, task)
+                return workflow_modules.task_context(root, cfg, conn, task)
+            if action == "artifact":
+                from aek.workflow_continuity import artifact
+
+                return artifact(root, conn, project, args.reference, args.task)
             return required(conn, "workflow", identifier(args.key))
         if name == "openspec":
             return workflow.approve_plan(conn, root, args.change, args.approved_by)
@@ -420,7 +434,8 @@ def _state_command(args, root, cfg):
         if name == "knowledge":
             return knowledge.knowledge(conn, args.key, data)
         if name == "handoff":
-            return knowledge.handoff(conn, args.key, data) if action == "create" else records(conn, "handoff")
+            return (knowledge.handoff(conn, args.key, data, root=root, project=project)
+                    if action == "create" else records(conn, "handoff"))
         if name == "research":
             if action == "new-phase":
                 return research.new_phase(conn, args.key, data)
@@ -433,6 +448,9 @@ def _state_command(args, root, cfg):
                 from aek.scientific_evidence import EvidenceReview
 
                 review = EvidenceReview(root, conn, args.key)
+                if args.item:
+                    item = required(conn, "research", f"{args.key}/{identifier(args.item)}")
+                    return review.annotate(item)
                 return phase | {"records": [review.annotate(row) for row in research.phase_items(conn, args.key)]}
             return records(conn, "phase")
         if name == "usage":

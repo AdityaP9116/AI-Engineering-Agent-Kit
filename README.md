@@ -54,6 +54,7 @@ The demo uses a temporary directory and a simulated kernel task. The default eva
 ## Configuration and guides
 
 - [Installation, Windows and WSL setup, and conflict recovery](docs/installation.md)
+- [Engineering knowledge, artifact retrieval and session continuity](docs/knowledge-continuity.md)
 - [Central configuration, project registration, and safe upgrades](docs/central-management.md)
 - [Engineering workflow, OpenSpec, and research](docs/workflows.md)
 - [Notion Knowledge System V2 setup, sync and recovery](docs/notion-v2.md)

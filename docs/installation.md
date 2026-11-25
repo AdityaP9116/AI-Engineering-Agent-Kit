@@ -107,4 +107,6 @@ Base AEK supports local scientific evidence with Python and Git on Windows and U
 
 ## Context retrieval
 
+In either the generated Codex or Claude Code adapter, select a task with `aek workflow list`. Read the task contract and approved plan pointers with `aek workflow context TASK --resume`. Discover retained research and reviewed decisions through the local CLI, and use `aek handoff create` with the task ID before switching sessions or hosts. The same records work from a terminal without either host. [Task resumption and artifacts](knowledge-continuity.md)
+
 AEK ships native context routing, log selection and Git-scoped packages with the base CLI. Preview the additive canonical skill with `aek init --dry-run` in an existing project. Optional Context Mode and Repomix are independent runtime installations. Context7 access requires review and a process-local credential. [Setup and disabling optional integrations](context-optimization.md).

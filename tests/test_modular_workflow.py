@@ -2,7 +2,7 @@ import subprocess
 
 import pytest
 
-from aek import installation, knowledge, workflow
+from aek import cli, installation, knowledge, scholarly, workflow, workflow_continuity
 from aek import workflow_modules as modules
 from aek.core import Error, Store, put, required, settings
 
@@ -91,6 +91,8 @@ def test_read_only_workflow_preserves_scope_and_failed_criterion(project):
             "results": {"correct": {"passed": False, "evidence": "Missing result"}},
         })
         assert failed["stage"] == "DIAGNOSE_OR_RESEARCH"
+        state = workflow_continuity.resume(project, conn, settings(project)["project"]["id"], failed)
+        assert state["verification"]["state"] == "failed"
         with pytest.raises(Error, match="cannot run"):
             workflow.advance(conn, project, "review", "next", {})
 
@@ -131,3 +133,80 @@ def test_reviewed_plan_cannot_authorize_implementation_after_evidence_changes(pr
             put(conn, "knowledge", "plan-result", plan | {"status": "superseded"}, replace=True)
         with pytest.raises(Error, match="changed since approval|superseded"):
             prepare(conn, project, "implementation")
+
+
+def test_handoff_is_task_scoped_and_reports_git_drift(project):
+    project_id = settings(project)["project"]["id"]
+    with Store(project).transaction() as conn:
+        task = new(conn, project, "plan", "planning")
+        assert workflow_continuity.resume(project, conn, project_id, task)["handoff_state"] == "missing"
+        knowledge.handoff(conn, "relevant", {"task_id": "plan", "objective": "Plan", "next_action": "Review"},
+                          root=project, project=project_id)
+        new(conn, project, "other", "planning")
+        knowledge.handoff(conn, "unrelated", {"task_id": "other", "objective": "Other", "next_action": "Ignore"})
+        state = workflow_continuity.resume(project, conn, project_id, task)
+        assert state["handoff"]["id"] == "relevant"
+        assert state["repository"]["since_handoff"] == "matches-observation"
+        (project / "code.py").write_bytes(b"value = 3\n")
+        assert workflow_continuity.resume(project, conn, project_id, task)["repository"]["since_handoff"] == "changed"
+        with pytest.raises(Error, match="belonging to this project"):
+            workflow_continuity.resume(project, conn, "other-project", task)
+
+
+def test_exact_read_preserves_historical_rows_and_rejects_unlinked_artifacts(project):
+    project_id = settings(project)["project"]["id"]
+    with Store(project).transaction() as conn:
+        original = knowledge.knowledge(conn, "decision", {"kind": "knowledge", "title": "Old", "summary": "One"})
+        new(conn, project, "task", "planning", {"inputs": ["knowledge:decision"]})
+        current = workflow_continuity.artifact(project, conn, project_id, "knowledge:decision", "task")
+        assert current["state"] == "current"
+        put(conn, "knowledge", "decision", original | {"summary": "Two"}, replace=True)
+        changed = workflow_continuity.artifact(project, conn, project_id, "knowledge:decision", "task")
+        assert changed["state"] == "changed"
+        put(conn, "knowledge", "decision", original | {"status": "superseded"}, replace=True)
+        historical = workflow_continuity.artifact(project, conn, project_id, "knowledge:decision", "task")
+        assert historical["state"] == "historical-or-incomplete"
+        assert historical["record"]["title"] == "Old"
+        with pytest.raises(Error, match="superseded"):
+            prepare(conn, project, "task")
+        with pytest.raises(Error, match="not linked"):
+            workflow_continuity.artifact(project, conn, project_id, "knowledge:other", "task")
+        with pytest.raises(Error, match="same-project"):
+            workflow_continuity.artifact(project, conn, project_id, "other:knowledge/decision")
+        conn.execute("DELETE FROM records WHERE kind='knowledge' AND id='decision'")
+        state = workflow_continuity.resume(project, conn, project_id, required(conn, "workflow", "task"))
+        assert state["artifacts"][0]["state"] == "unavailable-or-stale"
+        assert "Unknown knowledge record decision" in state["artifacts"][0]["reason"]
+
+
+def test_targeted_research_keeps_hypothesis_distinct(project, capsys):
+    with Store(project).transaction() as conn:
+        put(conn, "phase", "phase", {"id": "phase", "stage": "DISCOVERY"})
+        put(conn, "research", "phase/open", {
+            "id": "open", "phase": "phase", "kind": "hypothesis", "claim": "Not established",
+        })
+    assert cli.main(["--root", str(project), "research", "show", "phase", "--item", "open"]) == 0
+    assert '"kind": "hypothesis"' in capsys.readouterr().out
+    with Store(project).transaction() as conn, pytest.raises(Error, match="completed record"):
+        new(conn, project, "plan", "planning", {"inputs": ["phase:phase"]})
+
+
+def test_retracted_source_leaves_historical_findings_without_applicable_artifact(project):
+    project_id = settings(project)["project"]["id"]
+    with Store(project).transaction() as conn:
+        put(conn, "phase", "phase", {"id": "phase", "stage": "COMPLETE", "synthesis_evidence": ["finding"]})
+        put(conn, "research", "phase/source", {"id": "source", "phase": "phase", "kind": "source"})
+        put(conn, "research", "phase/finding", {
+            "id": "finding", "phase": "phase", "kind": "finding", "evidence": ["source"],
+            "claim": "Previously supported claim",
+        })
+        new(conn, project, "plan", "planning", {"inputs": ["phase:phase"]})
+        put(conn, scholarly.CHECK, "phase/source", {"state": "metadata-verified",
+                                                   "metadata": {"correction": "retracted"}})
+        read = workflow_continuity.artifact(project, conn, project_id, "phase:phase", "plan")
+        assert read["state"] == "historical-or-incomplete"
+        assert read["cited_evidence"][0]["evidence_freshness"]["issues"] == [{
+            "source": "source", "reason": "retracted",
+        }]
+        with pytest.raises(Error, match="historical-only evidence"):
+            prepare(conn, project, "plan")

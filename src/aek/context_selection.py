@@ -116,13 +116,19 @@ def orientation(conn, cfg, args, limit, git_state):
         active = [row for row in records(conn, "workflow") if row["stage"] not in {"COMPLETE"}]
         selected = max(active, key=lambda row: (row["updated_at"], row["id"]), default=None)
     plan = get(conn, "plan", selected["change"]) if selected and selected.get("change") else None
+    contract = selected.get("contract", {}) if selected else {}
+    handoff = knowledge.latest_handoff(conn, selected["id"]) if selected and args.level >= 1 else None
     omitted = []
     for name, value in (
         ("revision", git_state.get("revision")), ("branch", git_state.get("branch")),
         ("workflow", {key: selected[key] for key in ("id", "stage")} if selected else None),
         ("task", selected["objective"][:240] if selected else None),
         ("criteria", [value[:100] for value in selected["criteria"][:3]] if selected else None),
+        ("file_scope", contract.get("files")), ("task_constraints", contract.get("constraints")),
+        ("non_goals", contract.get("non_goals")), ("deliverables", contract.get("deliverables")),
         ("approved_plan", plan["id"] if plan else None),
+        ("dependencies", contract.get("dependencies")),
+        ("handoff", {"id": handoff["id"], "next_action": handoff["next_action"]} if handoff else None),
         ("constraints", base.get("constraints")), ("snapshot", base),
     ):
         if value is None:
@@ -150,7 +156,7 @@ def local_candidates(root, cfg, conn, args, budget):
         }
     hits, details = [], {}
     if args.backend in {None, "knowledge"}:
-        brief = knowledge.brief(cfg, conn, args.query, budget=budget)
+        brief = knowledge.brief(cfg, conn, args.query, budget=budget, task=args.workflow)
         rows = brief["records"]
         if args.intent == "handoff":
             rows = [row for row in rows if row["kind"] == "handoff"]
