@@ -71,6 +71,8 @@ Use a fresh disposable rehearsal copy with no provider routes or credentials to 
 
 Capture protected Git metadata before startup and after teardown, and check the pristine trial's prepared fingerprint separately. A residue, ambiguous ownership or unverified process exit blocks host qualification. Preserve failing fixtures. Retain the ordinary stopped-worktree verification and distinguish a passing independent code grade from failed original-checkout integrity. Codex 0.171.0 has passed the current read-only and scoped writable rehearsal cases, with unresolved interrupted-writable cleanup. Check the [metadata review](audits/phase11-git-metadata-review.md) before proposing another live trial.
 
+For the disposable Linux rehearsal, collect the writable command responses, allow time for normal EOF exit and verify that the private process scope is empty before taking Git fingerprints. Hard interruption still leaves residue on the pinned build and blocks authenticated trials. [Native lifecycle remediation](audits/phase11-native-lifecycle-remediation.md)
+
 ## Grade and import
 
 Before running a native trial, an independent reviewer prepares the private grader and its file manifest outside the trial's readable paths. Record a SHA-256 commitment of `grader.manifest` in the controls. The reviewer checks all listed file hashes before using the grader in an isolated execution environment. Maintain public requirements in the tasks and keep held-out fixtures, test expectations and traces private. Disable candidate network access, credential mounts, host sockets and write access to the grader. Stage approved dependencies independently. When that isolation is unavailable, stop at static replay and use `blocked`, `inconclusive` or `completed` as appropriate.
