@@ -72,9 +72,9 @@ The seven logical responsibilities are project management, task contracts and ex
 | Research knowledge | Existing sources, hypotheses, findings, scientific freshness and synthesis. | 14 completed source-linked phase can feed planning; 15 durable continuity and optional authorized Notion. |
 | Progressive context | Task contract, project orientation, task-bound handoff, exact evidence and scoped Git retrieval. Expand investigation deliberately. | 14 scoped local context; 15 bounded task retrieval and resumption. Generalized persistent caching deferred. |
 | Decision gates and drift | Existing review, per-criterion verification, OpenSpec pins and fresh handoffs. | 14 no automatic module transition, stale approval and out-of-scope submissions refused. Host permissions remain authoritative. |
-| Recipes and templates | Common module sequences for engineering, software, research, kernel, robotics and hackathons. | 14 representative recipes; 16 qualify a small template set built on existing profiles. |
+| Recipes and templates | Common module sequences for engineering, software, research, kernel, robotics and hackathons. | 14 representative recipes; 16 exposes and checks four recommended templates through existing profiles. |
 | Cross-project knowledge | Existing explicit related-project and portable-memory review paths. | 15 allowlisted searches and same-project transfer. Reuse in a different project requires an independently reviewed local record. Automatic propagation deferred. |
-| Consolidated status | Project registry, task list, task context, existing readiness and handoffs. | 14 scoped task view; 16 consolidate blockers, approvals, capabilities and verification. |
+| Consolidated status | Project registry, task list, task context, existing readiness and handoffs. | 14 scoped task view; 16 `projects status --tasks` consolidates recorded blockers, approvals, capabilities and verification. |
 | Release sequence | Installation foundation → modular work → continuity → usability → release. | 13–17 remain finite. Each transition requires its own acceptance evidence. |
 | Scope discipline | Stop at reviewed module artifacts or record blockers. Preserve local alternatives. | 14 validate negative cases. Native issue #31599 only blocks the separate authenticated pilots. |
 | Implementation policy | Reuse existing stores and authorization, require Windows and Ubuntu receipts and clear evidence provenance. | 14 installed model-free acceptance; 17 authorized publication and exact artifact verification. |
@@ -105,6 +105,8 @@ The seven logical responsibilities are project management, task contracts and ex
 ## Release acceptance checklist
 
 Phase 13 evidence covers the installation, checkout adoption, registration and previous-version recovery portions of this checklist. [Phase 13 acceptance](audits/phase13-installation-acceptance.md)
+
+Use the staged candidate's [Phase 16 acceptance and checklist evidence](audits/phase16-release-acceptance.md) for exact environment and qualification status. Phase 17 owns final-version rebuild, tag and publication authorization.
 
 - [ ] Version, artifact hashes and reproducible clean-install commands are recorded for Windows and Ubuntu. Runtime dependency claims match the built package metadata.
 - [ ] New and existing Git checkout journeys demonstrate preview, generated adapter files, custom-policy preservation and clear remediation for conflicts.

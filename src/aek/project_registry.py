@@ -162,3 +162,59 @@ def status(conn, key, live=False):
             return response | {"observed": {"state": "identity-mismatch"}}
         response["observed"] = evidence | {"state": "observed"}
     return response
+
+
+def work_status(root, project, limit=12):
+    """Summarize one verified checkout using references and recorded dispositions."""
+    from aek import knowledge, workflow_continuity, workflow_modules
+
+    cfg = settings(root)
+    if cfg["project"]["id"] != project:
+        raise Error("Project identity changed during status inspection")
+    with Store(root).transaction(write=False) as conn:
+        total = conn.execute("SELECT count(*) FROM records WHERE kind='workflow'").fetchone()[0]
+        ids = conn.execute(
+            """SELECT id FROM records WHERE kind='workflow'
+               ORDER BY json_extract(data, '$.stage')='COMPLETE',
+                        json_extract(data, '$.updated_at') DESC, id LIMIT ?""",
+            (limit,),
+        ).fetchall()
+        tasks = []
+        for (key,) in ids:
+            task = get(conn, "workflow", key)
+            contract = task.get("contract")
+            if contract and contract["project"] != project:
+                raise Error("Workflow record belongs to a different project")
+            module = workflow_modules.current(contract) if contract else None
+            verification = workflow_continuity.verification(task, module)["state"]
+            handoff = knowledge.latest_handoff(conn, key)
+            change = task.get("change")
+            approval = "not-required"
+            if change:
+                approval = "recorded-check-applicability" if get(conn, "plan", change) else "required"
+            elif module == "implementation":
+                approval = "check-reviewed-plan"
+            latest_block = None
+            if task["stage"] == "BLOCKED":
+                entry = next(event for event in reversed(task["history"]) if event["event"] == "block")
+                latest_block = entry["evidence"]["reason"]
+            elif verification == "failed":
+                latest_block = "Verification failed. Return to diagnosis."
+            dependencies = []
+            for dependency in (contract or {}).get("dependencies", []):
+                record = get(conn, "workflow", dependency)
+                dependencies.append({"task": dependency, "stage": record["stage"] if record else "missing"})
+            tasks.append({
+                "id": key, "objective": task["objective"][:240], "stage": task["stage"], "module": module,
+                "recipe": (contract or {}).get("recipe"), "capability_preference":
+                (contract or {}).get("preferences", {}).get("capability"),
+                "dependencies": dependencies, "blocker": latest_block, "verification": verification,
+                "approval": {"state": approval, "change": change},
+                "handoff": handoff["id"] if handoff else None,
+                "artifacts": sorted({pin["ref"] for pin in workflow_continuity.pins_for(contract)})[:16]
+                if contract else [],
+            })
+    return {"project": project, "tasks": tasks, "omitted_tasks": total - len(tasks),
+            "capability_configuration": {"notion_mcp": cfg["project"]["notion_mcp"],
+                                         "intelligence": cfg.get("intelligence", {})},
+            "details": "Use aek workflow context TASK --resume to check exact evidence and current approval"}

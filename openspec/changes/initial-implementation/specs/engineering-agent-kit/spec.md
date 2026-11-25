@@ -45,3 +45,11 @@ AEK SHALL resolve exact project-local evidence and resume a task from its record
 #### Scenario: A handoff is resumed or restored
 - **WHEN** an operator resumes a task in its verified project checkout after a session or a supported private-state restore
 - **THEN** AEK SHALL select the task-bound handoff, compare the current repository observation with the recorded one if available, and preserve incomplete or failed verification.
+
+### Requirement: Reviewable project setup and status
+
+AEK SHALL present representative project templates through its existing profiles and SHALL preserve review of initialization, registration and custom instructions.
+
+#### Scenario: A user inspects registered project work
+- **WHEN** the user requests task status for a registered checkout
+- **THEN** AEK SHALL verify checkout identity before returning bounded local task summaries and integration readiness without starting optional tools.

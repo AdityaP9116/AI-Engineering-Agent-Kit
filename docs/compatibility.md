@@ -21,6 +21,23 @@ Run `aek integrations --project` from an initialized checkout. The `readiness` o
 
 Use subsystem guides for operational checks. [Native context](codebase-intelligence.md) · [Notion V2](notion-v2.md) · [Session memory](session-memory.md) · [Scientific research](scientific-research.md) · [Coordination](environment-coordination.md)
 
+## Release candidate qualification
+
+AEK supports a Windows or native Ubuntu/WSL checkout with Python 3.11–3.13 and Git. Clean wheel and recovery walkthroughs use Python 3.12. Status and configuration inspection never launch optional tools. The table distinguishes supported local paths, prior observations on exact upstream versions, and native or live qualification still needed for another environment.
+
+| Capability | Dependency, owner and permission | Evidence and limitation |
+| --- | --- | --- |
+| Codex adapter | Native Codex with project trust and project-local `.agents/skills`. The owner controls the host and permission profile. | Generated and upgraded on both OSes. Native discovery and agent behavior are separate checks. [Phase 16 acceptance](audits/phase16-release-acceptance.md) |
+| Claude Code adapter | Native Claude Code with `CLAUDE.md` and `.claude/skills`. Host sign-in and permissions belong to the owner. | Generated and upgraded on both OSes. Native executable unavailable in the Phase 16 PATH checks. Manual local commands remain supported. |
+| Superpowers | Optional native plugin, historically reviewed at 7.0.2. Enable only in an approved host profile. | Earlier pinned plugin discovery on Windows and Ubuntu. Current model use and default activation remain unqualified. Use bundled local guides when unavailable. [Skill audit](audits/skill-management-validation.md) |
+| OpenSpec | Node and OpenSpec 2.x. The operator reviews formal scope and approves exact bytes. | Strict native validation with 2.1.1 and stale-approval regressions. A reviewed matching AEK planning task can authorize a scoped modular task where applicable. |
+| Graphify and Serena | Graphify 0.9.114 with a current scoped graph. Serena 2.1.0 requires an approved host MCP configuration and language server. | Earlier AST and MCP navigation checks apply to their recorded versions and setups. Windows Serena initialization later had a host-specific issue. Use native Git retrieval when these integrations fail or are disabled. [Codebase audit](audits/codebase-intelligence-validation.md) |
+| Notion V2 | Project REST mapping, scoped workspace integration and process-local credential, or separately authorized official host MCP. Remote writes retain explicit approval. | Local previews and mocked regression cases are current. Prior live REST tests apply to a separate disposable portfolio. No new live approval or service check in Phase 16. [Notion audit](audits/notion-v2-live-validation.md) |
+| Episodic memory | Bundled, project-local, opt-in policy and reviewed portability. | Offline capture, search and same-checkout recovery. Claude-Mem provides reviewed portable import only. Workers, native hooks and automatic sharing remain deferred. [Memory guide](session-memory.md) |
+| Reviewed external skills | Exact reviewed source, provider and environment-specific installation, matching hashes and any separate host observation. | Existing offline policy checks and prior pinned observability discovery apply. Actual agent use requires separate evidence. Canonical bundled skills are the fallback. [Skill management](skill-management.md) |
+| Scientific skills | Local evidence tools and bundled skills. Public providers and domain runtimes need their own authorization and dependencies. | Local research, verification and freshness regressions qualify the evidence path. GPU, scientific hardware and live research runtimes need separate evidence. [Scientific research](scientific-research.md) |
+| Specialist roles and delegation | Bundled role recommendations and explicit approved assignment in a supported environment. | Manual coordination and evidence controls are covered by regressions. Independent native dispatch is outside the supported release scope. Continue in the primary session when needed. [Coordination](environment-coordination.md) |
+
 ## Initial environment report
 
 Initial environment observed on November 20, 2026 in the Windows Codex workspace. The release verification also used Ubuntu under WSL2.

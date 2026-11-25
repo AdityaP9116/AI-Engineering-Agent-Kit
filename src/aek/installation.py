@@ -55,6 +55,43 @@ PHASE2_SKILLS = {
     "aek-session-handoff": "992264b78cd037664382efe11a843445d5b6bb6a5533deb92f3b237",
     "aek-codebase-intelligence": "a43cda8ed5782597cd883641f160f411c9184b7a33e9ab4e54bc7dc6a5d13123",
 }
+PRIOR_WORKFLOW_SKILL = "6a675af9a235a7eef80ee0b08da88443efa1f37a8e451da52d23875f299bea43"
+
+
+def recognized_skill_hashes(key):
+    return {item for item in (
+        LEGACY_SKILLS.get(key), PHASE2_SKILLS.get(key),
+        PRIOR_WORKFLOW_SKILL if key == "aek-engineering-workflow" else None,
+    ) if item}
+
+
+TEMPLATES = {
+    "ai-kernels": {
+        "title": "AI/ML and kernel engineering",
+        "practices": "Pin correctness references, hardware and compiler constraints, baselines and profiling.",
+        "modules": ["research", "architecture", "planning", "implementation", "verification", "optimization"],
+        "recipes": ["kernel-optimization"],
+    },
+    "ml-research": {
+        "title": "Scientific research",
+        "practices": "Preserve provenance, methods, hypotheses, uncertainties and reproducible results.",
+        "modules": ["research", "feasibility", "experimentation", "verification", "documentation"],
+        "recipes": ["deep-research", "scientific-research"],
+    },
+    "robotics": {
+        "title": "Robotics and embedded systems",
+        "practices": "Record interfaces, hardware constraints and safety limits. Verify in simulation where applicable.",
+        "modules": ["ideation", "research", "feasibility", "architecture", "planning", "implementation",
+                    "debugging", "verification"],
+        "recipes": ["robotics-development"],
+    },
+    "general": {
+        "title": "Hackathon and general software engineering",
+        "practices": "Define an MVP and explicitly test its acceptance criteria before preparing the demo.",
+        "modules": ["ideation", "research", "planning", "implementation", "verification", "delivery"],
+        "recipes": ["hackathon-development", "feature-development"],
+    },
+}
 
 
 def asset(path: str) -> str:
@@ -100,7 +137,7 @@ def _matches(name: str, contents: bytes, generated: str) -> bool:
         and parts[-1] == "SKILL.md"
     ):
         checksum = hashlib.sha256(contents).hexdigest()
-        if checksum in {LEGACY_SKILLS.get(parts[2]), PHASE2_SKILLS.get(parts[2])}:
+        if checksum in recognized_skill_hashes(parts[2]):
             return True
     try:
         existing = contents.decode("utf-8")

@@ -95,7 +95,7 @@ def parser() -> argparse.ArgumentParser:
     init.add_argument("--registry-directory", type=Path)
     management_cli.add_parsers(commands, doctor_parser, init)
 
-    _commands(commands.add_parser("profile")).add_parser("list")
+    _commands(commands.add_parser("profile", help="List project templates and routing modes")).add_parser("list")
     models = _commands(commands.add_parser("models"))
     models.add_parser("list")
     route = _data(models.add_parser("recommend"))
@@ -480,7 +480,8 @@ def run(args):
     if name == "validate":
         return installation.validate(root)
     if name == "profile":
-        return {"default_mode": "balanced", "modes": MODES, "profiles": PROFILES}
+        return {"default_mode": "balanced", "modes": MODES, "profiles": PROFILES,
+                "templates": installation.TEMPLATES}
     if name == "eval":
         from aek import eval_cli
 

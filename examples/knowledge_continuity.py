@@ -32,15 +32,25 @@ def walkthrough(base):
         raw = run([sys.executable, "-m", "aek", "--root", str(checkout), *args, *data_args], data, error)
         return json.loads(raw) if raw else None
 
-    def git(*args):
-        return run(["git", "-C", str(root), *args]).strip()
+    def git(*args, checkout=root):
+        return run(["git", "-C", str(checkout), *args]).strip()
 
     git("init", "-q")
-    aek("init", "--id", "continuity-demo", "--no-central", "--no-notion-mcp")
     code = root / "kernel.py"
     code.write_bytes(b"TILE = 1\n")
-    git("add", ".")
+    git("add", "kernel.py")
     git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "starter")
+    aek("doctor")
+    options = ("--id", "continuity-demo", "--profile", "ai-kernels", "--register", "--no-notion-mcp")
+    preview = aek("init", *options, "--dry-run")
+    assert not (root / ".aek").exists() and preview["project"]["profile"] == "ai-kernels"
+    assert aek("init", *options, "--approve-init", preview["digest"])["central_registration"]["applied"]
+    initial = aek("projects", "status", "continuity-demo", "--tasks")["work"]
+    assert initial["tasks"] == []
+    assert all(item["readiness"]["configuration"] == "disabled" for item in initial["integrations"]
+               if item["name"] in {"graphify", "serena", "notion-mcp"})
+    git("add", ".")
+    git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "AEK adapters")
     revision = git("rev-parse", "HEAD")
     basis = f"git:{revision}#kernel.py"
     criterion = "Tile size meets the reviewed scope"
@@ -143,12 +153,23 @@ def walkthrough(base):
     assert evidence["record"]["verification"]["implementation"]["state"] == "passed"
     prepare("verify")
     assert code.read_bytes() == b"TILE = 2\n"
-    finish("verify", output("verify-evidence", "Read bytes and confirmed the expected initializer"))
+    ref = output("verify-evidence", "Read bytes and confirmed the expected initializer")
+    step("verify", "submit", summary="Attempt to verify a provisional criterion", outputs=[ref])
+    step("verify", "verify", results={criterion: {"passed": False, "evidence": "Initial verification receipt missing"}})
+    assert aek("workflow", "context", "verify", "--resume")["verification"]["state"] == "failed"
+    step("verify", "diagnose", observation="Receipt missing", hypothesis="Capture exact fixture bytes",
+         experiment="Read the changed file directly", result="Initializer matched", evidence=basis)
+    step("verify", "plan", steps=["Review the direct file check"],
+         revision_reason="The new diagnostic provides the missing receipt")
+    finish("verify", ref)
     start("deliver", "delivery", inputs=["workflow:verify"], dependencies=["verify"])
     verified = aek("workflow", "artifact", "workflow:verify", "--task", "deliver")
     assert verified["record"]["verification"]["verification"]["state"] == "passed"
     prepare("deliver")
     finish("deliver", output("delivery-evidence", "Delivered the reviewed tile fixture"))
+    project = aek("projects", "status", "continuity-demo", "--tasks")["work"]
+    assert len(project["tasks"]) == 6 and all(item["stage"] == "COMPLETE" for item in project["tasks"])
+    assert len(aek("workflow", "show", "verify")["history"]) > 7
     assert aek("notion", "sync", "phase", "tiles", "--dry-run")
     aek("notion", "sync", "phase", "tiles", error="require --approve-write")
 
@@ -168,12 +189,42 @@ def walkthrough(base):
     assert len(memory["results"]) >= 2
     other = base / "unrelated"
     other.mkdir()
-    aek("init", "--id", "unrelated", "--no-central", "--no-notion-mcp", checkout=other)
+    (other / "source.py").write_bytes(b"fallback_marker = 1\n")
+    git("init", "-q", checkout=other)
+    git("add", "source.py", checkout=other)
+    git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "start", checkout=other)
+    flags = ("--id", "unrelated", "--profile", "general", "--register", "--no-notion-mcp")
+    other_preview = aek("init", *flags, "--dry-run", checkout=other)
+    aek("init", *flags, "--approve-init", other_preview["digest"], checkout=other)
+    assert {item["project_id"] for item in aek("projects", "list")} == {"continuity-demo", "unrelated"}
     aek("workflow", "context", "build", "--resume", checkout=other, error="Unknown workflow")
+    catalog = aek("profile", "list")["templates"]
+    for profile in ("ml-research", "robotics"):
+        template = base / profile
+        template.mkdir()
+        flags = ("--profile", profile, "--no-notion-mcp")
+        preview = aek("init", *flags, "--dry-run", checkout=template)
+        assert preview["project"]["profile"] == profile and catalog[profile]["recipes"]
+        aek("init", *flags, "--approve-init", preview["digest"], checkout=template)
+        assert aek("validate", checkout=template)["valid"]
+    with (other / ".aek/project.toml").open("a", encoding="utf-8") as stream:
+        stream.write("\n[intelligence]\ngraphify = true\nserena = true\n")
+    aek("workflow", "start", "options", "--module", "architecture", "--objective", "Review fixture architecture",
+        "--criterion", "Scope reviewed", data={"contract": {"capability": "full"}}, checkout=other)
+    full = aek("workflow", "context", "options", checkout=other)
+    assert {item["name"] for item in full["integrations"]} == {"graphify", "serena", "openspec"}
+    aek("workflow", "start", "custom", "--module", "architecture", "--objective", "Review fixture architecture",
+        "--criterion", "Scope reviewed", data={"contract": {"capability": "custom", "integrations": ["graphify"]}},
+        checkout=other)
+    custom = aek("workflow", "context", "custom", checkout=other)
+    assert [item["name"] for item in custom["integrations"]] == ["graphify"]
+    assert custom["integrations"][0]["qualification"] == "not-qualified" and "native" in custom["source_fallback"]
+    assert aek("intelligence", "query", "fallback_marker", "--backend", "native", checkout=other)["records"]
     project_file.write_bytes(config.replace(b'"continuity-demo"', b'"different-project"'))
     aek("workflow", "context", "build", "--resume", error="belonging to this project")
     project_file.write_bytes(config)
-    return {"tasks": ["research", "design", "plan", "build", "verify", "deliver"],
+    return {"tasks": ["research", "design", "plan", "build", "verify", "deliver"], "templates": sorted(catalog),
+            "configured_capabilities": ["core", "full", "custom"], "failed_verification_recovered": True,
             "restore": "same checkout, original retained", "memory_observations": len(memory["results"]),
             "negative": ["changed Git state", "missing remote write approval", "project isolation", "identity mismatch"],
             "python": sys.version.split()[0]}
