@@ -21,3 +21,7 @@ The intelligence router already handles repository backends and scoped Notion re
 - Local estimates approximate token use. Provider-reported usage remains separate.
 - Original log retention is governed by the project. Dropping a receipt or cache entry leaves the original artifact alone.
 - Optional host-mediated results retain their original trust classification.
+
+## Offline reuse experiment
+
+Compare exact repeated source, index, skill, documentation and public verification lookups against a deterministic fixture. Bind reuse to identical content, revision, scope and request parameters. Require fresh independent verification and preserve the original evidence order and bytes. This experiment proposes future measurements without changing the existing retrieval routes or pilot treatments.

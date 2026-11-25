@@ -6,6 +6,8 @@
 
 The same tests passed on all four first-study candidates, so that task primarily qualifies the instrument. Start by measuring repeatability. Then test whether OpenSpec reduces missed interacting requirements and whether AEK improves continuity across an actual session break. Report independently graded engineering correctness and trial reliability as separate outcomes.
 
+The proposed adaptive profiles and exact context reuse have a separate model-free fixture comparison. [Offline workflow and context experiment](audits/phase11-offline-workflow-design.md)
+
 ## Entry requirements
 
 - Qualify one reviewed native host build and fixed directory policy for all arms. Require clean protected metadata following model-free startup, command overlap, normal and interrupted teardown, and an isolated legitimate commit. Keep the prior failed worktree record.
