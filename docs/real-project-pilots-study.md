@@ -1,5 +1,7 @@
 # Phase 11 study protocol and results
 
+The authentic four-arm results and limitations are recorded in the [Phase 11 evidence audit](audits/phase11-four-arm-audit.md). The [proposed follow-up study](real-project-pilots-follow-up.md) covers repeated trials and harder tasks. The planning snapshot below predates the authenticated calibration.
+
 ## Questions and hypotheses
 
 The primary outcome is a scoped, reproducible patch that passes independent checks without a regression or policy incident. The directional hypothesis is that one or more scaffolds improve matched verified success on complex tasks. The null hypothesis is no improvement, and overhead can be higher even when correctness improves. Continuity has its own question about recovering relevant facts and reducing repeated investigation.

@@ -316,6 +316,8 @@ def test_catalog_and_cli_are_model_free(capsys, monkeypatch):
     ("d", "memory", "invalid or unstable file format"),
     ("a", "replace", "Git metadata"),
     ("b", "hook", "Git metadata"),
+    ("a", "sandbox_placeholders", "Git metadata"),
+    ("d", "sandbox_placeholders", "Git metadata"),
     ("a", "candidate", "unstaged tracked"),
     ("d", "index-flag", "index contains unexpected flags"),
     ("b", "head", "HEAD is not"),
@@ -352,6 +354,12 @@ def test_final_inspection_blocks_dirty_original_checkout(pilot_state, arm, kind,
         hook = checkout / ".git/hooks/post-commit"
         hook.parent.mkdir(exist_ok=True)
         hook.write_bytes(b"# inert file")
+    elif kind == "sandbox_placeholders":
+        git_root = checkout / ".git"
+        for name in ("hooks", "info"):
+            (git_root / name).touch(mode=0o444, exist_ok=False)
+        for name in (".git", ".agents", ".aws", ".codex"):
+            (git_root / name).mkdir()
     elif kind == "index-flag":
         git.git(checkout, "update-index", "--assume-unchanged", "other.py")
     elif kind == "head":
