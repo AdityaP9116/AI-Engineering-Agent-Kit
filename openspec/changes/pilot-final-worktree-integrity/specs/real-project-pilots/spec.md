@@ -22,3 +22,17 @@ The pilot evaluator SHALL bind the verified import to a current content-addresse
 
 - **WHEN** independently verified pilot evidence has been retained and the trial checkout has been removed
 - **THEN** AEK SHALL verify the retained receipt and scoped artifacts without requiring the original checkout.
+
+### Requirement: Linux rehearsal process evidence
+
+The model-free rehearsal observer SHALL verify hierarchical emptiness using the same trusted, previously populated cgroup v2 directory. It SHALL leave process termination to the trusted supervisor. Rehearsal readiness SHALL still require the original protected metadata fingerprint.
+
+#### Scenario: A detached descendant survives the launcher
+
+- **WHEN** the launcher exits while a descendant remains in the dedicated scope
+- **THEN** the observer SHALL report the scope as populated and the rehearsal gate SHALL defer metadata inspection.
+
+#### Scenario: The observed scope retires or changes identity
+
+- **WHEN** the scope disappears, changes identity, or provides unreadable or malformed events
+- **THEN** the observer SHALL report the scope as unverified and the rehearsal gate SHALL defer metadata inspection.
