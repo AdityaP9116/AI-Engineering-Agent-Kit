@@ -27,3 +27,16 @@ AEK SHALL compare only matched arms and mark synthetic, pending, failed and inde
 #### Scenario: Arm has a missing resource observation
 - **WHEN** a paired comparison includes an unreported token count
 - **THEN** AEK SHALL leave its token delta unavailable and retain the correctness outcome.
+### Requirement: Offline measurement replay
+
+The evaluation tooling SHALL replay bounded redacted timing receipts independently of native execution, authorization and grading. It SHALL preserve unavailable data and distinguish measured interval coverage, estimated labels and unattributed time.
+
+#### Scenario: Tool and build intervals overlap
+
+- **WHEN** instrumented operations overlap within a measured phase
+- **THEN** replay SHALL retain operation count and elapsed sums and derive elapsed coverage from the union of the closed intervals.
+
+#### Scenario: Only a cumulative usage or incomplete retry record survives
+
+- **WHEN** a receipt omits a usage component or retry denominator
+- **THEN** replay SHALL preserve the missing value and report derived uncached input and retry frequency only when the required observations are present.
