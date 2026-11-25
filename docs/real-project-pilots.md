@@ -1,5 +1,7 @@
 # Real-project pilots
 
+Phase 11 is closed as an offline evaluation infrastructure milestone. The native dependency still gates authenticated pilots. [Closeout and retained evidence](audits/phase11-closeout.md)
+
 Phase 11 asks whether engineering scaffolding changes verified task outcomes with the native model held fixed. The local CLI prepares, approves and reviews trials. The operator runs the native host and the independent grader in separate approved environments. See the [study protocol and results](real-project-pilots-study.md) and [validation audit](audits/real-project-pilots-validation.md).
 
 ## Tasks and arms
