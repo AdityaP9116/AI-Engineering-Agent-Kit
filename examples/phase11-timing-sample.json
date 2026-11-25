@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "evidence": "synthetic",
+  "phases": {
+    "startup": {"start_ns": 0, "end_ns": 100000000},
+    "agent-turn": {"start_ns": 100000000, "end_ns": 1000000000},
+    "grading": {"start_ns": 10000, "end_ns": 50000}
+  },
+  "spans": [
+    {"phase": "startup", "kind": "transport", "basis": "measured", "start_ns": 10000000, "end_ns": 60000000},
+    {"phase": "agent-turn", "kind": "planning", "basis": "estimated", "start_ns": 100000000, "end_ns": 260000000},
+    {"phase": "agent-turn", "kind": "context", "basis": "measured", "start_ns": 120000000, "end_ns": 220000000},
+    {"phase": "agent-turn", "kind": "implementation", "basis": "measured", "start_ns": 260000000, "end_ns": 520000000},
+    {"phase": "agent-turn", "kind": "tool", "basis": "measured", "start_ns": 300000000, "end_ns": 420000000},
+    {"phase": "agent-turn", "kind": "tool", "basis": "measured", "start_ns": 400000000, "end_ns": 530000000},
+    {"phase": "agent-turn", "kind": "build", "basis": "measured", "start_ns": 500000000, "end_ns": 780000000},
+    {"phase": "agent-turn", "kind": "test", "basis": "measured", "start_ns": 650000000, "end_ns": 850000000},
+    {"phase": "agent-turn", "kind": "transport", "basis": "measured", "start_ns": 900000000, "end_ns": null},
+    {"phase": "grading", "kind": "subprocess", "basis": "measured", "start_ns": 15000, "end_ns": 45000}
+  ],
+  "tokens": {"input": 800, "cached_input": 600, "output": 50, "reasoning_output": 12, "total": 850},
+  "retries": {"attempts": 4, "retries": 1, "native_retry_notices": 2, "transport_reconnects": 1},
+  "resources": {
+    "scope": "dedicated-cgroup", "cpu_ns": 275000000, "peak_memory_bytes": 8000000,
+    "read_bytes": null, "write_bytes": null, "scratch_peak_bytes": 32768
+  },
+  "retrievals": [
+    {"kind": "source", "identity_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "start": 0, "end": 40},
+    {"kind": "source", "identity_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "start": 20, "end": 60},
+    {"kind": "source", "identity_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "start": 0, "end": 40}
+  ]
+}
