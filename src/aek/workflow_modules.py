@@ -235,6 +235,7 @@ def check_plan_binding(root, conn, task, *, replan=False):
             and any(row["module"] == "planning" for row in previous_contract.get("completed", []))
         ):
             require_current(root, conn, inputs(previous_contract))
+            check_plan_binding(root, conn, previous)
             return
     raise Error("Implementation requires current OpenSpec approval or a reviewed matching planning task")
 

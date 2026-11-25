@@ -4,7 +4,7 @@ import pytest
 
 from aek import installation, knowledge, workflow
 from aek import workflow_modules as modules
-from aek.core import Error, Store, settings
+from aek.core import Error, Store, put, required, settings
 
 
 def git(root, *args):
@@ -96,8 +96,6 @@ def test_read_only_workflow_preserves_scope_and_failed_criterion(project):
 
 
 def test_superseding_input_requires_fresh_contract(project):
-    from aek.core import put, required
-
     with Store(project).transaction() as conn:
         knowledge.knowledge(conn, "decision", {"kind": "knowledge", "title": "Title", "summary": "First"})
         new(conn, project, "planning", "planning", {"inputs": ["knowledge:decision"]})
@@ -105,3 +103,31 @@ def test_superseding_input_requires_fresh_contract(project):
         put(conn, "knowledge", "decision", before | {"summary": "New content"}, replace=True)
         with pytest.raises(Error, match="Artifact changed since selection"):
             prepare(conn, project, "planning")
+
+
+@pytest.mark.parametrize("change_spec", [False, True])
+def test_reviewed_plan_cannot_authorize_implementation_after_evidence_changes(project, change_spec):
+    folder = make_spec(project)
+    with Store(project).transaction() as conn:
+        workflow.approve_plan(conn, project, "example", "reviewer")
+        new(conn, project, "planning", "planning", {"planned_files": ["code.py"]}, change="example")
+        prepare(conn, project, "planning")
+        plan = knowledge.knowledge(conn, "plan-result", {"kind": "knowledge", "title": "Plan", "summary": "Reviewed"})
+        workflow.advance(conn, project, "planning", "submit", {"summary": "Ready", "outputs": ["knowledge:plan-result"]})
+        workflow.advance(conn, project, "planning", "verify", {"results": {"correct": {"passed": True, "evidence": "Plan"}}})
+        workflow.advance(conn, project, "planning", "review", {
+            "disposition": "accepted", "reviewer": "reviewer", "evidence": "Plan",
+        })
+        knowledge.handoff(conn, "planning-handoff", {
+            "task_id": "planning", "objective": "Reviewed plan", "next_action": "Implement plan",
+        })
+        workflow.advance(conn, project, "planning", "record", {"handoff": "planning-handoff", "summary": "Ready"})
+        new(conn, project, "implementation", "implementation", {
+            "files": ["code.py"], "inputs": ["workflow:planning"],
+        })
+        if change_spec:
+            (folder / "design.md").write_bytes(b"Modified design\n")
+        else:
+            put(conn, "knowledge", "plan-result", plan | {"status": "superseded"}, replace=True)
+        with pytest.raises(Error, match="changed since approval|superseded"):
+            prepare(conn, project, "implementation")
