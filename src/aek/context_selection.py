@@ -5,7 +5,7 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 from aek import context_artifacts as artifacts
-from aek import intelligence, knowledge, scientific
+from aek import intelligence, knowledge, scientific, workflow, workflow_modules
 from aek import intelligence_source as source
 from aek.core import MODES, Error, Store, get, identifier, now, put, records, redact, required
 from aek.memory import LocalMemory
@@ -107,29 +107,100 @@ def intelligence_args(args, budget, attempted):
     )
 
 
-def orientation(conn, cfg, args, limit, git_state):
+def _task_state(root, conn, task):
+    contract = task.get("contract") or {}
+    stage = task["stage"]
+    if stage == "COMPLETE":
+        return "historical"
+    if stage == "BLOCKED":
+        return "blocked"
+    if any((get(conn, "workflow", key) or {}).get("stage") != "COMPLETE"
+           for key in contract.get("dependencies", [])):
+        return "dependency-blocked"
+    if workflow.requires_formal_plan(task) and not task["change"]:
+        return "approval-required"
+    if task["change"] or (contract and workflow_modules.current(contract) == "implementation"):
+        try:
+            workflow_modules.check_plan_binding(root, conn, task)
+        except (Error, OSError):
+            return "approval-required"
+    return "in-progress" if stage in {"EXECUTE", "VERIFY", "REVIEW", "RECORD", "MODULE_COMPLETE"} else "ready"
+
+
+def _phase_link(task, phase):
+    contract = task.get("contract")
+    return task.get("research", {}).get("phase") == phase or (
+        contract and any(pin["ref"] == f"phase:{phase}" for pin in workflow_modules.inputs(contract))
+    )
+
+
+def _select_task(root, conn, project, args):
+    explicit = required(conn, "workflow", identifier(args.workflow)) if args.workflow else None
+    phase = required(conn, "phase", identifier(args.phase))["id"] if args.phase else None
+    if explicit:
+        if explicit.get("contract", {}).get("project", project) != project:
+            raise Error("Selected task belongs to a different project")
+        state = {"source": "explicit", "state": _task_state(root, conn, explicit)}
+        if phase:
+            state["phase_link"] = "recorded" if _phase_link(explicit, phase) else "unlinked"
+        return explicit, state
+    rows = [row for row in records(conn, "workflow")
+            if row.get("contract", {}).get("project", project) == project]
+    if phase:
+        matches = sorted((row for row in rows if _phase_link(row, phase)), key=lambda item: item["id"])
+        if len(matches) == 1:
+            return matches[0], {"source": "phase-link", "state": _task_state(root, conn, matches[0])}
+        return None, {"source": "phase", "state": "ambiguous" if matches else "unlinked",
+                      "candidates": [row["id"] for row in matches[:6]]}
+    ranked = {}
+    for row in rows:
+        ranked.setdefault(_task_state(root, conn, row), []).append(row)
+    for tier in ("in-progress", "ready"):
+        candidates = sorted(ranked.get(tier, []), key=lambda item: item["id"])
+        if len(candidates) == 1:
+            return candidates[0], {"source": "project", "state": tier}
+        if candidates:
+            return None, {"source": "project", "state": "multiple",
+                          "candidates": [row["id"] for row in candidates[:6]], "total": len(candidates)}
+    return None, {"source": "project", "state": "no-actionable-task",
+                  "counts": {state: len(rows) for state, rows in sorted(ranked.items())}}
+
+
+def orientation(root, conn, cfg, args, limit, git_state):
     base = knowledge.brief(cfg, conn, level=1)["snapshot"]
     project = cfg["project"]
     result = {"project": project["id"], "mode": project["mode"]}
-    selected = required(conn, "workflow", identifier(args.workflow)) if args.workflow else None
-    if selected is None:
-        active = [row for row in records(conn, "workflow") if row["stage"] not in {"COMPLETE"}]
-        selected = max(active, key=lambda row: (row["updated_at"], row["id"]), default=None)
+    selected, task_selection = _select_task(root, conn, project["id"], args)
     plan = get(conn, "plan", selected["change"]) if selected and selected.get("change") else None
     contract = selected.get("contract", {}) if selected else {}
     handoff = knowledge.latest_handoff(conn, selected["id"]) if selected and args.level >= 1 else None
+    state = task_selection["state"]
+    guidance = {
+        "approval-required": "Review the missing or stale approval before advancing the task.",
+        "dependency-blocked": "Inspect incomplete prerequisites before advancing the task.",
+        "blocked": "Inspect the recorded blocker before resuming.",
+        "historical": "Inspect the recorded outputs and verification.",
+        "multiple": "Select the intended task with --workflow.",
+        "ambiguous": "Select a task explicitly or inspect the phase alone.",
+        "unlinked": "Inspect the selected phase independently of workflow state.",
+        "no-actionable-task": "Use workflow list to inspect waiting and completed work.",
+    }.get(state, "Inspect the task contract and approvals before the next transition.")
     omitted = []
     for name, value in (
-        ("revision", git_state.get("revision")), ("branch", git_state.get("branch")),
+        ("phase", args.phase), ("task_selection", task_selection),
         ("workflow", {key: selected[key] for key in ("id", "stage")} if selected else None),
+        ("research_guidance", scientific.current_guidance(cfg, required(conn, "phase", args.phase))
+         if args.phase else None),
+        ("revision", git_state.get("revision")), ("branch", git_state.get("branch")),
         ("task", selected["objective"][:240] if selected else None),
         ("criteria", [value[:100] for value in selected["criteria"][:3]] if selected else None),
         ("file_scope", contract.get("files")), ("task_constraints", contract.get("constraints")),
         ("non_goals", contract.get("non_goals")), ("deliverables", contract.get("deliverables")),
-        ("approved_plan", plan["id"] if plan else None),
+        ("next_action", guidance),
+        ("approved_plan", plan["id"] if plan and state in {"ready", "in-progress"} else None),
         ("dependencies", contract.get("dependencies")),
         ("handoff", {"id": handoff["id"], "next_action": handoff["next_action"]} if handoff else None),
-        ("constraints", base.get("constraints")), ("snapshot", base),
+        ("constraints", base.get("constraints")), ("snapshot", base), ("checkout", str(root)),
     ):
         if value is None:
             continue
@@ -156,21 +227,27 @@ def local_candidates(root, cfg, conn, args, budget):
         }
     hits, details = [], {}
     if args.backend in {None, "knowledge"}:
-        brief = knowledge.brief(cfg, conn, args.query, budget=budget, task=args.workflow)
+        brief = knowledge.brief(cfg, conn, args.query, budget=budget, task=args.workflow,
+                                include_unmatched_handoff=args.intent != "history")
         rows = brief["records"]
         if args.intent == "handoff":
             rows = [row for row in rows if row["kind"] == "handoff"]
         hits.extend(("knowledge", row) for row in rows[:limit])
         details["truncated"] = brief["omitted_count"] > 0 or len(rows) > limit
         details["potential_conflicts"] = brief["potential_conflicts"]
+        details["local_knowledge"] = ("matched" if rows else "budget-limited" if brief["omitted_count"] else
+                                      "historical-only" if brief["historical_matches"] else "no-local-match")
+        if not rows:
+            details["fallback"] = "Inspect a known local artifact or select a separately authorized Notion read."
     if args.backend == "memory" or (not hits and args.intent in {"history", "handoff"} and not args.backend):
         try:
             episodes = LocalMemory(root, cfg, conn).ranked(args.query, task=args.workflow, limit=limit)
         except (Error, OSError) as exc:
             details["memory_fallback"] = intelligence._failure_reason("Local memory", exc)
             if args.backend == "memory":
-                return local_candidates(root, cfg, conn, SimpleNamespace(**(vars(args) | {"backend": "knowledge"})),
-                                        budget)[0], details
+                fallback = SimpleNamespace(**(vars(args) | {"backend": "knowledge"}))
+                rows, reason = local_candidates(root, cfg, conn, fallback, budget)
+                return rows, reason | details | {"fallback_backend": "knowledge"}
         else:
             hits.extend(("memory", row) for _, row in episodes)
     return hits, details

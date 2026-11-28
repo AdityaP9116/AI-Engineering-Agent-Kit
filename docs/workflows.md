@@ -22,6 +22,10 @@ Failed verification reopens diagnosis. Repeating the same hypothesis requires ne
 
 ## Standalone modules and recipes
 
+For existing work, start with `aek context retrieve --level 0` to inspect the project and candidate tasks without recording a receipt. Select the intended task if several qualify. Use `aek workflow context TASK --resume` for its contract, evidence and approval checks. For a focused scientific read, pass `--phase PHASE` and add `--workflow TASK` only when you intend to inspect both records. Add `--receipt KEY` for bounded persistence and expansion when needed.
+
+Complexity 3 alone does not require an implementation specification for explicit research, planning or verification modules at risk 1–2 when no formal change is linked. Risk 3, explicit formal changes and the existing major-work rules for implementation, experimentation and legacy workflows keep their approval requirements. An operator must still follow project policy and the permissions for each external action.
+
 Use `aek workflow catalog` for the twelve contracts and reusable recipe sequences. A plain `workflow start` still uses the original lifecycle. Choose one `--module` or `--recipe` to use the modular path.
 
 ~~~sh

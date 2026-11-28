@@ -15,6 +15,8 @@ Objective, acceptance criteria, risk and any approved OpenSpec change.
 
 ## Procedure
 
+Start existing work with `aek context retrieve --level 0` without a receipt. If several tasks are eligible, select the intended ID and inspect it with `aek workflow context TASK --resume`. For substantial retrieval, supply the exact `--workflow` and add a named `--receipt` when you need bounded expansion and accounting. Use `aek config explain --compare-user-defaults` to diagnose preference overrides. Status, learning and small source questions can stay read-only without creating a task.
+
 Identify the requested activity and stopping point. Use `aek workflow catalog` to select one module or recipe, then `aek workflow context TASK` to find its scoped contract and relevant skill guidance. Research, planning and review requests end at their reviewed artifact. For example, research without implementation starts with `aek workflow start TASK --module research --objective OBJECTIVE --criterion CRITERION`.
 
 Use `aek workflow step` to understand, diagnose, plan, submit or execute, verify, review and record. Submit evidence for non-implementation modules. Reuse the applicable reviewed plan or approved OpenSpec change before implementation. Use Superpowers procedures inside that plan when available and authorized. Continue a composed recipe explicitly with `next`.

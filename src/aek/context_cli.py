@@ -173,7 +173,7 @@ def retrieve(root, cfg, args):
             if args.intent not in {"project", "history", "handoff", "documentation", "failure", "science"}:
                 raise
             current = {}
-        orient, omitted_orientation = selection.orientation(conn, cfg, args, caps["orientation"], current)
+        orient, omitted_orientation = selection.orientation(root, conn, cfg, args, caps["orientation"], current)
     orient_key = selection.digest(["orientation", orient])
     if tracked and orient_key in tracked["items"]:
         orient = {}

@@ -53,3 +53,15 @@ AEK SHALL present representative project templates through its existing profiles
 #### Scenario: A user inspects registered project work
 - **WHEN** the user requests task status for a registered checkout
 - **THEN** AEK SHALL verify checkout identity before returning bounded local task summaries and integration readiness without starting optional tools.
+
+### Requirement: Scoped task orientation and documentary planning
+
+AEK SHALL distinguish explicit workflow selection, recorded research relationships and eligible current work. Inspecting context SHALL preserve the existing workflow and authorization state.
+
+#### Scenario: A historical research phase is selected
+- **WHEN** an operator retrieves evidence for an explicitly selected phase
+- **THEN** AEK SHALL avoid presenting unrelated current or future work as that phase's workflow.
+
+#### Scenario: Complex documentary research has low declared risk
+- **WHEN** a local research, planning or verification module has no linked formal change and has declared risk below three
+- **THEN** AEK SHALL permit a local plan without expanding the task's execution permissions or changing the existing major implementation gate.

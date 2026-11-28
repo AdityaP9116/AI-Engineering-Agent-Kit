@@ -67,6 +67,44 @@ def test_backend_mismatch_cannot_start_notion(checkout, capsys, monkeypatch):
     assert "authorization unavailable" in result["route"]["reason"]
 
 
+def test_scientific_orientation_does_not_select_unrelated_future_task(checkout, capsys):
+    from aek import research, workflow, workflow_modules
+
+    cfg = settings(checkout)
+    with Store(checkout).transaction() as conn:
+        phase = research.new_phase(conn, "baseline", {"objective": "Review kernel", "questions": ["Which path?"]})
+        research.add_item(conn, phase["id"], "source", "kernel", {
+            "title": "Kernel", "reference": "git:kernel.py", "method": "Review", "limitations": "Fixture",
+        })
+        historical = workflow.create(conn, "past-review", "Kernel review", ["Evidence"], {})
+        put(conn, "workflow", historical["id"], historical | {"stage": "COMPLETE", "research": {"phase": "baseline"}},
+            replace=True)
+        workflow.create(conn, "active", "Active research", ["Evidence"], {})
+        workflow.create(conn, "unfinished", "Unfinished prerequisite", ["Evidence"], {})
+        contract = workflow_modules.create_contract(
+            checkout, conn, cfg["project"]["id"], "research", None, {"dependencies": ["unfinished"]},
+        )
+        workflow.create(conn, "future", "Newly registered future work", ["Evidence"], {}, contract=contract)
+    phase_read = call(checkout, capsys, "retrieve", "kernel", "--phase", "baseline", "--budget", "1200")
+    assert phase_read["orientation"]["workflow"]["id"] == "past-review"
+    assert phase_read["orientation"]["phase"] == "baseline"
+    implicit = call(checkout, capsys, "retrieve", "--level", "0", "--budget", "1200")["orientation"]
+    assert "workflow" not in implicit and implicit["task_selection"]["state"] == "multiple"
+    assert implicit["task_selection"]["candidates"] == ["active", "unfinished"]
+    explicit = call(checkout, capsys, "retrieve", "--workflow", "future", "--level", "0",
+                    "--budget", "1200")["orientation"]
+    assert explicit["task_selection"]["state"] == "dependency-blocked"
+    assert explicit["snapshot"]["project"] == cfg["project"]["id"]
+
+
+def test_missing_local_charter_has_explicit_fallback_without_remote_access(checkout, capsys, monkeypatch):
+    monkeypatch.setattr(intelligence, "_notion", lambda *_: pytest.fail("Unexpected remote lookup"))
+    result = call(checkout, capsys, "retrieve", "research charter", "--intent", "history", "--backend", "knowledge")
+    assert result["route"]["local_knowledge"] == "no-local-match"
+    assert "Notion" in result["route"]["fallback"]
+    assert result["items"] == []
+
+
 def test_graph_fallback_once_and_explicit_override(checkout, capsys, monkeypatch):
     attempts = []
 

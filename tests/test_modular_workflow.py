@@ -36,6 +36,63 @@ def prepare(conn, root, key):
     return workflow.advance(conn, root, key, "plan", {"steps": ["Check fixture"]})
 
 
+@pytest.mark.parametrize("module", ["research", "planning", "verification"])
+def test_complexity_alone_does_not_require_implementation_spec_for_read_only_module(project, module):
+    with Store(project).transaction() as conn:
+        contract = modules.create_contract(project, conn, settings(project)["project"]["id"], module, None, {})
+        workflow.create(conn, "documentary", "Review documentary evidence", ["Evidence"], {"complexity": 3},
+                        contract=contract)
+        assert prepare(conn, project, "documentary")["stage"] == "EXECUTE"
+        with pytest.raises(Error, match="Use execute for scoped implementation"):
+            workflow.advance(conn, project, "documentary", "execute", {})
+        workflow.create(conn, "high-risk", "High-consequence review", ["Evidence"], {"risk": 3},
+                        contract=contract)
+        with pytest.raises(Error, match="approved OpenSpec"):
+            prepare(conn, project, "high-risk")
+
+
+def test_research_guidance_tracks_approval_without_rewriting_the_original_note(project):
+    from aek import research, scientific
+
+    cfg = settings(project)
+    with Store(project).transaction() as conn:
+        phase = research.new_phase(conn, "documentary", {
+            "objective": "Review evidence", "questions": ["What is supported?"],
+            "next_action": "Review and approve the plan",
+        })
+        plan = {"motivation": "Review evidence", "scope": "Local files",
+                "stopping_condition": "Reviewed findings", "reviewed_by": "fixture"}
+        preview = scientific.plan(conn, cfg, phase, plan, None)
+        assert scientific.current_guidance(cfg, phase)["plan_approval"] == "not-recorded"
+        scientific.plan(conn, cfg, phase, plan, preview["digest"])
+        saved = required(conn, "phase", "documentary")
+        view = scientific.guidance_view(cfg, saved)
+        assert view["recorded_next_action"] == phase["next_action"]
+        assert view["next_action"] != phase["next_action"]
+        assert view["current_guidance"]["plan_approval"] == "approved"
+        stale = saved | {"research_plan": saved["research_plan"] | {"scope": "changed"}}
+        assert scientific.current_guidance(cfg, stale)["plan_approval"] == "stale"
+
+
+def test_documentary_classification_preserves_explicit_and_consequential_gates(project):
+    folder = make_spec(project)
+    with Store(project).transaction() as conn:
+        project_id = settings(project)["project"]["id"]
+        for key, module, files in (("build", "implementation", ["code.py"]), ("experiment", "experimentation", [])):
+            contract = modules.create_contract(project, conn, project_id, module, None, {"files": files})
+            workflow.create(conn, key, "Consequential task", ["Evidence"], {"complexity": 3}, "example",
+                            contract=contract)
+            with pytest.raises(Error, match="Unknown plan record"):
+                prepare(conn, project, key)
+        workflow.approve_plan(conn, project, "example", "fixture")
+        contract = modules.create_contract(project, conn, project_id, "research", None, {})
+        workflow.create(conn, "required", "Research with a formal requirement", ["Evidence"], {"complexity": 3},
+                        "example", contract=contract)
+        (folder / "design.md").write_bytes(b"Changed after owner approval\n")
+        with pytest.raises(Error, match="changed since approval"):
+            prepare(conn, project, "required")
+
+
 def make_spec(root):
     folder = root / "openspec/changes/example"
     (folder / "specs/example").mkdir(parents=True)

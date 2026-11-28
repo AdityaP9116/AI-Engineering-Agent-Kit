@@ -76,6 +76,38 @@ def connected_sources(conn, phase):
     return {row["id"]: row for row in research.phase_items(conn, phase) if row["kind"] == "source"}
 
 
+def current_guidance(cfg, phase):
+    plan = phase.get("research_plan")
+    approval = "not-recorded"
+    if plan:
+        observed = digest({key: value for key, value in plan.items() if key not in {"digest", "approved_at"}})
+        binding = (plan.get("project"), plan.get("phase"), plan.get("objective"))
+        approval = "approved" if plan.get("approved_at") and plan.get("digest") == observed and binding == (
+            cfg["project"]["id"], phase["id"], phase["objective"],
+        ) else "stale"
+    stage = phase["stage"]
+    if stage == "COMPLETE":
+        action = "Inspect the completed synthesis or start a linked phase for new work."
+    elif approval == "stale":
+        action = "Review the changed research plan and approve a fresh scoped preview."
+    elif approval == "not-recorded":
+        action = "Review a scoped research plan before using operations that require plan approval."
+    else:
+        action = {
+            "DISCOVERY": "Gather evidence within the approved research scope.",
+            "ANALYSIS": "Assess sources and record evidence-backed findings.",
+            "EXPERIMENTS": "Review experiment requirements and obtain applicable execution approval.",
+            "SYNTHESIS": "Review freshness and limitations, then record the synthesis.",
+        }[stage]
+    return {"plan_approval": approval, "next_action": action}
+
+
+def guidance_view(cfg, phase):
+    guidance = current_guidance(cfg, phase)
+    return {"recorded_next_action": phase["next_action"], "next_action": guidance["next_action"],
+            "current_guidance": guidance}
+
+
 def search(root, cfg, conn, phase, args, selected, *, current_only=False):
     query = scholarly.text(args.query, "research query", 240)
     requested = min(8, selected["expansions"]) if args.limit is None else args.limit
@@ -318,7 +350,7 @@ def run(root, cfg, args, data):
         if action == "implement":
             return implement(root, cfg, conn, phase, args.key, data, token)
         if action == "synthesize":
-            return synthesize(root, conn, phase)
+            return synthesize(root, conn, phase) | guidance_view(cfg, phase)
         requested = min(5, selected["sources"]) if args.limit is None else args.limit
         limit = 1 if args.doi else scholarly.integer(requested, 1, selected["sources"], "Discovery result limit")
         request = scholarly.preview(cfg["project"]["id"], phase_id, phase.get("research_plan", {}).get("digest"),

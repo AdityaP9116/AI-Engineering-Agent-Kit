@@ -55,6 +55,9 @@ The demo uses a temporary directory and a simulated kernel task. The default eva
 
 ## Configuration and guides
 
+- [Developer architecture and codebase reading path](docs/developer-architecture.md)
+- [Post-release roadmap and Phase A evidence](docs/post-release-roadmap.md)
+
 - [Installation, Windows and WSL setup, and conflict recovery](docs/installation.md)
 - [Engineering knowledge, artifact retrieval and session continuity](docs/knowledge-continuity.md)
 - [Central configuration, project registration, and safe upgrades](docs/central-management.md)

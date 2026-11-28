@@ -60,6 +60,9 @@ def test_defaults_are_opt_in_management_and_snapshotted(home, tmp_path, capsys):
     assert config.read_bytes() == before
     explanation = cli(previous, capsys, "config", "explain")["effective"]
     assert explanation["mode"] == {"value": "balanced", "source": "project"}
+    comparison = cli(previous, capsys, "config", "explain", "--compare-user-defaults")
+    assert comparison["effective"]["mode"] == {"value": "balanced", "source": "project"}
+    assert comparison["overridden_user_defaults"]["mode"] == "economy"
     assert explanation["providers"]["value"] == ["codex", "claude"]
     assert explanation["focused"]["source"] == "mode-default"
     assert explanation["notion_mcp"] == {"value": False, "source": "project"}
