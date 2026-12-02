@@ -124,14 +124,34 @@ def _task_state(root, conn, task):
             workflow_modules.check_plan_binding(root, conn, task)
         except (Error, OSError):
             return "approval-required"
+    if contract:
+        pins = workflow_modules.inputs(contract)
+        if stage in {"VERIFY", "REVIEW", "RECORD"}:
+            submission = contract.get("submission")
+            if not submission or not submission.get("outputs"):
+                return "evidence-stale"
+            pins = pins + submission["outputs"]
+        try:
+            workflow_modules.require_current(root, conn, pins)
+        except Error:
+            return "evidence-stale"
+        except OSError:
+            return "evidence-unavailable"
     return "in-progress" if stage in {"EXECUTE", "VERIFY", "REVIEW", "RECORD", "MODULE_COMPLETE"} else "ready"
 
 
 def _phase_link(task, phase):
-    contract = task.get("contract")
-    return task.get("research", {}).get("phase") == phase or (
-        contract and any(pin["ref"] == f"phase:{phase}" for pin in workflow_modules.inputs(contract))
-    )
+    contract = task.get("contract") or {}
+    reference = f"phase:{phase}"
+    if any(pin["ref"] == reference for row in contract.get("completed", [])
+           if row["module"] in {"research", "experimentation"} for pin in row["outputs"]):
+        return "produced"
+    research = task.get("research", {})
+    if research.get("phase") == phase:
+        return "experiment-handoff" if research.get("experiment") else "recorded"
+    if any(pin["ref"] == reference for pin in contract.get("inputs", [])):
+        return "consumes"
+    return "unlinked"
 
 
 def _select_task(root, conn, project, args):
@@ -142,16 +162,23 @@ def _select_task(root, conn, project, args):
             raise Error("Selected task belongs to a different project")
         state = {"source": "explicit", "state": _task_state(root, conn, explicit)}
         if phase:
-            state["phase_link"] = "recorded" if _phase_link(explicit, phase) else "unlinked"
+            state["phase_link"] = _phase_link(explicit, phase)
         return explicit, state
     rows = [row for row in records(conn, "workflow")
             if row.get("contract", {}).get("project", project) == project]
     if phase:
-        matches = sorted((row for row in rows if _phase_link(row, phase)), key=lambda item: item["id"])
+        linked = [(row, _phase_link(row, phase)) for row in sorted(rows, key=lambda item: item["id"])]
+        matches = [(row, link) for row, link in linked if link == "produced"]
+        matches = matches or [(row, link) for row, link in linked if link == "recorded"]
         if len(matches) == 1:
-            return matches[0], {"source": "phase-link", "state": _task_state(root, conn, matches[0])}
-        return None, {"source": "phase", "state": "ambiguous" if matches else "unlinked",
-                      "candidates": [row["id"] for row in matches[:6]]}
+            row, link = matches[0]
+            return row, {"source": "phase-link", "state": _task_state(root, conn, row), "phase_link": link}
+        if matches:
+            return None, {"source": "phase", "state": "ambiguous",
+                          "candidates": [row["id"] for row, _ in matches[:6]]}
+        related = [row["id"] for row, link in linked if link != "unlinked"]
+        return None, {"source": "phase", "state": "related-only" if related else "unlinked",
+                      "candidates": related[:6]}
     ranked = {}
     for row in rows:
         ranked.setdefault(_task_state(root, conn, row), []).append(row)
@@ -178,10 +205,13 @@ def orientation(root, conn, cfg, args, limit, git_state):
     guidance = {
         "approval-required": "Review the missing or stale approval before advancing the task.",
         "dependency-blocked": "Inspect incomplete prerequisites before advancing the task.",
+        "evidence-stale": "Review missing or changed task evidence before advancing.",
+        "evidence-unavailable": "Resolve local evidence access before advancing.",
         "blocked": "Inspect the recorded blocker before resuming.",
         "historical": "Inspect the recorded outputs and verification.",
         "multiple": "Select the intended task with --workflow.",
         "ambiguous": "Select a task explicitly or inspect the phase alone.",
+        "related-only": "Inspect the phase or select a related task explicitly with --workflow.",
         "unlinked": "Inspect the selected phase independently of workflow state.",
         "no-actionable-task": "Use workflow list to inspect waiting and completed work.",
     }.get(state, "Inspect the task contract and approvals before the next transition.")

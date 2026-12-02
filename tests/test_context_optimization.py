@@ -105,6 +105,62 @@ def test_missing_local_charter_has_explicit_fallback_without_remote_access(check
     assert result["items"] == []
 
 
+def test_phase_orientation_distinguishes_a_consumer_from_the_producer(checkout, capsys):
+    from aek import research, workflow, workflow_modules
+
+    project = settings(checkout)["project"]["id"]
+    with Store(checkout).transaction() as conn:
+        research.new_phase(conn, "study", {"objective": "Review kernel", "questions": ["Which path?"]})
+        pin = {"ref": "phase:study"}
+        for task, module in (("producer", "research"), ("consumer", "planning")):
+            contract = workflow_modules.create_contract(checkout, conn, project, module, None, {})
+            if task == "producer":
+                contract["completed"] = [{"module": module, "outputs": [pin]}]
+            else:
+                contract["inputs"] = [pin]
+            row = workflow.create(conn, task, "Review kernel", ["Evidence"], {}, contract=contract)
+            put(conn, "workflow", task, row | {"stage": "COMPLETE"}, replace=True)
+    args = ("retrieve", "kernel", "--phase", "study", "--budget", "1200")
+    orientation = call(checkout, capsys, *args)["orientation"]
+    assert orientation["workflow"]["id"] == "producer"
+    assert orientation["task_selection"]["phase_link"] == "produced"
+    explicit = call(checkout, capsys, *args, "--workflow", "consumer")["orientation"]
+    assert explicit["task_selection"]["phase_link"] == "consumes"
+    with Store(checkout).transaction() as conn:
+        producer = get(conn, "workflow", "producer")
+        producer["contract"]["completed"] = []
+        put(conn, "workflow", "producer", producer, replace=True)
+    consumer_only = call(checkout, capsys, *args)["orientation"]
+    assert "workflow" not in consumer_only
+    assert consumer_only["task_selection"]["state"] == "related-only"
+
+
+@pytest.mark.parametrize("submitted", [False, True])
+def test_orientation_marks_changed_artifact_evidence(checkout, capsys, submitted):
+    from aek import workflow, workflow_modules
+
+    project = settings(checkout)["project"]["id"]
+    with Store(checkout).transaction() as conn:
+        artifact = knowledge.knowledge(conn, "report", {
+            "kind": "knowledge", "title": "Report", "summary": "Original evidence",
+        })
+        contract = workflow_modules.create_contract(
+            checkout, conn, project, "verification", None,
+            {} if submitted else {"inputs": ["knowledge:report"]},
+        )
+        row = workflow.create(conn, "review", "Review kernel", ["Evidence"], {}, contract=contract)
+        if submitted:
+            contract["submission"] = {"outputs": [workflow_modules.artifact(checkout, conn, "knowledge:report")]}
+            put(conn, "workflow", "review", row | {"stage": "VERIFY", "contract": contract}, replace=True)
+        put(conn, "knowledge", "report", artifact | {"summary": "Revised evidence"}, replace=True)
+    args = ("retrieve", "--level", "0", "--budget", "1200")
+    explicit = call(checkout, capsys, *args, "--workflow", "review")["orientation"]
+    assert explicit["task_selection"]["state"] == "evidence-stale"
+    implicit = call(checkout, capsys, *args)["orientation"]
+    assert "workflow" not in implicit
+    assert implicit["task_selection"]["counts"] == {"evidence-stale": 1}
+
+
 def test_graph_fallback_once_and_explicit_override(checkout, capsys, monkeypatch):
     attempts = []
 
