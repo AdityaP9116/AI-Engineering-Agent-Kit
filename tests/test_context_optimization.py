@@ -67,6 +67,100 @@ def test_backend_mismatch_cannot_start_notion(checkout, capsys, monkeypatch):
     assert "authorization unavailable" in result["route"]["reason"]
 
 
+def test_scientific_orientation_does_not_select_unrelated_future_task(checkout, capsys):
+    from aek import research, workflow, workflow_modules
+
+    cfg = settings(checkout)
+    with Store(checkout).transaction() as conn:
+        phase = research.new_phase(conn, "baseline", {"objective": "Review kernel", "questions": ["Which path?"]})
+        research.add_item(conn, phase["id"], "source", "kernel", {
+            "title": "Kernel", "reference": "git:kernel.py", "method": "Review", "limitations": "Fixture",
+        })
+        historical = workflow.create(conn, "past-review", "Kernel review", ["Evidence"], {})
+        put(conn, "workflow", historical["id"], historical | {"stage": "COMPLETE", "research": {"phase": "baseline"}},
+            replace=True)
+        workflow.create(conn, "active", "Active research", ["Evidence"], {})
+        workflow.create(conn, "unfinished", "Unfinished prerequisite", ["Evidence"], {})
+        contract = workflow_modules.create_contract(
+            checkout, conn, cfg["project"]["id"], "research", None, {"dependencies": ["unfinished"]},
+        )
+        workflow.create(conn, "future", "Newly registered future work", ["Evidence"], {}, contract=contract)
+    phase_read = call(checkout, capsys, "retrieve", "kernel", "--phase", "baseline", "--budget", "1200")
+    assert phase_read["orientation"]["workflow"]["id"] == "past-review"
+    assert phase_read["orientation"]["phase"] == "baseline"
+    implicit = call(checkout, capsys, "retrieve", "--level", "0", "--budget", "1200")["orientation"]
+    assert "workflow" not in implicit and implicit["task_selection"]["state"] == "multiple"
+    assert implicit["task_selection"]["candidates"] == ["active", "unfinished"]
+    explicit = call(checkout, capsys, "retrieve", "--workflow", "future", "--level", "0",
+                    "--budget", "1200")["orientation"]
+    assert explicit["task_selection"]["state"] == "dependency-blocked"
+    assert explicit["snapshot"]["project"] == cfg["project"]["id"]
+
+
+def test_missing_local_charter_has_explicit_fallback_without_remote_access(checkout, capsys, monkeypatch):
+    monkeypatch.setattr(intelligence, "_notion", lambda *_: pytest.fail("Unexpected remote lookup"))
+    result = call(checkout, capsys, "retrieve", "research charter", "--intent", "history", "--backend", "knowledge")
+    assert result["route"]["local_knowledge"] == "no-local-match"
+    assert "Notion" in result["route"]["fallback"]
+    assert result["items"] == []
+
+
+def test_phase_orientation_distinguishes_a_consumer_from_the_producer(checkout, capsys):
+    from aek import research, workflow, workflow_modules
+
+    project = settings(checkout)["project"]["id"]
+    with Store(checkout).transaction() as conn:
+        research.new_phase(conn, "study", {"objective": "Review kernel", "questions": ["Which path?"]})
+        pin = {"ref": "phase:study"}
+        for task, module in (("producer", "research"), ("consumer", "planning")):
+            contract = workflow_modules.create_contract(checkout, conn, project, module, None, {})
+            if task == "producer":
+                contract["completed"] = [{"module": module, "outputs": [pin]}]
+            else:
+                contract["inputs"] = [pin]
+            row = workflow.create(conn, task, "Review kernel", ["Evidence"], {}, contract=contract)
+            put(conn, "workflow", task, row | {"stage": "COMPLETE"}, replace=True)
+    args = ("retrieve", "kernel", "--phase", "study", "--budget", "1200")
+    orientation = call(checkout, capsys, *args)["orientation"]
+    assert orientation["workflow"]["id"] == "producer"
+    assert orientation["task_selection"]["phase_link"] == "produced"
+    explicit = call(checkout, capsys, *args, "--workflow", "consumer")["orientation"]
+    assert explicit["task_selection"]["phase_link"] == "consumes"
+    with Store(checkout).transaction() as conn:
+        producer = get(conn, "workflow", "producer")
+        producer["contract"]["completed"] = []
+        put(conn, "workflow", "producer", producer, replace=True)
+    consumer_only = call(checkout, capsys, *args)["orientation"]
+    assert "workflow" not in consumer_only
+    assert consumer_only["task_selection"]["state"] == "related-only"
+
+
+@pytest.mark.parametrize("submitted", [False, True])
+def test_orientation_marks_changed_artifact_evidence(checkout, capsys, submitted):
+    from aek import workflow, workflow_modules
+
+    project = settings(checkout)["project"]["id"]
+    with Store(checkout).transaction() as conn:
+        artifact = knowledge.knowledge(conn, "report", {
+            "kind": "knowledge", "title": "Report", "summary": "Original evidence",
+        })
+        contract = workflow_modules.create_contract(
+            checkout, conn, project, "verification", None,
+            {} if submitted else {"inputs": ["knowledge:report"]},
+        )
+        row = workflow.create(conn, "review", "Review kernel", ["Evidence"], {}, contract=contract)
+        if submitted:
+            contract["submission"] = {"outputs": [workflow_modules.artifact(checkout, conn, "knowledge:report")]}
+            put(conn, "workflow", "review", row | {"stage": "VERIFY", "contract": contract}, replace=True)
+        put(conn, "knowledge", "report", artifact | {"summary": "Revised evidence"}, replace=True)
+    args = ("retrieve", "--level", "0", "--budget", "1200")
+    explicit = call(checkout, capsys, *args, "--workflow", "review")["orientation"]
+    assert explicit["task_selection"]["state"] == "evidence-stale"
+    implicit = call(checkout, capsys, *args)["orientation"]
+    assert "workflow" not in implicit
+    assert implicit["task_selection"]["counts"] == {"evidence-stale": 1}
+
+
 def test_graph_fallback_once_and_explicit_override(checkout, capsys, monkeypatch):
     attempts = []
 

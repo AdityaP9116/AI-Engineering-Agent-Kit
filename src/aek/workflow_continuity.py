@@ -59,6 +59,10 @@ def capture(root, project, task):
 def _approval(root, conn, task):
     contract = task["contract"]
     if not task["change"] and modules.current(contract) != "implementation":
+        from aek.workflow import requires_formal_plan
+
+        if requires_formal_plan(task):
+            return {"state": "review-required", "reason": "This task requires an approved OpenSpec change"}
         return {"state": "not-required"}
     try:
         applicable = modules.check_plan_binding(root, conn, task)

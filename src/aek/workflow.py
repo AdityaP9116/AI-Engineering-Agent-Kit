@@ -118,6 +118,14 @@ def _same_hypothesis(first: str, second: str) -> bool:
     return " ".join(first.casefold().split()) == " ".join(second.casefold().split())
 
 
+def requires_formal_plan(task):
+    contract = task.get("contract")
+    documentary = contract and modular.current(contract) in {"research", "planning", "verification"}
+    return bool(task["change"] or (
+        task["workflow"] == "major" and (not documentary or task["task"]["risk"] == 3)
+    ))
+
+
 def _plan(conn, root, task, evidence):
     change = task["change"]
     if change:
@@ -126,8 +134,8 @@ def _plan(conn, root, task, evidence):
             raise Error("OpenSpec artifacts changed since approval")
         payload = {"change": change, "fingerprint": approved["fingerprint"]}
     else:
-        if task["workflow"] == "major":
-            raise Error("Major tasks require an approved OpenSpec change")
+        if requires_formal_plan(task):
+            raise Error("This task requires an approved OpenSpec change")
         payload = {"steps": strings(evidence.get("steps"), "Implementation steps")}
         if not payload["steps"]:
             raise Error("Supply at least one implementation step")

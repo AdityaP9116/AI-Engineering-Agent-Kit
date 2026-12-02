@@ -26,6 +26,8 @@ Installing or replacing the executable leaves existing adapters until you approv
 
 ## Set user defaults
 
+From a project, `aek config explain --compare-user-defaults` shows effective runtime settings and central defaults masked by an explicit project setting or CLI override. Review actual task preferences separately using `aek workflow context TASK`. User defaults apply when initializing new projects, so changing them does not rewrite saved project settings.
+
 Windows uses `%LOCALAPPDATA%\AEK`. Linux and WSL use `$XDG_STATE_HOME/aek`, with `~/.local/state/aek` as the fallback. The directory contains `config.toml` and, after the first approved write, `registry.sqlite3`. `AEK_HOME` can select an absolute local directory outside Git checkouts and AEK projects. Linked and reparse-point components are refused. WSL requires native Linux storage for the management home and its registered projects.
 
 ```console

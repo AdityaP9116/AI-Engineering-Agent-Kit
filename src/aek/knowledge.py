@@ -142,7 +142,7 @@ def latest_handoff(conn, task=None):
 
 def brief(
     cfg: dict, conn, query: str = "", *, related: tuple = (),
-    budget: int | None = None, level: int = 2, task=None,
+    budget: int | None = None, level: int = 2, task=None, include_unmatched_handoff=True,
 ) -> dict:
     mode = MODES[cfg["project"]["mode"]]
     scope = "snapshot" if level == 1 else "focused"
@@ -151,10 +151,12 @@ def brief(
     target = budget if budget is not None else cfg.get("context", {}).get(scope, mode[scope])
     base = get(conn, "snapshot", "current")
     if base is None:
-        base = {"project": cfg["project"]["name"], "state": "No snapshot recorded"}
+        base = {"project": cfg["project"]["id"], "display_name": cfg["project"]["name"],
+                "state": "No snapshot recorded"}
     selected = []
     omitted = []
     conflicts = {}
+    historical = 0
     if level == 2:
         handoff = latest_handoff(conn, task)
         words = set(WORDS.findall(query.casefold()))
@@ -162,12 +164,15 @@ def brief(
         scored = []
         for project, candidates in projects:
             for row in candidates:
-                if row.get("status") in {"rejected", "superseded"}:
-                    continue
                 title = set(WORDS.findall(row["title"].casefold()))
                 summary = set(WORDS.findall(row["summary"].casefold()))
-                score = 3 * len(title & words) + len(summary & words)
-                if not score and words and not row.get("critical") and row["kind"] != "handoff":
+                topic = set(WORDS.findall((row.get("topic") or row["id"]).casefold()))
+                score = 3 * len(title & words) + len(summary & words) + len(topic & words)
+                if row.get("status") in {"rejected", "superseded"}:
+                    historical += bool(score)
+                    continue
+                handoff_default = row["kind"] == "handoff" and include_unmatched_handoff
+                if not score and words and not row.get("critical") and not handoff_default:
                     continue
                 item = {k: row[k] for k in ("id", "kind", "title", "summary", "sources", "updated_at")}
                 item.update(project=project, status=row.get("status", "unknown"))
@@ -197,7 +202,7 @@ def brief(
                 omitted.append(link)
     response = {
         "level": level, "snapshot": base, "records": selected, "budget_estimate": target,
-        "omitted_count": len(omitted), "expand": omitted[:10],
+        "omitted_count": len(omitted), "expand": omitted[:10], "historical_matches": historical,
         "potential_conflicts": {
             topic: [link for link, _ in candidates] for topic, candidates in conflicts.items()
             if len({signature for _, signature in candidates}) > 1

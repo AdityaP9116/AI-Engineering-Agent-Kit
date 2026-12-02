@@ -56,12 +56,14 @@ PHASE2_SKILLS = {
     "aek-codebase-intelligence": "a43cda8ed5782597cd883641f160f411c9184b7a33e9ab4e54bc7dc6a5d13123",
 }
 PRIOR_WORKFLOW_SKILL = "6a675af9a235a7eef80ee0b08da88443efa1f37a8e451da52d23875f299bea43"
+RELEASE_WORKFLOW_SKILL = "6b477f6e662506d4d554fe09a7c3627582d56ba8d83cdd46fc3115c1b8cead37"
 
 
 def recognized_skill_hashes(key):
     return {item for item in (
         LEGACY_SKILLS.get(key), PHASE2_SKILLS.get(key),
         PRIOR_WORKFLOW_SKILL if key == "aek-engineering-workflow" else None,
+        RELEASE_WORKFLOW_SKILL if key == "aek-engineering-workflow" else None,
     ) if item}
 
 

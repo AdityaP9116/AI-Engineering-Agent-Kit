@@ -46,7 +46,10 @@ def add_parsers(commands, doctor, init):
     )
     config.add_parser("show")
     config.add_parser("export")
-    preference_args(config.add_parser("explain"))
+    explain = config.add_parser("explain")
+    preference_args(explain)
+    explain.add_argument("--compare-user-defaults", action="store_true",
+                         help="Show saved user defaults that differ from the effective values")
     for action in ("preview", "set"):
         selected = config.add_parser(action)
         preference_args(selected)
@@ -137,11 +140,16 @@ def configure(root, args):
     if args.action == "explain":
         path = project_path(root, CONFIG)
         cfg = settings(root) if path.exists() else None
-        prefs = {} if cfg else user_config.read(user_config.home())[0]
+        prefs = user_config.read(user_config.home())[0] if not cfg or args.compare_user_defaults else {}
         explicit = fields(args)
         user_config.validate({"schema": user_config.SCHEMA, "defaults": explicit})
-        return {"project": cfg["project"]["id"] if cfg else None,
-                "effective": user_config.effective(prefs, explicit, cfg)}
+        effective = user_config.effective(prefs, explicit, cfg)
+        response = {"project": cfg["project"]["id"] if cfg else None, "effective": effective}
+        if args.compare_user_defaults:
+            response["overridden_user_defaults"] = {
+                key: value for key, value in prefs.items() if effective[key]["value"] != value
+            }
+        return response
     central = user_config.home()
     if args.action in {"show", "export"}:
         values, fingerprint = user_config.read(central)
