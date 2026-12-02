@@ -284,12 +284,16 @@ def original(root: Path, name: str, start: int, count: int) -> dict:
     }
 
 
-def usage(conn, key: str, data: dict) -> dict:
+def usage(conn, key: str, data: dict, *, root=None, cfg=None) -> dict:
     value = {
         "id": identifier(key), "source": reference(data.get("source")),
         "provider": line(data.get("provider"), "Provider"),
         "recorded_at": now(),
     }
+    if "measurement" in data:
+        from aek import usage_observations
+
+        return usage_observations.record(root, cfg, conn, value, data)
     for metric in ("input_tokens", "output_tokens", "cached_input_tokens", "tool_calls", "delegations"):
         number = data.get(metric)
         if number is not None and (type(number) is not int or number < 0):
@@ -301,7 +305,7 @@ def usage(conn, key: str, data: dict) -> dict:
     return put(conn, "usage", key, value)
 
 
-def usage_report(conn) -> dict:
+def usage_report(conn, *, root=None, cfg=None, task=None) -> dict:
     rows = records(conn, "usage")
     totals = {}
     counts = Counter()
@@ -310,4 +314,9 @@ def usage_report(conn) -> dict:
             if row[metric] is not None:
                 totals[metric] = totals.get(metric, 0) + row[metric]
                 counts[metric] += 1
-    return {"records": len(rows), "known_totals": totals, "records_per_metric": counts, "source": "reported metadata"}
+    result = {"records": len(rows), "known_totals": totals, "records_per_metric": counts, "source": "reported metadata"}
+    if root is not None:
+        from aek import usage_observations
+
+        result["observed_usage"] = usage_observations.report(conn, root, cfg, task=task)
+    return result

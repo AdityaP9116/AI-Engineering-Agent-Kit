@@ -114,6 +114,8 @@ def test_read_only_recommendation_retains_current_and_classifies_ambiguity(proje
     result = call(project, capsys, "orchestration", "recommend", data=data)
     assert result["strategy"] == "current-session" and result["model"]["selected"]["retains_current"]
     assert result["task"]["effort"] == "medium" and result["task"]["provenance"]["ambiguity"] == "supplied"
+    assert result["task"]["provenance"]["context_tokens"] == "default"
+    assert result["context"]["requested_tokens_estimate"] is None
     assert result["task"]["cautions"] and result["specialist"]["state"] == "unnecessary"
     assert result["overhead"]["dispatches"] == result["overhead"]["requests"] == 0
     assert (project / ".aek/local/state.sqlite3").read_bytes() == before
@@ -121,6 +123,15 @@ def test_read_only_recommendation_retains_current_and_classifies_ambiguity(proje
     assert secret not in call(project, capsys, "orchestration", "recommend",
                               data={"current": {"host": "codex", "model": secret}}, error="potential credential")
     assert decide(project, {"task": {"category": "mechanical", "complexity": 1}})["strategy"] == "deterministic"
+
+
+def test_routing_distinguishes_legacy_defaults_from_explicit_empty_inputs(project, capsys):
+    request = {"task": {"context_tokens": 0, "tools": [], "previous_failures": 0}}
+    result = call(project, capsys, "orchestration", "recommend", data=request)
+    assert result["context"]["requested_tokens_estimate"] == 0
+    for field in request["task"]:
+        assert result["task"]["provenance"][field] == "supplied"
+        assert field not in result["task"]["unknown"]
 
 
 def test_model_sources_effort_billing_and_exact_profile(project, capsys):

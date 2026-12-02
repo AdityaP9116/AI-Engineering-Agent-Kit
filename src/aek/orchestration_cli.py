@@ -2,7 +2,7 @@
 
 from aek import coordination, orchestration, orchestration_models, orchestration_outcomes
 from aek import environment_registry as env
-from aek.core import Store, identifier, required
+from aek.core import Error, Store, identifier, required
 
 
 def add_parsers(commands, data_arg):
@@ -18,7 +18,9 @@ def add_parsers(commands, data_arg):
     observe.add_argument("--host", choices=env.AGENTS, required=True)
     observe.add_argument("--environment", required=True)
     data_arg(actions.add_parser("outcome"), required=True).add_argument("key")
-    actions.add_parser("report").add_argument("key", nargs="?")
+    report = actions.add_parser("report")
+    report.add_argument("key", nargs="?")
+    report.add_argument("--workflow", help="Show observed activity and reviewed assignments for this task")
 
 
 def run(root, cfg, args, data):
@@ -31,6 +33,10 @@ def run(root, cfg, args, data):
                 return orchestration.record(root, cfg, conn, args.record, data)
             return orchestration.decide(root, cfg, conn, data)
         if action == "report":
+            if args.workflow:
+                if args.key:
+                    raise Error("Choose a recommendation key or a workflow")
+                return orchestration_outcomes.task_activity(root, cfg, conn, identifier(args.workflow))
             return orchestration_outcomes.report(conn, args.key)
         if action == "observe":
             target = required(conn, env.KIND, identifier(args.environment))

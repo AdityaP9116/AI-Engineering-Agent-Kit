@@ -32,3 +32,9 @@ Work from L0 to L9. The trace and exercise in each row give a concrete way to ch
 | L9 Upgrade and release | [Managed upgrade](../src/aek/project_upgrade.py) → [recovery example](../examples/installation_recovery.py) → [CI](../.github/workflows/ci.yml). | Find how an exact digest commits reviewed changes and how a pending journal continues after interruption. Central executable replacement and project file upgrades are separate. |
 
 Phase A uses existing selectors, plans, receipts and managed skill generation. The [Phase A audit](audits/phase-a-reliability.md) records the original behavior and reasons for each correction.
+
+## Observe a context operation
+
+Trace an explicit task from [the context CLI](../src/aek/context_cli.py) to [selection and expansion](../src/aek/context_selection.py), then [task utilization](../src/aek/task_utilization.py). A named receipt checks its state before selection and compares the snapshot again inside the write transaction. The optional observation uses a savepoint in that transaction. The full selection is charged before compact rendering changes what the caller sees. An unnamed call can still record utilization after the local project opts in.
+
+Trace a reviewed cumulative receipt from [usage observations](../src/aek/usage_observations.py) to [the orchestration task report](../src/aek/orchestration_outcomes.py). The task ID identifies local work. The assignment ID anchors reviewer evidence. Only imported metadata can support a native session association. Try the [installed fixture](../examples/phase_b_observability.py) in a disposable environment, then compare a snapshot, final total and duplicate event. [Operator commands and retention](task-observability.md)

@@ -448,7 +448,7 @@ def step(root, conn, key, event, data):
                 "reviewer": _text(data.get("reviewer"), "reviewer"),
                 "evidence": _text(data.get("evidence"), "reviewer evidence", 500),
             }
-            if entry.get("orchestration") and "contribution" in data:
+            if "contribution" in data:
                 contribution = data["contribution"]
                 if contribution not in ("useful", "not-useful", "unknown"):
                     raise Error("Use useful, not-useful or unknown for the reviewer's contribution assessment")

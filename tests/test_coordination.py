@@ -355,8 +355,12 @@ def test_read_only_review_separates_attestation_and_repository_check(checkout, c
         return
 
     with store.transaction() as conn:
+        evidence |= {"contribution": "useful", "contribution_evidence": "Reviewed the pinned result"}
         verified = coordination.step(checkout, conn, "sample", "verify", evidence)
         report = coordination.report(conn, "sample")["report"]
+        from aek.orchestration_outcomes import task_activity
+
+        activity = task_activity(checkout, cfg, conn, entry["task_id"])
     review = verified["review_result"]
     assert verified["state"] == "verified"
     assert review["execution_attestation"] == "operator-attested"
@@ -364,6 +368,9 @@ def test_read_only_review_separates_attestation_and_repository_check(checkout, c
         "identity": entry["repository"], "approved_commit": entry["base"], "observed_head": actual_head,
     }
     assert report["review_result"] == review
+    assert activity["assignments"][0]["contribution"] == "useful"
+    assert activity["assignments"][0]["recommendation"] is None
+    assert activity["assignments"][0]["native_session"] is None
     assert verified["result"]["changed_files"] == []
 
 

@@ -4,9 +4,10 @@ import os
 import platform
 from pathlib import Path
 from time import perf_counter
+from uuid import uuid4
 
 from aek import context_artifacts as artifacts
-from aek import context_docs, intelligence, knowledge
+from aek import context_docs, intelligence, knowledge, task_utilization
 from aek import context_selection as selection
 from aek import intelligence_source as source
 from aek.core import Error, Store, get, identifier, records, redact, trusted_command
@@ -38,6 +39,8 @@ def add_parsers(commands):
         cmd.add_argument("--phase")
         cmd.add_argument("--workflow")
         cmd.add_argument("--level", type=int, choices=(0, 1, 2), default=2)
+        if action == "retrieve":
+            cmd.add_argument("--representation", choices=("full", "compact"), default="full")
         cmd.add_argument("--limit", type=int, default=8)
         cmd.add_argument("--backend-limit", type=int, default=12)
         cmd.add_argument("--budget", type=int)
@@ -65,9 +68,9 @@ def add_parsers(commands):
     pack.add_argument("--max-bytes", type=int, default=128_000)
     pack.add_argument("--diff", action="store_true")
     commands.add_parser("doctor")
-    commands.add_parser("report")
-    purge = commands.add_parser("purge", help="Clear opted-in local context receipts or log indexes")
-    purge.add_argument("kind", choices=("cache", "receipts"))
+    commands.add_parser("report").add_argument("--workflow", help="Include observed activity for one task")
+    purge = commands.add_parser("purge", help="Clear local context receipts, log indexes or task observations")
+    purge.add_argument("kind", choices=("cache", "receipts", "utilization"))
 
 
 def route(root, cfg, args, budget, attempted):
@@ -162,6 +165,9 @@ def retrieve(root, cfg, args):
     project = cfg["project"]["id"]
     owner = selection.scope(root, cfg)
     snapshot = tracked = None
+    activity = None
+    activity_status = None
+    compact = getattr(args, "representation", "full") == "compact"
     with store.transaction(write=False) as conn:
         if args.receipt:
             key = identifier(args.receipt)
@@ -174,6 +180,10 @@ def retrieve(root, cfg, args):
                 raise
             current = {}
         orient, omitted_orientation = selection.orientation(root, conn, cfg, args, caps["orientation"], current)
+        if task_utilization.enabled(cfg) and args.workflow and args.level > 0:
+            task = task_utilization.current_task(conn, cfg, args.workflow)
+            if task and task["stage"] != "COMPLETE":
+                activity = uuid4().hex
     orient_key = selection.digest(["orientation", orient])
     if tracked and orient_key in tracked["items"]:
         orient = {}
@@ -218,6 +228,19 @@ def retrieve(root, cfg, args):
                    "external_operations": detail.get("external_operations", detail.get("external_requests", 0)),
                    "raw_bytes": detail.get("raw_bytes", 0),
                    "cache_hits": detail.get("cache_hits", 0), "cache_misses": detail.get("cache_misses", 0)}
+        rendered = [selection.compact(item) for item in chosen] if compact else chosen
+        rendered_metrics = {
+            "selected_bytes": (selection.selected_bytes(rendered) if rendered else 0)
+            + (selection.selected_bytes(orient) if orient else 0),
+            "selected_tokens_estimate": orientation_cost + (knowledge.estimated_tokens(rendered) if rendered else 0),
+        } if compact else {}
+        event = None
+        if activity and metrics["retrieval_operations"]:
+            event = task_utilization.observation(
+                root, cfg, activity, args.workflow, "retrieve", "completed", args.receipt,
+                detail.get("backend"), metrics | rendered_metrics | {"already_returned": omitted["already_returned"]},
+                perf_counter() - started, (item["id"] for item in chosen),
+            )
         if tracked:
             with store.transaction() as conn:
                 actual = selection.unchanged_receipt(conn, tracked["id"], reserved or snapshot) or tracked
@@ -228,16 +251,37 @@ def retrieve(root, cfg, args):
                     raise Error("Receipt reached its item limit. Use a new receipt")
                 if args.level == 2:
                     actual["focused"] = sorted(set(actual["focused"]) | {item["id"] for item in chosen})
-                selection.remember(conn, actual, chosen, used, metrics, detail.get("optional_attempts", []))
+                selection.remember(
+                    conn, actual, chosen, used, metrics, detail.get("optional_attempts", []),
+                    task=args.workflow if event else None,
+                )
+                if event:
+                    activity_status = task_utilization.observe(conn, cfg, event)
+        elif event:
+            activity_status = task_utilization.write(store, cfg, event)
         reserved = None
+    except (Error, OSError):
+        if activity:
+            event = task_utilization.observation(
+                root, cfg, activity, args.workflow, "retrieve", "failed", args.receipt,
+                None, {}, perf_counter() - started,
+            )
+            task_utilization.write(store, cfg, event)
+        raise
     finally:
         if reserved is not None:
             selection.release_external(store, reserved)
-    return {"intent": args.intent, "level": args.level, "orientation": orient, "omitted_orientation": omitted_orientation,
-            "items": chosen, "omitted": omitted, "limits": caps, "receipt": args.receipt, "metrics": metrics | {
+    result = {"intent": args.intent, "level": args.level, "orientation": orient, "omitted_orientation": omitted_orientation,
+              "items": rendered, "omitted": omitted, "limits": caps, "receipt": args.receipt, "metrics": metrics | {
                 "retrieval_ms": round((perf_counter() - started) * 1000, 3),
                 "reported_provider_tokens": None,
-            }, "remaining_estimate": caps["total"] - spent - used, "route": detail}
+              }, "remaining_estimate": caps["total"] - spent - used, "route": detail}
+    if activity_status:
+        result["utilization"] = {"task": args.workflow, "state": activity_status}
+    if compact:
+        result["representation"] = {"kind": "compact", "rendered": rendered_metrics,
+                                    "budget_basis": "full-selection"}
+    return result
 
 
 def run(root, cfg, args):
@@ -267,12 +311,19 @@ def run(root, cfg, args):
                 "host_discovery_verified": False, "model_activation_verified": False}
     with Store(root).transaction(write=args.action == "purge") as conn:
         if args.action == "purge":
+            if args.kind == "utilization":
+                return {"deleted": task_utilization.purge(root, cfg, conn), "kind": args.kind}
             kind = artifacts.CACHE if args.kind == "cache" else selection.RECEIPT
             conn.execute("PRAGMA secure_delete=ON")
             deleted = conn.execute("DELETE FROM records WHERE kind=?", (kind,)).rowcount
             return {"deleted": deleted, "kind": args.kind}
-        return {"local_receipts": [{key: row[key] for key in (
+        result = {"local_receipts": [{key: row[key] for key in (
             "id", "budget", "used", "expansion_used", "operations", "summary", "saved",
         )} for row in records(conn, selection.RECEIPT) if row["scope"] == selection.scope(root, cfg)],
                 "log_indexes": len(records(conn, artifacts.CACHE)),
-                "provider_usage": knowledge.usage_report(conn), "native_context_window": None}
+                "provider_usage": knowledge.usage_report(conn, root=root, cfg=cfg,
+                                                         task=identifier(args.workflow) if args.workflow else None),
+                "native_context_window": None}
+        if args.workflow:
+            result["task_utilization"] = task_utilization.report(root, cfg, conn, identifier(args.workflow))
+        return result

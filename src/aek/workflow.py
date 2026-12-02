@@ -104,7 +104,7 @@ def create(conn, key: str, objective: str, criteria: list[str], task: dict, chan
         change = key
     value = {
         "id": identifier(key), "objective": line(objective, "Objective"),
-        "criteria": criteria, "task": normalized, "change": change,
+        "criteria": criteria, "task": normalized, "task_declared": sorted(task), "change": change,
         "stage": "UNDERSTAND", "history": [], "failures": {}, "attempt": 0,
         "created_at": now(), "updated_at": now(),
         "workflow": ("small", "moderate", "major")[max(normalized["complexity"], normalized["risk"]) - 1],

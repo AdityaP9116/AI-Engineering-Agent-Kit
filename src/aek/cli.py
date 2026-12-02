@@ -190,8 +190,11 @@ def parser() -> argparse.ArgumentParser:
 
     scientific.add_parsers(phases, _data)
     usage = _commands(commands.add_parser("usage"))
-    _data(usage.add_parser("record"), required=True).add_argument("key")
-    usage.add_parser("report")
+    usage_record = _data(usage.add_parser("record"), required=True)
+    usage_record.add_argument("key")
+    usage_record.add_argument("--format", choices=("reviewed", "codex-0.171.0"), default="reviewed")
+    usage.add_parser("report").add_argument("--workflow", help="Scope explicit usage observations to one task")
+    usage.add_parser("purge-observations", help="Remove explicit usage observations for this checkout")
 
     sync = _commands(commands.add_parser("notion"))
     sync.add_parser("status")
@@ -457,7 +460,17 @@ def _state_command(args, root, cfg):
                 }
             return records(conn, "phase")
         if name == "usage":
-            return knowledge.usage(conn, args.key, data) if action == "record" else knowledge.usage_report(conn)
+            if action == "record":
+                if args.format == "codex-0.171.0":
+                    from aek.usage_observations import codex_snapshot
+
+                    data = codex_snapshot(data)
+                return knowledge.usage(conn, args.key, data, root=root, cfg=cfg)
+            if action == "purge-observations":
+                from aek import usage_observations
+
+                return {"deleted": usage_observations.purge(root, cfg, conn)}
+            return knowledge.usage_report(conn, root=root, cfg=cfg, task=identifier(args.workflow) if args.workflow else None)
         return records(conn, "project")
 
 

@@ -11,9 +11,11 @@ The original [v1.0 specification and release roadmap](release-v1.md) is retained
 | E | Full-stack profile and separate demonstration project. Cover requirements, user journeys, UI and design systems, accessibility, responsive frontend, state, APIs, authorization, databases, security, browser tests, performance, CI/CD, deployment and observability. |
 | F | Compatibility and practical qualification. Check optional capability conflicts, upstream versions, Windows and Ubuntu/WSL, native host evidence, project isolation, persisted knowledge, migration, approved upgrades, rollback and recovery. Qualify on hardware/research, kernels, source-learning and full-stack projects as available. Evaluate a portfolio-level preview without applying broad upgrades. |
 
-## Phase B handoff
+## Phase B and Phase C handoff
 
-Existing named context receipts belong to one project and checkout, expire after inactivity, and bound operations, item count and budget. Unnamed requests report only their per-call observations. A durable task summary should store narrow aggregate events with provenance, avoid retaining raw context by default, and keep task and native session identities separate until a supported link exists. Estimated context size, cumulative provider input, cached input, uncached input, model identity, reasoning effort and billed cost need distinct fields with explicit unknown values. Recommendation, authorization, native tool dispatch, return and verified outcome are separate states. Compare equal-scope context packets before attributing token or productivity effects.
+Phase B adds opt-in observation of explicit task-bound retrieval and receipt expansion, compact context output, normalized usage imports, and reviewed manual attribution. Local context estimates, model and effort evidence, accumulated provider counters, cache accounting and reviewed contribution retain their individual provenance. [Task observability](task-observability.md)
+
+Phase C owns broader research freshness and evidence chronology, independent reviewer context, and supported native lifecycle correlation. Prioritize exact assignment and reviewer evidence before adding host behavior, then qualify independent review using bounded evidence and a comparable baseline. Review-only imports and fixture results do not establish native adoption, lower provider usage or greater engineering performance. Blocked authenticated Phase 11 pilots retain their existing qualification requirement.
 
 ## Candidate inventory
 

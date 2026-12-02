@@ -206,6 +206,7 @@ def _specialist(root, cfg, conn, requested, analysis, parent, environments, iden
 
 def decide(root, cfg, conn, data):
     from aek.orchestration_outcomes import feedback
+    from aek.task_utilization import current_task, report
 
     models.fields(data, "task task_id current requirements specialist context_budget effort prefer_current ignore_history",
                   "orchestration")
@@ -215,6 +216,8 @@ def decide(root, cfg, conn, data):
             raise Error(f"{flag} must be boolean")
     parent_id = identifier(data["task_id"]) if "task_id" in data else None
     parent = get(conn, "workflow", parent_id) if parent_id else None
+    observed_context = (report(root, cfg, conn, parent_id)["largest_selected_context_estimate"]
+                        if parent_id and current_task(conn, cfg, parent_id) else None)
     analysis = models.analyze(data.get("task", {}), parent, data.get("effort"))
     ceiling = min(10_000, context_selection.budgets(cfg)["total"])
     budget = env._integer(data.get("context_budget", ceiling), "orchestration context budget", 100, ceiling)
@@ -289,7 +292,9 @@ def decide(root, cfg, conn, data):
             {"strategy": "manual-model-handoff", "eligible": bool(any(not row["retains_current"] for row in model["eligible"]))},
             {"strategy": "reviewed-specialist-handoff", "assessment": specialist["state"]},
         ],
-        "context": {"limit": budget, "requested_tokens_estimate": analysis["context_required"],
+        "context": {"limit": budget, "requested_tokens_estimate": analysis["context_required"]
+                    if {"context_tokens", "estimated_tokens"} - set(analysis["unknown"]) else None,
+                    "observed_selected_context_estimate": observed_context,
                     "select": ["approved task scope", "source references", "acceptance and verification criteria"]},
         "verification": {"workflow_criteria": parent["criteria"] if parent else [],
                          "next": "Verify independently against acceptance criteria before counting an outcome"},
