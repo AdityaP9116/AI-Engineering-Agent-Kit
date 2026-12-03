@@ -1,0 +1,28 @@
+# AEK v1.1.0 release candidate
+
+**Status:** Unpublished. Use a source-pinned candidate only in a disposable or explicitly approved checkout. The README's stable quick start continues to point to the published line until publication is separately approved.
+
+## Changes since v1.0.1
+
+- Opt-in task observability, compact context rendering with unchanged evidence identity and budget, and explicitly imported usage observations.
+- Digest-bound manual reviewer packets and research chronology. Reviewer handoffs do not constitute automatic host dispatch or review approval.
+- Native Git-aware codebase understanding and a local full-stack profile and team board.
+- Opt-in synthetic dashboard example with typed API contract, browser checks and PostgreSQL recovery rehearsal. Example test identities are not production authentication. Example dependencies are not required by the AEK CLI.
+
+## Upgrade safely
+
+1. Obtain the wheel built from the approved release commit and compare its SHA-256 to the manifest from that same build. Save the trusted v1.0.1 wheel and manifest for rollback.
+2. Stop AEK writers. Make a private backup of the complete project-local state, project configuration and managed files listed by `aek upgrade inventory`. See [backup and restore](central-management.md#backup-and-restore).
+3. Use Python 3.12 for the clean smoke test. In a separate environment install the exact wheel without index access or dependencies (for example, `python -m pip install --no-index --no-deps PATH_TO_WHEEL` inside a fresh virtual environment). Check `aek --version`, `aek profile list` and a known project workflow. Use the [installation guide](installation.md) for OS-local tool replacement.
+4. In each approved checkout run `aek upgrade --dry-run`. If there are managed-file changes, inspect the preview and apply only the exact reviewed digest with `aek upgrade --approve DIGEST`. Do not overwrite local edits or apply an empty preview. Installing a new CLI does not itself apply the project adapter upgrade.
+5. Verify `aek validate` and recover a known task or handoff. Verify optional integrations separately; leave existing remote settings unchanged during the smoke test.
+
+## Roll back or recover
+
+- If an approved project upgrade was interrupted, inspect `aek upgrade history` and follow the documented recovery for that same operation. Do not force a changed destination.
+- If a project upgrade completed, use the current CLI to preview `aek upgrade rollback UPGRADE_ID` and apply its fresh rollback digest only after review. If no project changes were applied, no adapter rollback is needed.
+- Reinstall the trusted v1.0.1 wheel, then verify the resolved executable and run the same smoke checks. Do not assume data written by a newer CLI is backward compatible: if private-state restoration is needed, stop writers, preserve the current state separately and restore the complete matching backup. Do not mix files from different backups.
+
+## Release gates
+
+Review the full diff against the published v1.0.1 tag and the proposed base. Require the Windows and Ubuntu verify matrix, dashboard workflow, and new-wheel offline smoke against the final candidate. Review the links and qualified limits in [Phase F](audits/phase-f-qualification.md) and the [dashboard runbook](../examples/verification-dashboard/delivery/README.md). Reuse the pinned TRIPWIRE sandbox result only when its adoption, review, handoff and resume implementation is unchanged. A passing candidate does not authorize either a merge to main or a release publication.
