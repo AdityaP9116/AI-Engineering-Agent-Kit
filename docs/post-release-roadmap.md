@@ -19,7 +19,7 @@ Phase C owns broader research freshness and evidence chronology, independent rev
 
 C2 adds operator-recorded chronology and a local evidence review report. The native qualification gate remains open. A supported host must provide verifiable evidence tying its independently supplied reviewer session to the approved task, assignment and exact packet, then tie that session to the returned review and parent reconciliation. Qualify the bounded review against a comparable baseline. The local manual packet lane and synthetic research records do not qualify that host lifecycle. [Research chronology and review](scientific-research.md#record-and-review-evidence-chronology)
 
-Phase D can start from the local review diff once accepted. Begin with source-linked orientation for one read-only Codebase Understanding task using the existing Git, OpenSpec and local knowledge paths. Carry native reviewer lifecycle qualification as an open Phase C follow-up.
+Phase D adds the local `aek intelligence understand PATH` lane for source-linked orientation, design intent, path history and dependency reading. Native evidence is available without project registration. Graphify and Serena guidance is opt-in and uses the existing integration boundaries. The candidate review is documentary. Native reviewer lifecycle qualification remains an open Phase C follow-up. [Codebase Understanding operator guide](codebase-intelligence.md#codebase-understanding)
 
 ## Candidate inventory
 

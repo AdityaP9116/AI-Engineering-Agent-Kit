@@ -512,6 +512,10 @@ def run(args):
         return knowledge.summarize(root, args.file, args.limit)
     if name == "context" and args.action == "original":
         return knowledge.original(root, args.file, args.start, args.limit)
+    if name == "intelligence" and args.action == "understand":
+        from aek import codebase_understanding
+
+        return codebase_understanding.run(root, args)
     cfg = settings(root)
     if name == "context":
         from aek import context_cli
