@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>Verification Queue</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <header class="masthead">
+    <div class="shell masthead-inner">
+      <span class="workspace"><span class="workspace-mark" aria-hidden="true"></span>Engineering</span>
+      <span class="source-label">Synthetic data</span>
+    </div>
+  </header>
+
+  <main class="shell">
+    <header class="page-intro">
+      <h1>Verification queue</h1>
+      <p>Review check outcomes and inspect the evidence for each run.</p>
+    </header>
+
+    <section aria-labelledby="summary-heading">
+      <h2 id="summary-heading" class="visually-hidden">Full queue status totals</h2>
+      <dl class="summary">
+        <div class="summary-item pass">
+          <dt>Pass</dt>
+          <dd id="count-pass">—</dd>
+        </div>
+        <div class="summary-item fail">
+          <dt>Fail</dt>
+          <dd id="count-fail">—</dd>
+        </div>
+        <div class="summary-item running">
+          <dt>Running</dt>
+          <dd id="count-running">—</dd>
+        </div>
+        <div class="summary-item queued">
+          <dt>Queued</dt>
+          <dd id="count-queued">—</dd>
+        </div>
+      </dl>
+    </section>
+
+    <div class="panels">
+      <section class="panel queue-panel" aria-labelledby="queue-heading">
+        <div class="queue-toolbar">
+          <div class="queue-heading">
+            <h2 id="queue-heading">Checks</h2>
+            <p id="result-count" class="result-count"></p>
+          </div>
+          <div class="filters" role="group" aria-label="Filter checks">
+            <div class="field">
+              <label for="search">Search</label>
+              <div class="search-field">
+                <span class="search-icon" aria-hidden="true"></span>
+                <input id="search" type="search" placeholder="Run ID, check, or owner" autocomplete="off" spellcheck="false">
+              </div>
+            </div>
+            <div class="field">
+              <label for="status-filter">Status</label>
+              <select id="status-filter">
+                <option value="">All statuses</option>
+                <option>Pass</option>
+                <option>Fail</option>
+                <option>Running</option>
+                <option>Queued</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <div id="queue-columns" class="queue-grid queue-columns" aria-hidden="true" hidden>
+          <span>Run ID</span>
+          <span>Check</span>
+          <span>Status</span>
+          <span>Owner</span>
+        </div>
+        <ul id="queue-list" class="queue-list" role="list" hidden></ul>
+        <div id="queue-state" class="queue-state" hidden>
+          <h3 id="queue-state-title"></h3>
+          <p id="queue-state-message"></p>
+          <button id="queue-state-action" class="action" type="button" hidden></button>
+        </div>
+        <noscript><p class="noscript">Enable JavaScript to view and filter this local queue.</p></noscript>
+      </section>
+
+      <section id="run-detail" class="panel detail-panel" aria-labelledby="detail-heading">
+        <h2 id="detail-heading" tabindex="-1">Run details</h2>
+        <p id="detail-placeholder" class="detail-placeholder">Select a run to view its evidence.</p>
+        <div id="selected-run" hidden>
+          <div class="detail-title">
+            <p id="detail-id" class="run-id"></p>
+            <h3 id="detail-check"></h3>
+          </div>
+          <dl class="detail-metadata">
+            <div>
+              <dt>Status</dt>
+              <dd><span id="detail-status" class="status-pill"></span></dd>
+            </div>
+            <div>
+              <dt>Owner</dt>
+              <dd id="detail-owner"></dd>
+            </div>
+          </dl>
+          <section class="evidence" aria-labelledby="evidence-heading">
+            <h4 id="evidence-heading">Evidence</h4>
+            <p id="detail-evidence"></p>
+          </section>
+          <button id="back-to-run" class="action back-to-run" type="button">Back to selected run</button>
+        </div>
+      </section>
+    </div>
+    <p id="announcement" class="visually-hidden" role="status" aria-atomic="true"></p>
+  </main>
+</body>
+</html>
