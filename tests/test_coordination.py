@@ -30,7 +30,8 @@ def checkout(tmp_path):
     root = tmp_path / "source"
     root.mkdir()
     git(root, "init", "-q")
-    (root / "approved.txt").write_text("base\n", encoding="utf-8")
+    # Reviewer packets compare exact Git bytes, including line endings.
+    (root / "approved.txt").write_bytes(b"base\n")
     (root / ".gitignore").write_text("private.tmp\n", encoding="utf-8")
     installation.init(root, key=PROJECT)
     git(root, "add", "--", "approved.txt", ".gitignore")
@@ -448,11 +449,11 @@ def test_manual_reviewer_packet(checkout):
     print(f"Equal scope: {len(packet['items'])} item, receipt charge {prior['used']} in both runs, "
           f"packet estimate {preview['packet_tokens_estimate']} / {payload['budget']}")
     source = checkout / "approved.txt"
-    source.write_text("base with a local modification\n", encoding="utf-8")
+    source.write_bytes(b"base with a local modification\n")
     dirty = cli(*request, "--receipt", "dirty", "--review-evidence")
     cli("delegate", "review-packet", "review",
         data=payload | {"receipt": "dirty", "items": dirty["items"]}, error="approved Git source")
-    source.write_text("base\n", encoding="utf-8")
+    source.write_bytes(b"base\n")
     cli("delegate", "review-packet", "review", data=payload | {"budget": 100},
         error="exceeds the explicit budget")
     cli("delegate", "review-packet", "review", data=payload | {"receipt": "baseline"},
