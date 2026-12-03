@@ -40,6 +40,7 @@ PROFILES = {
     "robotics": ("robotics-validation",),
     "hardware-eda": ("rtl-verification",),
     "devops": ("infrastructure-review",),
+    "full-stack": (),
 }
 SECRET = re.compile(
     r"(?i)(?:\b(?:sk-[a-z0-9_-]{8,}|ntn_[a-z0-9_-]{8,}|gh[pousr]_[a-z0-9_]{8,}"

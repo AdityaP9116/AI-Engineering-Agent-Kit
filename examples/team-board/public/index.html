@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Team request board</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>Team request board</h1>
+      <p>Use fictional requests. Anyone with access to this local board can read and add entries.</p>
+    </header>
+    <section aria-labelledby="new-request">
+      <h2 id="new-request">Add a request</h2>
+      <noscript><p>Enable JavaScript to load and add requests.</p></noscript>
+      <form id="request-form">
+        <label for="title">Request title</label>
+        <p id="title-help">Up to 80 characters. For example, “Reserve the demo room”.</p>
+        <input id="title" name="title" required maxlength="80" aria-describedby="title-help">
+        <button id="save" type="submit" disabled>Add request</button>
+      </form>
+      <p id="status" role="status"></p>
+      <p id="error" role="alert"></p>
+    </section>
+    <section aria-labelledby="saved-requests">
+      <h2 id="saved-requests">Saved requests</h2>
+      <button id="reload" type="button" disabled>Reload requests</button>
+      <p id="board-state" role="status">Loading requests…</p>
+      <ul id="requests"></ul>
+    </section>
+  </main>
+</body>
+</html>

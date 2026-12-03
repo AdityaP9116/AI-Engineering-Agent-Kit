@@ -21,6 +21,15 @@ C2 adds operator-recorded chronology and a local evidence review report. The nat
 
 Phase D adds the local `aek intelligence understand PATH` lane for source-linked orientation, design intent, path history and dependency reading. Native evidence is available without project registration. Graphify and Serena guidance is opt-in and uses the existing integration boundaries. The candidate review is documentary. Native reviewer lifecycle qualification remains an open Phase C follow-up. [Codebase Understanding operator guide](codebase-intelligence.md#codebase-understanding)
 
+## Phase E handoff
+
+The opt-in [full-stack profile](full-stack-development.md) reuses the existing
+feature-development recipe and delivery module. The independent [team request
+board](../examples/team-board/README.md) supplies the synthetic local journey,
+smoke checks and delivery checklist. Phase F can use it to qualify the live
+loopback and browser gates on eligible hosts and to compare cold profile
+installation and isolation across Windows and Ubuntu/WSL.
+
 ## Candidate inventory
 
 | Phase | Candidates and intended evaluation |
