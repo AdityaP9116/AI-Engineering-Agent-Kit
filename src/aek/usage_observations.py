@@ -136,7 +136,7 @@ def record(root, cfg, conn, value, data):
             continue
         old = row["measurement"]
         if row["id"] == value["id"] or digest([scope, row["provider"], old["session"], old["event"]]) == event_id:
-            comparable = {"scope", "provider", "measurement", "metrics"}
+            comparable = {"scope", "provider", "source", "measurement", "metrics"}
             if all(row[k] == result[k] for k in comparable):
                 return row | {"reused": True}
             raise Error("Conflicting usage import for this record or source event")

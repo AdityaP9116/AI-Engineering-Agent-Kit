@@ -88,6 +88,50 @@ def test_turn_totals_exclude_duplicate_deltas_and_preserve_unknown_cache(project
             entry(project, conn, "subset", cached_input_subset=True, cached_input_tokens=5, input_tokens=3)
 
 
+def test_cli_usage_replay_preserves_source(project, capsys):
+    from aek.cli import main
+
+    with Store(project).transaction() as conn:
+        workflow.create(conn, "review", "Review synthetic usage", ["Verified"], {})
+    data = {
+        "source": "git:original.json",
+        "provider": "openai",
+        "input_tokens": 30,
+        "cached_input_tokens": 20,
+        "measurement": {
+            "origin": "operator-attested",
+            "aggregation": "session-final",
+            "event": "fixture-final",
+            "session": "fixture-session",
+            "task": "review",
+            "cached_input_subset": True,
+        },
+    }
+    source_file = project / "usage.json"
+    source_file.write_text(json.dumps(data), encoding="utf-8")
+    cli = ["--root", str(project), "usage"]
+    record = [*cli, "record", "fixture", "--data", "usage.json"]
+    assert main(record) == 0
+    original = json.loads(capsys.readouterr().out)
+    assert main(record) == 0
+    assert json.loads(capsys.readouterr().out) == original | {"reused": True}
+
+    source_file.write_text(json.dumps(data | {"source": "git:changed.json"}), encoding="utf-8")
+    for key in ("fixture", "alternate-key"):
+        assert main([*cli, "record", key, "--data", "usage.json"]) == 2
+        output = capsys.readouterr()
+        assert output.out == ""
+        assert output.err == "aek: Conflicting usage import for this record or source event\n"
+
+    assert main([*cli, "report", "--workflow", "review"]) == 0
+    observed = json.loads(capsys.readouterr().out)["observed_usage"]
+    assert observed["records"] == 1
+    assert observed["observations"] == [original]
+    assert observed["by_origin"]["operator-attested"]["known_totals"] == {
+        "input_tokens": 30, "cached_input_tokens": 20, "uncached_input_tokens": 10,
+    }
+
+
 def test_cli_usage_report_and_purge_preserve_legacy(project, capsys):
     from aek.cli import main
 
