@@ -1,0 +1,22 @@
+[project]
+name = "verification-dashboard"
+version = "0.1.0"
+requires-python = ">=3.12,<3.14"
+dependencies = [
+  "fastapi==0.115.12",
+  "psycopg[binary]==3.2.9",
+  "uvicorn==0.34.3",
+]
+
+[dependency-groups]
+dev = ["httpx==0.28.1", "pytest==9.2.0", "ruff==0.17.6"]
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]

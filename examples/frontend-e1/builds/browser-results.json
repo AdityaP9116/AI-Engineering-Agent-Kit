@@ -1,0 +1,73 @@
+{
+  "browser": "159.0.8154.6",
+  "arms": {
+    "control": {
+      "320": {
+        "defaultEight": true,
+        "initialDetail": true,
+        "noPageOverflow": true,
+        "keyboardReachesControl": true,
+        "combinedFilter": true,
+        "selectedDetail": true,
+        "noMatch": true,
+        "resetRecovery": true,
+        "loading": true,
+        "empty": true,
+        "error": true,
+        "retry": true,
+        "jsErrors": [],
+        "externalRequests": []
+      },
+      "1440": {
+        "defaultEight": true,
+        "initialDetail": true,
+        "noPageOverflow": true,
+        "keyboardReachesControl": true,
+        "combinedFilter": true,
+        "selectedDetail": true,
+        "noMatch": true,
+        "resetRecovery": true,
+        "loading": true,
+        "empty": true,
+        "error": true,
+        "retry": true,
+        "jsErrors": [],
+        "externalRequests": []
+      }
+    },
+    "rune": {
+      "320": {
+        "defaultEight": true,
+        "initialDetail": true,
+        "noPageOverflow": true,
+        "keyboardReachesControl": true,
+        "combinedFilter": true,
+        "selectedDetail": true,
+        "noMatch": true,
+        "resetRecovery": true,
+        "loading": true,
+        "empty": true,
+        "error": true,
+        "retry": true,
+        "jsErrors": [],
+        "externalRequests": []
+      },
+      "1440": {
+        "defaultEight": true,
+        "initialDetail": true,
+        "noPageOverflow": true,
+        "keyboardReachesControl": true,
+        "combinedFilter": true,
+        "selectedDetail": true,
+        "noMatch": true,
+        "resetRecovery": true,
+        "loading": true,
+        "empty": true,
+        "error": true,
+        "retry": true,
+        "jsErrors": [],
+        "externalRequests": []
+      }
+    }
+  }
+}
