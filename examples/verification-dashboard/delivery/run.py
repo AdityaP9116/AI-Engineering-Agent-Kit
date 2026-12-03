@@ -70,7 +70,9 @@ def container(root):
     command("docker", "run", "--detach", "--pull=never", "--name", name, "--network", "none",
             "--mount", f"type=bind,src={socket},dst=/fixture-socket",
             "-e", "POSTGRES_DB=dashboard", "-e", "POSTGRES_HOST_AUTH_METHOD=trust",
-            PG_TAG, "-c", "listen_addresses=", "-c", "unix_socket_directories=/fixture-socket")
+            # The image entrypoint bootstraps via its default in-container socket.
+            PG_TAG, "-c", "listen_addresses=", "-c",
+            "unix_socket_directories=/var/run/postgresql,/fixture-socket")
     try:
         def ready():
             return subprocess.run(
