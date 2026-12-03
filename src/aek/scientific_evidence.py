@@ -2,7 +2,8 @@
 
 from aek import research_corpus as corpus
 from aek import scientific_records as science
-from aek.core import get
+from aek.core import get, now
+from aek.research import CHRONOLOGY_TYPES
 
 
 class EvidenceReview:
@@ -12,11 +13,16 @@ class EvidenceReview:
         self.root = root
         self.conn = conn
         self.phase = phase
+        self.checked_at = now()
         self.document_states = {}
         self.checks = {}
 
     def record(self, key):
         return get(self.conn, "research", f"{self.phase}/{key}")
+
+    def _expired(self, row):
+        expiry = row.get("chronology", {}).get("expires_at")
+        return expiry is not None and expiry <= self.checked_at
 
     def _source_issue(self, source, citation=None):
         if source is None or source["kind"] != "source":
@@ -36,7 +42,7 @@ class EvidenceReview:
                 return "source-reference-changed"
             if citation.get("source_status_at_review") == "metadata-verified" and state != "metadata-verified":
                 return "source-verification-unavailable"
-        return None
+        return "evidence-expired" if self._expired(source) else None
 
     def passage(self, passage, source):
         """Annotate an excerpt whose current artifact bytes have already been checked."""
@@ -118,6 +124,8 @@ class EvidenceReview:
                 issues, reviewed = ([{"source": key, "reason": reason}] if reason else []), False
             else:
                 issues, reviewed = [], False
+            if row["kind"] == "result" and self._expired(row):
+                issues.append({"record": key, "reason": "evidence-expired"})
             state = "historical-only" if issues else "current"
             self.checks[key] = {"state": state, "issues": issues} if reviewed or issues else None
         return self.checks[key]
@@ -125,3 +133,33 @@ class EvidenceReview:
     def annotate(self, row):
         state = self.check(row)
         return row | {"evidence_freshness": state} if state else row
+
+    def report(self, phase, rows):
+        entries = []
+        for row in rows:
+            freshness = self.check(row)
+            chronology = row.get("chronology", {})
+            missing = []
+            if row["kind"] in CHRONOLOGY_TYPES:
+                missing = [field for field in ("type", "occurred_at", "revision") if field not in chronology]
+            if not missing and not freshness and row["kind"] not in CHRONOLOGY_TYPES:
+                continue
+            issues = freshness["issues"] if freshness else []
+            if issues:
+                state = "historical-only"
+                action = "Review the cited evidence and record a fresh observation or measurement where appropriate."
+            elif missing:
+                state = "incomplete"
+                action = "Recover the missing details from original evidence or record a new observation or measurement."
+            else:
+                state = "current"
+                action = None
+            entries.append({
+                "id": row["id"], "kind": row["kind"], "recorded_at": row.get("recorded_at"),
+                "chronology": chronology or None, "reference": row.get("reference", row.get("artifact")),
+                "state": state, "issues": issues, "missing_chronology": missing, "next_action": action,
+            })
+        return {
+            "phase": self.phase, "task_id": phase.get("task_id"), "checked_at": self.checked_at,
+            "records": entries,
+        }

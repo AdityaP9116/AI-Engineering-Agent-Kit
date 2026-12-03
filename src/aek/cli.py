@@ -181,6 +181,7 @@ def parser() -> argparse.ArgumentParser:
             _data(phase, required=True)
         else:
             phase.add_argument("--item", help="Read one evidence record with its current freshness")
+            phase.add_argument("--review", action="store_true", help="Report evidence chronology and refresh needs")
     phases.add_parser("list")
     item = _data(phases.add_parser("add"), required=True)
     item.add_argument("phase")
@@ -190,8 +191,11 @@ def parser() -> argparse.ArgumentParser:
 
     scientific.add_parsers(phases, _data)
     usage = _commands(commands.add_parser("usage"))
-    _data(usage.add_parser("record"), required=True).add_argument("key")
-    usage.add_parser("report")
+    usage_record = _data(usage.add_parser("record"), required=True)
+    usage_record.add_argument("key")
+    usage_record.add_argument("--format", choices=("reviewed", "codex-0.171.0"), default="reviewed")
+    usage.add_parser("report").add_argument("--workflow", help="Scope explicit usage observations to one task")
+    usage.add_parser("purge-observations", help="Remove explicit usage observations for this checkout")
 
     sync = _commands(commands.add_parser("notion"))
     sync.add_parser("status")
@@ -451,13 +455,26 @@ def _state_command(args, root, cfg):
                 review = EvidenceReview(root, conn, args.key)
                 if args.item:
                     item = required(conn, "research", f"{args.key}/{identifier(args.item)}")
-                    return review.annotate(item)
+                    return review.report(phase, [item]) if args.review else review.annotate(item)
+                rows = research.phase_items(conn, args.key)
+                if args.review:
+                    return review.report(phase, rows)
                 return phase | guidance_view(cfg, phase) | {
-                    "records": [review.annotate(row) for row in research.phase_items(conn, args.key)],
+                    "records": [review.annotate(row) for row in rows],
                 }
             return records(conn, "phase")
         if name == "usage":
-            return knowledge.usage(conn, args.key, data) if action == "record" else knowledge.usage_report(conn)
+            if action == "record":
+                if args.format == "codex-0.171.0":
+                    from aek.usage_observations import codex_snapshot
+
+                    data = codex_snapshot(data)
+                return knowledge.usage(conn, args.key, data, root=root, cfg=cfg)
+            if action == "purge-observations":
+                from aek import usage_observations
+
+                return {"deleted": usage_observations.purge(root, cfg, conn)}
+            return knowledge.usage_report(conn, root=root, cfg=cfg, task=identifier(args.workflow) if args.workflow else None)
         return records(conn, "project")
 
 
@@ -495,6 +512,10 @@ def run(args):
         return knowledge.summarize(root, args.file, args.limit)
     if name == "context" and args.action == "original":
         return knowledge.original(root, args.file, args.start, args.limit)
+    if name == "intelligence" and args.action == "understand":
+        from aek import codebase_understanding
+
+        return codebase_understanding.run(root, args)
     cfg = settings(root)
     if name == "context":
         from aek import context_cli

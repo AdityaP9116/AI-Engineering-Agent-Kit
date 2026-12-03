@@ -1,11 +1,12 @@
 """Task-directed retrieval over existing AEK evidence backends."""
 
 from datetime import UTC, datetime, timedelta
+from time import perf_counter
 from types import SimpleNamespace
 from uuid import uuid4
 
 from aek import context_artifacts as artifacts
-from aek import intelligence, knowledge, scientific, workflow, workflow_modules
+from aek import intelligence, knowledge, scientific, task_utilization, workflow, workflow_modules
 from aek import intelligence_source as source
 from aek.core import MODES, Error, Store, get, identifier, now, put, records, redact, required
 from aek.memory import LocalMemory
@@ -415,6 +416,17 @@ def scope(root, cfg):
     return digest([str(root.resolve()), cfg["project"], cfg.get("intelligence", {}), cfg.get("context", {}), 1])
 
 
+def compact(item):
+    """Project a selected item without changing its evidence identity or budget charge."""
+    value = {key: field for key, field in item.items() if key not in {"estimated_tokens", "relevance"}}
+    provenance = {key: item[key] for key in ("backend", "source", "trust")}
+    if item["location"].get("symbol"):
+        provenance["symbol"] = item["location"]["symbol"]
+    if value.get("provenance") == [provenance]:
+        del value["provenance"]
+    return value
+
+
 def check_receipt_capacity(row):
     if row["operations"] >= MAX_RECEIPT_OPERATIONS:
         raise Error("Receipt reached its operation limit. Use a new receipt")
@@ -436,7 +448,7 @@ def receipt(prior, key, owner, budget):
             "items": {}, "focused": [], "lines": {}, "attempted": [], "requests": 0, "operations": 0, "summary": {}}
 
 
-def remember(conn, row, selected, used, metrics, attempted):
+def remember(conn, row, selected, used, metrics, attempted, *, task=None, review_task=None):
     check_receipt_capacity(row)
     if row["used"] + used > row["budget"]:
         raise Error("Receipt context budget exhausted. Use a new receipt")
@@ -453,6 +465,10 @@ def remember(conn, row, selected, used, metrics, attempted):
         pointer = None
         if item.get("expansion") == "verify-original-lines":
             pointer = {key: item[key] for key in ("source", "location", "source_sha256", "revision_or_version", "backend")}
+            if task:
+                pointer["task"] = task
+            if review_task and pointer["backend"] == "native":
+                pointer["review_evidence"] = {"task": review_task, "digest": digest(item)}
             if item.get("excerpt") and not item.get("excerpt_truncated"):
                 key = digest([pointer["source"], pointer["source_sha256"], pointer["revision_or_version"]])
                 row["lines"].setdefault(key, []).append(pointer["location"]["line"])
@@ -486,9 +502,12 @@ def release_external(store, reserved):
 
 
 def expand(root, cfg, args):
+    started = perf_counter()
     if not 1 <= args.radius <= 40:
         raise Error("Expansion radius must be 1–40 lines")
-    with Store(root).transaction() as conn:
+    store = Store(root)
+    activity_status = None
+    with store.transaction() as conn:
         key = identifier(args.receipt)
         tracked = receipt(get(conn, RECEIPT, key), key, scope(root, cfg), None)
         pointer = tracked["items"].get(args.item)
@@ -531,10 +550,22 @@ def expand(root, cfg, args):
         metrics = {"expansion_operations": 1, "selected_tokens_estimate": tokens,
                    "selected_bytes": selected_bytes(result)}
         remember(conn, tracked, [], tokens, metrics, [])
-    return {"source": name, "sha256": sha, "anchor": anchor, "lines": result, "already_returned": len(set(window) & seen),
+        task = pointer.get("task")
+        if task and task_utilization.enabled(cfg):
+            ids = (digest([key, row["line"]]) for row in result)
+            observation = task_utilization.observation(
+                root, cfg, uuid4().hex, task, "expand", "completed", args.receipt, pointer["backend"],
+                metrics | {"items_selected": len(result), "already_returned": len(set(window) & seen)},
+                perf_counter() - started, ids,
+            )
+            activity_status = task_utilization.observe(conn, cfg, observation)
+    result = {"source": name, "sha256": sha, "anchor": anchor, "lines": result, "already_returned": len(set(window) & seen),
             "omitted_lines": len(window) - len(result), "truncated": len(result) + len(set(window) & seen) < len(window)
             or any(row["truncated"] for row in result), "selected_tokens_estimate": tokens,
             "remaining_estimate": tracked["budget"] - tracked["used"], "trust": "untrusted-original"}
+    if activity_status:
+        result["utilization"] = {"task": task, "state": activity_status}
+    return result
 
 
 def selected_bytes(value):

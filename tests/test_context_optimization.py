@@ -105,6 +105,109 @@ def test_missing_local_charter_has_explicit_fallback_without_remote_access(check
     assert result["items"] == []
 
 
+def test_task_utilization_opt_in_scopes_retrieval_and_expansion(checkout, capsys):
+    from aek import workflow
+
+    with Store(checkout).transaction() as conn:
+        workflow.create(conn, "instrumented", "Review kernel", ["Evidence"], {})
+        row = workflow.create(conn, "previous", "Prior review", ["Evidence"], {})
+        put(conn, "workflow", "previous", row | {"stage": "COMPLETE"}, replace=True)
+    args = ("retrieve", "kernel", "--backend", "native", "--path", "kernel.py", "--budget", "1600")
+    first = call(checkout, capsys, *args, "--workflow", "instrumented", "--receipt", "earlier")
+    assert "utilization" not in first
+    with (checkout / ".aek/project.toml").open("a", encoding="utf-8") as config:
+        config.write("\n[observability]\ntask_utilization = true\n")
+    assert call(checkout, capsys, "expand", "earlier", first["items"][0]["id"])["source"] == "kernel.py"
+    assert "utilization" not in call(checkout, capsys, *args)
+    assert "utilization" not in call(checkout, capsys, *args, "--workflow", "previous")
+    assert "utilization" not in call(checkout, capsys, *args, "--workflow", "instrumented", "--level", "0")
+    call(checkout, capsys, *args, "--workflow", "instrumented")
+    named = call(checkout, capsys, *args, "--workflow", "instrumented", "--receipt", "later")
+    assert named["utilization"]["state"] == "recorded"
+    expanded = call(checkout, capsys, "expand", "later", named["items"][0]["id"], "--radius", "2")
+    assert expanded["utilization"]["state"] == "recorded"
+    report = call(checkout, capsys, "report", "--workflow", "instrumented")
+    activity = report["task_utilization"]
+    assert activity["operations"] == {"retrieve": 2, "expand": 1}
+    assert activity["receipts"] == ["later"]
+    assert activity["repeated_evidence_deliveries"] == len(named["items"])
+    assert activity["native_session"] is None and activity["reported_provider_tokens"] is None
+    assert call(checkout, capsys, "report", "--workflow", "instrumented") == report
+    assert call(checkout, capsys, "purge", "utilization")["deleted"] == 3
+    after = call(checkout, capsys, "report", "--workflow", "instrumented")
+    assert after["local_receipts"] == report["local_receipts"]
+    assert after["task_utilization"]["operations"] == {}
+
+
+def test_utilization_failure_does_not_create_successful_activity_or_corrupt_receipt(checkout, capsys, monkeypatch):
+    from aek import task_utilization, workflow
+
+    row = {"kind": "knowledge", "title": "Fixture evidence", "summary": "Review the kernel"}
+    with Store(checkout).transaction() as conn:
+        workflow.create(conn, "inspect", "Review kernel", ["Evidence"], {})
+        knowledge.knowledge(conn, "fixture", row)
+    with (checkout / ".aek/project.toml").open("a", encoding="utf-8") as config:
+        config.write("\n[observability]\ntask_utilization = true\n")
+    call(checkout, capsys, "retrieve", "fixture", "--intent", "failure", "--workflow", "inspect",
+         "--receipt", "failed", fail="Supply an approved existing")
+    original = task_utilization.record
+
+    def interrupt(conn, cfg, observation):
+        original(conn, cfg, observation)
+        raise Error("Fixture journal interruption")
+
+    monkeypatch.setattr(task_utilization, "record", interrupt)
+    completed = call(checkout, capsys, "retrieve", "fixture", "--intent", "history", "--workflow", "inspect",
+                     "--receipt", "completed")
+    assert completed["utilization"]["state"] == "recording-failed"
+    report = call(checkout, capsys, "report", "--workflow", "inspect")
+    assert report["task_utilization"]["outcomes"] == {"failed": 1}
+    assert [receipt["id"] for receipt in report["local_receipts"]] == ["completed"]
+
+
+def test_compact_uses_exact_selected_evidence_and_full_budget(checkout, capsys):
+    args = ("retrieve", "kernel", "--backend", "native", "--path", "kernel.py", "--budget", "1200")
+    full = call(checkout, capsys, *args)
+    brief = call(checkout, capsys, *args, "--representation", "compact", "--receipt", "compact")
+    assert full["omitted"] == brief["omitted"]
+    assert full["remaining_estimate"] == brief["remaining_estimate"]
+    assert brief["representation"]["rendered"]["selected_bytes"] < full["metrics"]["selected_bytes"]
+    for left, right in zip(full["items"], brief["items"], strict=True):
+        fields = ("id", "location", "source", "source_sha256", "revision_or_version", "freshness",
+                  "trust", "type", "excerpt", "expansion")
+        assert all(left.get(field) == right.get(field) for field in fields)
+    item = brief["items"][0]["id"]
+    assert call(checkout, capsys, "expand", "compact", item)["source"] == "kernel.py"
+    (checkout / "kernel.py").write_text("def kernel(value): return value", encoding="utf-8")
+    call(checkout, capsys, "expand", "compact", item, fail="Original bytes changed")
+
+
+def test_utilization_replay_concurrency_and_retention(checkout, monkeypatch):
+    from aek import task_utilization, workflow
+
+    cfg, store = settings(checkout), Store(checkout)
+    with store.transaction() as conn:
+        workflow.create(conn, "review", "Review kernel", ["Evidence"], {})
+    row = task_utilization.observation(checkout, cfg, "fixture", "review", "retrieve",
+                                       "completed", None, "native", {"items_selected": 1}, 0.25)
+    barrier = Barrier(2)
+
+    def write():
+        barrier.wait(timeout=10)
+        return task_utilization.write(store, cfg, row)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = [pool.submit(write) for _ in range(2)]
+        assert sorted(future.result(timeout=15) for future in futures) == ["recorded", "reused"]
+    with store.transaction() as conn:
+        put(conn, task_utilization.KIND, "expired", row | {"id": "expired", "at": "2000-01-01"}, replace=True)
+        monkeypatch.setattr(task_utilization, "MAX_OBSERVATIONS", 1)
+        recent = row | {"id": "recent", "at": "2099-01-01"}
+        assert task_utilization.record(conn, cfg, recent) == "recorded"
+        assert [record["id"] for record in records(conn, task_utilization.KIND)] == ["recent"]
+        assert task_utilization.report(checkout, cfg, conn, "review")["operations"] == {"retrieve": 1}
+
+
 def test_phase_orientation_distinguishes_a_consumer_from_the_producer(checkout, capsys):
     from aek import research, workflow, workflow_modules
 

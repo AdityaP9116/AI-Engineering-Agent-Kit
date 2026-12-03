@@ -1,16 +1,19 @@
 import copy
 import json
+import os
 import platform
 import subprocess
+import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
 
-from aek import coordination, installation, workflow, workspace
+from aek import coordination, installation, knowledge, workflow, workspace
 from aek import environment_registry as env
 from aek.cli import main
-from aek.core import Error, Store, get, now, put, settings
+from aek.context_selection import RECEIPT
+from aek.core import Error, Store, get, now, put, required, settings
 
 PROJECT = "coordination-fixture"
 
@@ -27,7 +30,8 @@ def checkout(tmp_path):
     root = tmp_path / "source"
     root.mkdir()
     git(root, "init", "-q")
-    (root / "approved.txt").write_text("base\n", encoding="utf-8")
+    # Reviewer packets compare exact Git bytes, including line endings.
+    (root / "approved.txt").write_bytes(b"base\n")
     (root / ".gitignore").write_text("private.tmp\n", encoding="utf-8")
     installation.init(root, key=PROJECT)
     git(root, "add", "--", "approved.txt", ".gitignore")
@@ -355,8 +359,12 @@ def test_read_only_review_separates_attestation_and_repository_check(checkout, c
         return
 
     with store.transaction() as conn:
+        evidence |= {"contribution": "useful", "contribution_evidence": "Reviewed the pinned result"}
         verified = coordination.step(checkout, conn, "sample", "verify", evidence)
         report = coordination.report(conn, "sample")["report"]
+        from aek.orchestration_outcomes import task_activity
+
+        activity = task_activity(checkout, cfg, conn, entry["task_id"])
     review = verified["review_result"]
     assert verified["state"] == "verified"
     assert review["execution_attestation"] == "operator-attested"
@@ -364,6 +372,9 @@ def test_read_only_review_separates_attestation_and_repository_check(checkout, c
         "identity": entry["repository"], "approved_commit": entry["base"], "observed_head": actual_head,
     }
     assert report["review_result"] == review
+    assert activity["assignments"][0]["contribution"] == "useful"
+    assert activity["assignments"][0]["recommendation"] is None
+    assert activity["assignments"][0]["native_session"] is None
     assert verified["result"]["changed_files"] == []
 
 
@@ -376,3 +387,150 @@ def test_provider_adapters_and_model_router_are_independent(checkout):
     assert request["model_tier"] == "LIGHTWEIGHT" and request["target"]["id"] == "local"
     with Store(checkout).transaction() as conn, pytest.raises(Error, match="already exists"):
         coordination.propose(checkout, settings(checkout), conn, "sample", contract(checkout))
+
+
+def test_manual_reviewer_packet(checkout):
+    def cli(*args, data=None, error=None):
+        executable = os.environ.get("AEK_TEST_CLI")
+        command = [executable] if executable else [sys.executable, "-m", "aek"]
+        if data is not None:
+            args = (*args, "--data", "-")
+        result = subprocess.run(
+            [*command, "--root", str(checkout), *args], text=True, capture_output=True,
+            input=json.dumps(data) if data is not None else None,
+            env=os.environ | {"PYTHONPATH": str(Path(__file__).resolve().parents[1] / "src")},
+            check=False,
+        )
+        if error:
+            assert result.returncode == 2, result
+            assert error in result.stderr, result.stderr
+        else:
+            assert result.returncode == 0, result.stderr
+            return json.loads(result.stdout)
+
+    def receipt(key):
+        with Store(checkout).transaction(write=False) as conn:
+            return required(conn, RECEIPT, key)
+
+    def approve(key, task="parent"):
+        request = contract(checkout) | {
+            "task_id": task, "objective": "Review the same fixture text",
+            "scope": [], "requirements": {"write": False, "tools": ["git"]},
+            "sources": ["git:approved.txt"], "context_budget": 1800,
+        }
+        preview = cli("delegate", "plan", key, data=request)
+        return cli("delegate", "plan", key, "--approve", preview["digest"], data=request)
+
+    def advance_to_review(task):
+        cli("workflow", "step", task, "execute", data={"summary": "Synthetic fixture"})
+        cli("workflow", "step", task, "verify", data={
+            "results": {"verified": {"passed": True, "evidence": "Fixture text"}},
+        })
+
+    cli("environments", "register", "local", "--observed", data=observation(checkout))
+    assignment = approve("review")
+    request = ("context", "retrieve", "base", "--intent", "source", "--backend", "native",
+               "--path", "approved.txt", "--workflow", "parent", "--budget", "1800")
+    baseline = cli(*request, "--receipt", "baseline")
+    selected = cli(*request, "--receipt", "selected", "--review-evidence")
+    prior = receipt("selected")
+    assert prior["used"] == receipt("baseline")["used"]
+    assert len(selected["items"]) == len(baseline["items"]) == 1
+    for a, b in zip(selected["items"], baseline["items"], strict=True):
+        assert a | {"retrieved_at": b["retrieved_at"]} == b
+
+    payload = {"receipt": "selected", "budget": 1000, "items": selected["items"]}
+    preview = cli("delegate", "review-packet", "review", data=payload)
+    packet, digest = preview["packet"], preview["digest"]
+    assert packet["items"] == selected["items"]
+    assert packet["binding"]["revision"] == assignment["base"]
+    assert preview["packet_tokens_estimate"] == knowledge.estimated_tokens(packet) <= 1000
+    assert "native_launch" not in preview
+    print(f"Equal scope: {len(packet['items'])} item, receipt charge {prior['used']} in both runs, "
+          f"packet estimate {preview['packet_tokens_estimate']} / {payload['budget']}")
+    source = checkout / "approved.txt"
+    source.write_bytes(b"base with a local modification\n")
+    dirty = cli(*request, "--receipt", "dirty", "--review-evidence")
+    cli("delegate", "review-packet", "review",
+        data=payload | {"receipt": "dirty", "items": dirty["items"]}, error="approved Git source")
+    source.write_bytes(b"base\n")
+    cli("delegate", "review-packet", "review", data=payload | {"budget": 100},
+        error="exceeds the explicit budget")
+    cli("delegate", "review-packet", "review", data=payload | {"receipt": "baseline"},
+        error="selected task receipt")
+    changed = [selected["items"][0] | {"provenance": []}]
+    cli("delegate", "review-packet", "review", data=payload | {"items": changed},
+        error="selected task receipt")
+    cli("delegate", "review-packet", "review", "--approve", "wrong", "--supplied", "Fixture",
+        data=payload, error="current reviewer packet digest")
+    assert cli("delegate", "status", "review")["state"] == "approved"
+    supplied = cli("delegate", "review-packet", "review", "--approve", digest,
+                   "--supplied", "Synthetic operator delivery", data=payload)
+    assert supplied["digest"] == digest
+    assert receipt("selected") == prior
+    cli("delegate", "step", "review", "confirm", data={"evidence": "Synthetic acknowledgement"})
+
+    result = {
+        "commit": assignment["base"], "behavior": "Compared the selected fixture line",
+        "tests": ["Read fixture line"], "packet": packet,
+        "criteria": {"expected text": {"passed": True, "evidence": "base"}},
+    }
+    for field, value in (("task", "different"), ("assignment", "different"),
+                         ("revision", "0" * 40), ("checkout", "/different")):
+        altered = packet | {"binding": packet["binding"] | {field: value}}
+        cli("delegate", "step", "review", "return", data=result | {"packet": altered},
+            error="supplied digest")
+    cli("delegate", "step", "review", "return", data=result | {"packet": packet | {"items": changed}},
+        error="supplied digest")
+    git(checkout, "commit", "--allow-empty", "-qm", "Different revision")
+    cli("delegate", "step", "review", "return", data=result, error="approved checkout and source revision")
+    git(checkout, "checkout", "--detach", assignment["base"])
+    assert cli("delegate", "status", "review")["state"] == "execution-confirmed"
+    cli("delegate", "step", "review", "return", data=result)
+
+    verification = {"reviewer": "Fixture verifier", "evidence": "Checked fixture by hand"}
+    cli("delegate", "step", "review", "verify", data=verification, error="supplied digest")
+    verified = cli("delegate", "step", "review", "verify", data=verification | {"packet_digest": digest})
+    assert verified["review_result"]["packet_digest"] == digest
+    assert verified["review_result"]["execution_attestation"] == "operator-attested"
+    assert cli("delegate", "export", "review")["digest"] == assignment["approval"]
+    cli("delegate", "report", "review", error="local to the approved checkout")
+
+    approve("second-review")
+    second = cli("delegate", "review-packet", "second-review", data=payload)
+    assert second["digest"] != digest
+    cli("delegate", "review-packet", "second-review", "--approve", second["digest"],
+        "--supplied", "Synthetic second delivery", data=payload)
+    cli("delegate", "step", "second-review", "confirm", data={"evidence": "Fixture acknowledgement"})
+    cli("delegate", "step", "second-review", "return", data=result, error="supplied digest")
+    assert cli("delegate", "status", "second-review")["state"] == "execution-confirmed"
+    cli("delegate", "step", "second-review", "cancel", data={"reason": "Fixture replay checked"})
+
+    cli("workflow", "start", "different", "--objective", "Other task", "--criterion", "verified")
+    cli("workflow", "step", "different", "understand", data={"scope": "Same fixture scope"})
+    cli("workflow", "step", "different", "diagnose", data={
+        name: "Synthetic fixture" for name in ("observation", "hypothesis", "experiment", "result", "evidence")
+    })
+    cli("workflow", "step", "different", "plan", data={"steps": ["Read the fixture"]})
+    approve("other-review", task="different")
+    cli("delegate", "review-packet", "other-review", data=payload, error="selected task receipt")
+    cli("delegate", "handoff", "other-review", "--supplied", "Normal manual handoff")
+    cli("delegate", "step", "other-review", "confirm", data={"evidence": "Fixture acknowledgement"})
+    cli("delegate", "step", "other-review", "return", data=result, error="no supplied reviewer packet")
+    cli("delegate", "step", "other-review", "return", data={k: v for k, v in result.items() if k != "packet"})
+    cli("delegate", "step", "other-review", "verify", data=verification)
+    cli("delegate", "report", "other-review")
+
+    review = verification | {"disposition": "accepted", "review_assignment": "review", "packet_digest": digest}
+    advance_to_review("different")
+    cli("workflow", "step", "different", "review", data=review, error="assignment for this task")
+    advance_to_review("parent")
+    cli("workflow", "step", "parent", "review", data=review | {"packet_digest": "wrong"},
+        error="supplied digest")
+    accepted = cli("workflow", "step", "parent", "review", data=review)
+    assert accepted["stage"] == "RECORD"
+    assert accepted["history"][-1]["evidence"]["review_packet"] == {
+        "assignment": "review", "packet_digest": digest,
+    }
+    cli("workflow", "step", "parent", "review", data=review, error="cannot run in RECORD")
+    assert receipt("selected") == prior

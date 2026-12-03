@@ -66,7 +66,9 @@ def _git(root: Path, *args: str, missing_ok=False) -> bytes:
         result = subprocess.run(
             [git, "-c", "core.fsmonitor=false", *args], cwd=root,
             stdin=subprocess.DEVNULL, capture_output=True, timeout=15, check=False,
-            env=tool_environment() | {"GIT_OPTIONAL_LOCKS": "0"},
+            env=tool_environment() | {
+                "GIT_OPTIONAL_LOCKS": "0", "GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": "",
+            },
         )
     except subprocess.TimeoutExpired:
         raise Error("Git inventory timed out") from None
@@ -170,19 +172,22 @@ def graph_inputs(root: Path, cfg: dict, stage: Path | None = None) -> tuple[dict
     return result, skipped
 
 
-def native(root: Path, cfg: dict, term: str, intent: str, limit: int, path=None, *, start=1) -> tuple[list, dict]:
+def native(root: Path, cfg: dict, term: str, intent: str, limit: int, path=None, *,
+           start=1, skip_path=None, code_only=False) -> tuple[list, dict]:
     hits = []
     unreadable = 0
     searched = 0
     total = 0
     truncated = False
-    names = inventory(root, cfg)
+    names = inventory(root, cfg, code_only=code_only)
     if path:
         project_path(root, path)
         names = [name for name in names if name == path or name.startswith(f"{path}/")]
     symbol = re.compile(rf"(?<![\w]){re.escape(term.split('/')[-1])}(?![\w])", re.IGNORECASE)
     needle = term.casefold()
     for name in names:
+        if name == skip_path:
+            continue
         if intent == "file":
             if needle in name.casefold():
                 hits.append({"path": name, "match": "filename"})

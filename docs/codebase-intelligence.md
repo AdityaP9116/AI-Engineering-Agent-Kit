@@ -103,3 +103,35 @@ uv run --locked python examples/codebase_intelligence_benchmark.py --live
 Set `AEK_LIVE_GRAPHIFY=1` or `AEK_LIVE_SERENA=1` to opt into the corresponding tests in `tests/test_intelligence_live.py`. The live benchmark and tests use temporary synthetic repositories. Serena may require its language server to be installed by upstream tooling. No model credentials are used.
 
 The benchmark repeats six fixed questions across native, native plus Serena, native plus Graphify, and unified retrieval. It reports fixture coverage and extra paths, end-to-end latency, top-level queries and calls, serialized evidence size, and estimated context. Tool setup and cold versus warm graph times are recorded separately. Provider usage is unavailable. See the [validation audit](audits/codebase-intelligence-validation.md) for the recorded run.
+
+## Codebase Understanding
+
+From a Git worktree root, point the command at one file. AEK project initialization and registration are optional.
+
+```sh
+aek intelligence understand src/aek/intelligence.py --symbol plan --change codebase-intelligence
+```
+
+Read the three steps in order.
+
+1. Open the worktree excerpt at its reported path and line. Use `--line` to start at a specific definition or branch. `sha256` identifies the bytes read, including local edits.
+2. Compare Git's recent commits for that exact path with the selected OpenSpec change and, if available, a local decision. Git subjects record what authors said about committed changes. OpenSpec excerpts distinguish a path mention, a symbol mention, and an operator-selected document. Confirm applicability against the original requirement. Supply `--decision ID` to read one local decision with an exact `git:PATH` or `git:PATH#L…` citation. Check its recorded status, source and applicability before relying on it.
+3. Follow a Python import declaration and a lexical candidate into original source. The import syntax is direct evidence. Its runtime resolution, lexical matches, and possible effects on consumers need verification. For other languages, read dependency declarations in the source and use the reported lexical leads. Every source location refers to the worktree, and commit IDs refer to HEAD history.
+
+Check the path, line and digest again before making a claim. For the example above, find the Graphify branch of `plan` and trace a ready index and an unavailable index. The check is that a ready, scoped index can select Graphify, while an unavailable index falls back to native lookup. Find the branch in the source, then find a regression in [the intelligence tests](../tests/test_intelligence.py). For a beginner exercise, explain both outcomes in one sentence each and cite the lines that support them. Try the same exercise on a different module by finding an accepted input and a rejected input. Mark a link unverified if the trail ends at a lexical match or external dependency.
+
+The command uses Git and the checked-out files. It honors the existing intelligence globs and excludes ignored, private and linked paths. It returns up to six items per evidence group, with bounded source sizes, excerpts and lexical scanning. History uses the exact filename at HEAD across commits. Partial clones skip history to avoid lazy fetch. An idle rollback-mode knowledge store is optional. Missing or unavailable evidence leaves the other steps usable. The command starts no workflow, changes no config, invokes no provider and performs no install or network operation.
+
+Use `--optional-guidance` to show the existing Graphify and Serena navigation options. For Graphify, assess an already available fresh local index using the documented dependency or impact route. For Serena, confirm the active project, language server and advertised read tool before using the existing host-mediated route. The understanding command runs neither integration, and native lexical matches remain available without them.
+
+### Phase D candidate review
+
+This review uses the checked-in [candidate inventory](post-release-roadmap.md#candidate-inventory) and local AEK contracts. Upstream revisions, licenses, dependencies and behavior were outside this review. No candidate was downloaded or activated.
+
+| Candidate | Potential use in the checked-in plan | Local Phase D capability |
+| --- | --- | --- |
+| Ponytail | Review whether an implementation can reuse existing mechanisms while preserving correctness and performance. | The CLI composes native scope, Git, OpenSpec and local knowledge. |
+| Claude Code Setup | Propose capabilities that fit a repository and its host. | AEK documents the existing Graphify and Serena contracts. The operator can request guidance explicitly. |
+| Agent Reach | Discover relevant public material under a separate, scoped authorization. | Inspection reads local evidence and opens no external sources. |
+| Learn Codebase | Structure a walkthrough and a small exercise around real source. | The CLI returns a three-step reading path, evidence limits, a check and an exercise. |
+| Rune | Develop source-grounded diagrams and documentation for a walkthrough. | Reading paths and tutorials are available as structured CLI output and checked-in Markdown. Diagram generation remains a candidate. |

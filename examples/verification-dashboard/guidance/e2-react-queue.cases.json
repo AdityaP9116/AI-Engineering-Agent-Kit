@@ -1,0 +1,12 @@
+{
+  "cases": [
+    {
+      "task": "React state and rendering decisions in a fetched queue",
+      "expected_activate": true
+    },
+    {
+      "task": "Proofread a newsletter draft",
+      "expected_activate": false
+    }
+  ]
+}

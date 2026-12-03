@@ -68,6 +68,13 @@ def recognized_skill_hashes(key):
 
 
 TEMPLATES = {
+    "full-stack": {
+        "title": "Full-stack development",
+        "practices": "Verify a user journey through accessible UI, API and storage before delivery.",
+        "modules": ["architecture", "planning", "implementation", "verification",
+                    "optimization", "delivery"],
+        "recipes": ["feature-development"],
+    },
     "ai-kernels": {
         "title": "AI/ML and kernel engineering",
         "practices": "Pin correctness references, hardware and compiler constraints, baselines and profiling.",

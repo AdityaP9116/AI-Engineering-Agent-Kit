@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Engineering Verification Queue</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <header class="masthead">
+    <div class="shell masthead-inner">
+      <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+      <span class="brand">Engineering <span class="brand-divider">/</span> Verification</span>
+      <span class="dataset-label"><span aria-hidden="true"></span> Demo dataset</span>
+    </div>
+  </header>
+  <main class="shell">
+    <header class="intro">
+      <h1>Verification queue</h1>
+      <p>Review check outcomes and inspect the evidence behind each run.</p>
+    </header>
+
+    <section class="overview" aria-labelledby="overview-heading">
+      <div class="section-label">
+        <h2 id="overview-heading">Queue overview</h2>
+        <span id="queue-total"></span>
+      </div>
+      <dl class="metrics">
+        <div><dt class="status-mark pass">Pass</dt><dd id="count-pass">–</dd></div>
+        <div><dt class="status-mark fail">Fail</dt><dd id="count-fail">–</dd></div>
+        <div><dt class="status-mark running">Running</dt><dd id="count-running">–</dd></div>
+        <div><dt class="status-mark queued">Queued</dt><dd id="count-queued">–</dd></div>
+      </dl>
+    </section>
+
+    <div class="workspace">
+      <section class="panel queue-panel" aria-labelledby="queue-heading">
+        <header class="panel-header">
+          <h2 id="queue-heading">Verification runs</h2>
+          <p id="results-count"></p>
+        </header>
+        <div class="filters">
+          <div class="field">
+            <label for="search">Search runs</label>
+            <div class="search-field">
+              <span class="search-icon" aria-hidden="true"></span>
+              <input id="search" type="search" placeholder="Search by ID, check, or owner" autocomplete="off" spellcheck="false">
+            </div>
+          </div>
+          <div class="field">
+            <label for="status-filter">Status</label>
+            <select id="status-filter">
+              <option value="">All statuses</option>
+              <option>Pass</option>
+              <option>Fail</option>
+              <option>Running</option>
+              <option>Queued</option>
+            </select>
+          </div>
+        </div>
+        <table id="queue-table">
+          <caption class="sr-only">Verification runs. Choose a check to view its evidence.</caption>
+          <thead><tr><th scope="col">Run ID</th><th scope="col">Check</th><th scope="col">Status</th><th scope="col">Owner</th></tr></thead>
+          <tbody id="queue-rows"></tbody>
+        </table>
+        <div id="queue-message" class="queue-message" hidden>
+          <div id="message-icon" class="message-icon" aria-hidden="true"></div>
+          <h3 id="message-title"></h3>
+          <p id="message-description"></p>
+          <button id="message-action" class="action-button" type="button" hidden></button>
+        </div>
+      </section>
+
+      <section class="panel detail-panel" aria-labelledby="detail-heading">
+        <header class="panel-header detail-header">
+          <span class="detail-icon" aria-hidden="true"></span>
+          <h2 id="detail-heading">Run detail</h2>
+        </header>
+        <div id="run-detail" class="detail-body" hidden>
+          <p id="detail-id" class="detail-id"></p>
+          <h3 id="detail-check" tabindex="-1"></h3>
+          <dl class="detail-meta">
+            <div><dt>Status</dt><dd id="detail-status" class="status-pill"></dd></div>
+            <div><dt>Owner</dt><dd id="detail-owner"></dd></div>
+          </dl>
+          <div class="evidence">
+            <h4>Evidence</h4>
+            <p id="detail-evidence"></p>
+          </div>
+          <button id="back-to-runs" class="back-to-runs" type="button">Back to selected run</button>
+        </div>
+        <p id="detail-placeholder" class="detail-placeholder" hidden></p>
+      </section>
+    </div>
+    <p id="announcement" class="sr-only" role="status"></p>
+    <noscript><p class="noscript">Enable JavaScript to review the demo verification queue.</p></noscript>
+  </main>
+</body>
+</html>

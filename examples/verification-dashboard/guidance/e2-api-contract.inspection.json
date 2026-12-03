@@ -1,0 +1,10 @@
+{
+  "profiles": [
+    "full-stack"
+  ],
+  "providers": [
+    "codex"
+  ],
+  "license": "MIT",
+  "license_evidence": "Addy Osmani root MIT LICENSE at 57d90c8b288b6d87787e6451f24af6e095ef4488"
+}

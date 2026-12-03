@@ -48,6 +48,9 @@ def add_parser(commands) -> None:
     actions = group.add_subparsers(dest="action", required=True)
     actions.add_parser("status")
     actions.add_parser("doctor")
+    from aek import codebase_understanding
+
+    codebase_understanding.add_parser(actions)
     for name in ("index", "refresh"):
         cmd = actions.add_parser(name)
         cmd.add_argument("--force", action="store_true", default=name == "refresh")

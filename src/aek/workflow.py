@@ -104,7 +104,7 @@ def create(conn, key: str, objective: str, criteria: list[str], task: dict, chan
         change = key
     value = {
         "id": identifier(key), "objective": line(objective, "Objective"),
-        "criteria": criteria, "task": normalized, "change": change,
+        "criteria": criteria, "task": normalized, "task_declared": sorted(task), "change": change,
         "stage": "UNDERSTAND", "history": [], "failures": {}, "attempt": 0,
         "created_at": now(), "updated_at": now(),
         "workflow": ("small", "moderate", "major")[max(normalized["complexity"], normalized["risk"]) - 1],
@@ -246,6 +246,10 @@ def advance(conn, root: Path, key: str, event: str, evidence: dict) -> dict:
             "reviewer": line(evidence.get("reviewer"), "Reviewer"),
             "evidence": line(evidence.get("evidence"), "Review evidence"),
         }
+        if "review_assignment" in evidence or "packet_digest" in evidence:
+            from aek.review_packet import workflow_evidence
+
+            details["review_packet"] = workflow_evidence(root, conn, task, evidence)
         stage = "RECORD" if disposition == "accepted" else "DIAGNOSE_OR_RESEARCH"
     elif (event, stage) == ("record", "RECORD"):
         handoff = required(conn, "handoff", identifier(evidence.get("handoff")))

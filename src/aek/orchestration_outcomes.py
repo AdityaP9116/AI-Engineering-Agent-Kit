@@ -146,3 +146,40 @@ def report(conn, key=None):
             "reviewed_outcomes": len(outcomes), "actual_strategies": dict(Counter(row["actual"] for row in outcomes)),
             "reported_usage_records": sum(row["usage_record"] is not None for row in outcomes),
             "usage_report": "aek usage report"}
+
+
+def task_activity(root, cfg, conn, task):
+    from aek import task_utilization, usage_observations
+
+    parent = task_utilization.current_task(conn, cfg, task)
+    if parent is None:
+        raise Error("Select a workflow in this project checkout")
+    recommendations = {row["id"]: row for row in records(conn, RECOMMENDATION)
+                       if row["project"] == cfg["project"]["id"] and row["decision"]["parent"] == task}
+    outcomes = [row for row in records(conn, OUTCOME) if row["id"] in recommendations
+                and row["recommendation_digest"] == recommendations[row["id"]]["digest"]]
+    assignments = []
+    for row in records(conn, coordination.KIND):
+        if row["project"] != cfg["project"]["id"] or row["task_id"] != task:
+            continue
+        linked = row.get("orchestration") or {}
+        recommendation = recommendations.get(linked.get("id"))
+        review = row.get("review_result", {})
+        verified = row["state"] in {"verified", "integration-approved"} and bool(review)
+        assignments.append({
+            "id": row["id"], "state": row["state"], "approved_host": row["provider"],
+            "approved_model": row["model"], "approved_contract": row.get("approval"),
+            "recommendation": recommendation["id"] if recommendation and recommendation["digest"] == linked["digest"] else None,
+            "execution": "operator-attested" if row.get("execution") else None,
+            "repository_verification": "recorded" if verified and review.get("repository_verification") else None,
+            "reviewed": verified, "reviewer": review.get("reviewer") if verified else None,
+            "contribution": review.get("contribution") if verified else None,
+            "native_session": None,
+        })
+    return {
+        "project": cfg["project"]["id"], "task": task, "stage": parent["stage"],
+        "recommendations": sorted(recommendations), "assignments": assignments,
+        "outcomes": [{"id": row["id"], "assessment": row["assessment"]} for row in outcomes],
+        "utilization": task_utilization.report(root, cfg, conn, task),
+        "usage": usage_observations.report(conn, root, cfg, task=task),
+    }

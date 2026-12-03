@@ -84,7 +84,12 @@ def analyze(supplied, parent=None, effort=None):
             env.bounded_text(value, key, 100)
     failures = sum(parent["failures"].values()) if parent else 0
     task["previous_failures"] = max(task["previous_failures"], failures)
-    provenance = {k: "workflow" if k in observations else "default" for k in task}
+    declared = parent.get("task_declared") if parent else []
+    provenance = {
+        key: "workflow-origin-unknown" if declared is None else
+        "workflow-declared" if key in declared else "default"
+        for key in task
+    }
     provenance.update({k: "supplied" for k in supplied})
     if failures and failures == task["previous_failures"]:
         provenance["previous_failures"] = "workflow-verification-history"
@@ -108,11 +113,13 @@ def analyze(supplied, parent=None, effort=None):
         caution.append("Re-diagnose using new evidence before repeating an approach.")
     if advanced_checks:
         caution.append("Use independent evidence for the requested verification.")
+    observed_fields = {"context_tokens", "estimated_tokens", "tools", "previous_failures", "independent_specialties"}
+    unknown = {key for key in observed_fields if provenance[key] in {"default", "workflow-origin-unknown"}}
     return {"profile": task, "provenance": provenance, "difficulty": difficulty, "target_tier": target,
             "effort": desired, "effort_source": "operator override" if effort else "deterministic heuristic",
             "deterministic": task["category"] == "mechanical" and difficulty == 1 and not task["tools"],
             "context_required": max(task["estimated_tokens"], task["context_tokens"]),
-            "unknown": sorted({"domain", "verification"} - extras.keys()), "cautions": caution}
+            "unknown": sorted(unknown | ({"domain", "verification"} - extras.keys())), "cautions": caution}
 
 
 def configured(cfg, host, model):

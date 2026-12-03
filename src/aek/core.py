@@ -40,6 +40,7 @@ PROFILES = {
     "robotics": ("robotics-validation",),
     "hardware-eda": ("rtl-verification",),
     "devops": ("infrastructure-review",),
+    "full-stack": (),
 }
 SECRET = re.compile(
     r"(?i)(?:\b(?:sk-[a-z0-9_-]{8,}|ntn_[a-z0-9_-]{8,}|gh[pousr]_[a-z0-9_]{8,}"
@@ -151,8 +152,13 @@ def settings(root: Path) -> dict:
         raise Error("Run aek init in this repository first") from exc
     except tomllib.TOMLDecodeError as exc:
         raise Error(f"Invalid TOML in {CONFIG}. Correct the project configuration and retry") from exc
-    if set(data) - {"schema", "project", "context", "models", "api", "intelligence"} or type(data.get("schema")) is not int or data["schema"] != 1:
+    if (set(data) - {"schema", "project", "context", "models", "api", "intelligence", "observability"}
+            or type(data.get("schema")) is not int or data["schema"] != 1):
         raise Error("Unsupported project configuration schema or section")
+    observability = data.get("observability", {})
+    if (not isinstance(observability, dict) or set(observability) - {"task_utilization"}
+            or type(observability.get("task_utilization", False)) is not bool):
+        raise Error("Set observability.task_utilization to true or false")
     project = data.get("project")
     if not isinstance(project, dict) or set(project) != {"id", "name", "profile", "mode", "providers", "notion_mcp"}:
         raise Error("Invalid [project] keys")

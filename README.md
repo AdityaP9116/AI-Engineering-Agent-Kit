@@ -24,7 +24,7 @@ Choose a module or recipe with `aek workflow start`. After saving a task-bound h
 |---|---|---|
 | Central management | `aek config`, `aek projects`, `aek upgrade` | User defaults, checkout references, approved adapter updates and recovery |
 | Engineering workflow | `aek workflow` | Transactional states, approval fingerprints, diagnostic retry gates, criterion-by-criterion verification, review, handoff |
-| Project profiles | `aek profile list` | Five domain profiles and a general profile, with Codex and Claude adapters generated from one skill library |
+| Project profiles | `aek profile list` | Opt-in domain profiles and a general profile, with Codex and Claude adapters generated from one skill library |
 | Routing and usage | `aek models`, `aek usage` | Capability routing, native handoff arguments, opt-in paid API requests, observed counters |
 | Project memory | `aek context`, `aek knowledge`, `aek handoff` | Ranked evidence, freshness, deduplication, conflict hints, explicit cross-project retrieval |
 | Codebase intelligence | `aek intelligence` | Scoped source search, optional Graphify relationships, Serena host navigation, and existing knowledge retrieval |

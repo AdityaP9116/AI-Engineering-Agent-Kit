@@ -22,6 +22,29 @@ A plan accepts `motivation`, `scope`, `questions`, `search_terms`, `criteria`, `
 
 Use the project mode and tighten individual phase limits with `budget`. The maximum extract corpus sizes are 750,000, 2,000,000 and 4,000,000 bytes respectively. Result expansion ceilings are 8, 14 and 24. Default Crossref socket timeouts are 8, 12 and 18 seconds. AEK runs at most one request per accepted preview and no automatic model or specialist calls. A pending or failed attempt consumes allowance. Completed requests reuse their recorded response.
 
+## Record and review evidence chronology
+
+Use `aek research add PHASE source ID --data FILE` for documentary observations and interactive research events. Keep the existing `reference` field as the pointer to the document or interaction record. Use `aek research add PHASE result ID --data FILE` for experimental measurements. Keep the existing `experiment` and `artifact` fields as the links to the phase's experiment and run output. You can add an existing local workflow's `task_id` when creating a phase to identify the producing task. A linked follow-up phase declares its own task.
+
+Add an optional `chronology` object to the source or result payload. For example, a source observed at a specific revision could include the following.
+
+```json
+{
+  "chronology": {
+    "type": "documentary-observation",
+    "occurred_at": "2025-02-01T14:00:00Z",
+    "revision": "v2",
+    "expires_at": "2025-03-01T14:00:00Z"
+  }
+}
+```
+
+Use `interactive-event` for an interaction and `experimental-measurement` for a recorded result. Supply the time of the observation, interaction or run in `occurred_at`, and the source or output revision in `revision`. AEK sets `recorded_at` when it accepts the record. Timestamps in `chronology` use ISO 8601 with an explicit UTC offset. Use `expires_at` when the evidence has a review deadline.
+
+Run `aek research show PHASE --review` for the phase report or add `--item ID` to inspect one record. The report identifies missing chronology, stale dependencies and expiry, with a next action for affected records. Legacy records retain their original recording time and show unknown chronology. Current means that the applicable local checks found no issue. Operator-supplied chronology and revision remain declarations, and existing scientific checks still govern artifact and citation verification.
+
+At expiry, affected evidence becomes historical-only in the existing freshness checks. Review the original evidence and record a new observation or measurement under a new evidence ID when refresh is warranted. For a completed phase, use a linked follow-up phase. The existing synthesis limitation path remains available when historical evidence is needed.
+
 ## Find and verify scholarly sources
 
 Crossref is the active public adapter. It accepts a generic query or exact DOI, prints a preview first, and sends only that approved value to Crossref. Never use private research questions, internal terms, identifying data or credentials in a public query. Existing manual source intake remains the fallback for missing or cross-registered DOI metadata and for arXiv, OpenAlex, Semantic Scholar, PubMed and Europe PMC results.

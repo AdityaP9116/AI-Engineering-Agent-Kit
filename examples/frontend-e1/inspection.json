@@ -1,0 +1,6 @@
+{
+  "profiles": ["full-stack"],
+  "providers": ["codex"],
+  "license": "MIT",
+  "license_evidence": "Rune root LICENSE at 44fe8d55e77a40da19db150f6b5b6a4b83551418; exact text included in the adapted bundle."
+}
