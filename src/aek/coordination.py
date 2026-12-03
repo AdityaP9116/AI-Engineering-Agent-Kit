@@ -167,7 +167,7 @@ def propose(root, cfg, conn, key, data, approval=None):
 def export_assignment(conn, key):
     record = required(conn, KIND, identifier(key))
     state_keys = {"state", "approval", "updated_at", "workspace", "handoff", "execution", "result", "review_result",
-                  "integration", "cancelled", "received", "handoff_metrics", "revisions"}
+                  "integration", "cancelled", "received", "handoff_metrics", "revisions", "review_packet"}
     contract = {name: value for name, value in record.items() if name not in state_keys}
     if workspace.digest(contract) != record["approval"]:
         raise Error("Assignment no longer matches its approved contract")
@@ -240,7 +240,7 @@ def _assignment_location(root, entry):
         raise Error("Run this action from the approved target checkout")
 
 
-def handoff(root, cfg, conn, key, supplied=None):
+def handoff(root, cfg, conn, key, supplied=None, *, review_data=None, approval=None):
     entry = required(conn, KIND, identifier(key))
     if entry["requirements"]["write"]:
         if entry["state"] != "workspace-prepared":
@@ -251,6 +251,20 @@ def handoff(root, cfg, conn, key, supplied=None):
         if entry["state"] != "approved":
             raise Error("Approve this read-only assignment before issuing a handoff")
         directory = entry["target"]["repository"]["path"]
+    if review_data is not None:
+        from aek import review_packet
+        from aek.context_selection import scope
+
+        packet, estimate = review_packet.prepare(root, cfg, conn, entry, review_data)
+        digest = workspace.digest(packet)
+        if (supplied is not None or approval is not None) and (supplied is None or approval != digest):
+            raise Error("Supply a manual receipt and the current reviewer packet digest together")
+        result = {"state": "handoff-preview", "packet": packet, "digest": digest, "manual": True,
+                  "packet_tokens_estimate": estimate}
+        if supplied is not None:
+            entry["review_packet"] = {"digest": digest, "binding": packet["binding"], "scope": scope(root, cfg)}
+        return _supply(conn, key, entry, result, supplied)
+
     packet = _packet(entry)
     remaining = entry["context_budget"] - knowledge.estimated_tokens(packet)
     if "orchestration" in entry:
@@ -273,6 +287,10 @@ def handoff(root, cfg, conn, key, supplied=None):
     result = {"state": "handoff-preview", "target": entry["target"]["id"],
               "native_launch": {"cwd": directory, "argv": argv, "manual": True},
               "packet": packet, "trust": "untrusted-evidence"}
+    return _supply(conn, key, entry, result, supplied)
+
+
+def _supply(conn, key, entry, result, supplied):
     if supplied is not None:
         parent = get(conn, "workflow", entry["task_id"])
         note = _text(supplied, "handoff receipt")
@@ -283,7 +301,7 @@ def handoff(root, cfg, conn, key, supplied=None):
         })
         entry |= {"state": "handoff-supplied", "handoff": record["id"], "updated_at": now()}
         if entry.get("orchestration"):
-            entry["handoff_metrics"] = {"packet_tokens_estimate": knowledge.estimated_tokens(packet),
+            entry["handoff_metrics"] = {"packet_tokens_estimate": knowledge.estimated_tokens(result["packet"]),
                                         "approved_ceiling": entry["context_budget"]}
         put(conn, KIND, key, entry, replace=True)
         result.update(state="handoff-supplied", receipt=record["id"])
@@ -374,6 +392,8 @@ def report(conn, key):
     entry = required(conn, KIND, identifier(key))
     if entry["state"] not in {"verified", "integration-approved"}:
         raise Error("Verify the result in its target environment before exporting it")
+    if "review_packet" in entry:
+        raise Error("Reviewer packet results are local to the approved checkout")
     packet = {field: entry[field] for field in ("id", "approval", "result", "execution", "review_result")}
     return {"report": packet, "digest": workspace.digest(packet)}
 
@@ -440,6 +460,12 @@ def step(root, conn, key, event, data):
                     raise Error("Read-only results must refer to the approved base")
                 paths = []
             entry["result"] = _result(entry, data, paths, head)
+            if "review_packet" in entry or "packet" in data:
+                from aek import review_packet
+
+                if not isinstance(data.get("packet"), dict):
+                    raise Error("Return the supplied reviewer packet with the result")
+                entry["result"]["packet_digest"] = review_packet.reconcile(root, conn, entry, packet=data["packet"])
         elif event == "verify":
             if not all(value["passed"] for value in entry["result"]["criteria"].values()):
                 raise Error("Resolve failed acceptance criteria before verification")
@@ -448,6 +474,13 @@ def step(root, conn, key, event, data):
                 "reviewer": _text(data.get("reviewer"), "reviewer"),
                 "evidence": _text(data.get("evidence"), "reviewer evidence", 500),
             }
+            if "review_packet" in entry or "packet_digest" in data:
+                from aek import review_packet
+
+                digest = review_packet.reconcile(root, conn, entry, digest=data.get("packet_digest"))
+                if entry["result"].get("packet_digest") != digest:
+                    raise Error("Returned evidence does not match this reviewer packet")
+                entry["review_result"]["packet_digest"] = digest
             if "contribution" in data:
                 contribution = data["contribution"]
                 if contribution not in ("useful", "not-useful", "unknown"):
@@ -506,6 +539,8 @@ def add_parsers(commands):
     item(assignments, "report", key=True)
     item(assignments, "receive", key=True, data=True, approve=True)
     item(assignments, "handoff", key=True).add_argument("--supplied", help="Attest that the handoff reached the agent")
+    packet = item(assignments, "review-packet", key=True, data=True, approve=True)
+    packet.add_argument("--supplied", help="Attest manual delivery of the approved reviewer packet")
     event = item(assignments, "step", key=True, data=True)
     event.add_argument("event", choices=(*STEPS, "cancel"))
 
@@ -585,4 +620,6 @@ def run(root, cfg, args, data):
             return receive(root, conn, key, data, args.approve)
         if action == "handoff":
             return handoff(root, cfg, conn, key, args.supplied)
+        if action == "review-packet":
+            return handoff(root, cfg, conn, key, args.supplied, review_data=data, approval=args.approve)
         return step(root, conn, key, args.event, data)

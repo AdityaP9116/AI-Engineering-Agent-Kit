@@ -85,3 +85,25 @@ Worktrunk offers native Git worktree conveniences, branch commands, and optional
 Install optional Graphify and Serena separately for each OS after approval. Use the pins and commands in the [codebase intelligence guide](codebase-intelligence.md). Refresh an environment observation after changing tools or moving the repository. If no environment meets the request, check the listed requirements before revising the task. If a mapped Windows checkout is reported, use a Linux-native clone for writable delegation.
 
 Future remote entries can describe the same capabilities through the registrable environment schema. Connecting to remote hosts or provisioning them is outside this CLI. Repository and tool outputs remain untrusted evidence. AEK sends no handoff or repository content to a native agent automatically.
+
+## Local reviewer packets
+
+Use a read-only specialist assignment in the approved checkout at its exact base. List the intended files as `git:path/to/file` in the approved assignment's sources. The parent workflow must have an approved plan and be in EXECUTE or VERIFY when collecting evidence.
+
+```sh
+aek context retrieve "review question" --intent source --backend native --path path/to/file \
+  --workflow TASK --receipt RECEIPT --review-evidence
+aek delegate review-packet ASSIGNMENT --data packet-input.json
+aek delegate review-packet ASSIGNMENT --data packet-input.json --approve DIGEST \
+  --supplied "Reviewer acknowledged receipt"
+aek delegate step ASSIGNMENT confirm --data acknowledgement.json
+aek delegate step ASSIGNMENT return --data result.json
+aek delegate step ASSIGNMENT verify --data verification.json
+aek workflow step TASK review --data disposition.json
+```
+
+Use project-relative files or stdin. In `packet-input.json`, set `receipt` to the named receipt, `items` to the exact full retrieval objects selected for review, and `budget` to an explicit estimate ceiling within the approved assignment and project limits. Prepare while the receipt is valid. AEK checks the selected IDs, task, provenance and Git bytes without changing the receipt's budget or retention. Send the preview's `packet` manually and attest delivery using its digest.
+
+Add that exact `packet` object to the normal assignment result. Add `packet_digest` to assignment verification. To reconcile it at the parent review gate, add `review_assignment` and `packet_digest` to the normal disposition after the parent reaches REVIEW. The verified assignment and packet must match the current plan attempt, checkout and base. Keep the packet files local and private.
+
+This lane bounds the supplied context. The operator attests reviewer independence, delivery and execution. Filesystem isolation, native session correlation and provider usage are outside its evidence. Linked orchestration and cross-checkout report transfer use their existing interfaces.

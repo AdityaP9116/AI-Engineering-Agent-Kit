@@ -448,7 +448,7 @@ def receipt(prior, key, owner, budget):
             "items": {}, "focused": [], "lines": {}, "attempted": [], "requests": 0, "operations": 0, "summary": {}}
 
 
-def remember(conn, row, selected, used, metrics, attempted, *, task=None):
+def remember(conn, row, selected, used, metrics, attempted, *, task=None, review_task=None):
     check_receipt_capacity(row)
     if row["used"] + used > row["budget"]:
         raise Error("Receipt context budget exhausted. Use a new receipt")
@@ -467,6 +467,8 @@ def remember(conn, row, selected, used, metrics, attempted, *, task=None):
             pointer = {key: item[key] for key in ("source", "location", "source_sha256", "revision_or_version", "backend")}
             if task:
                 pointer["task"] = task
+            if review_task and pointer["backend"] == "native":
+                pointer["review_evidence"] = {"task": review_task, "digest": digest(item)}
             if item.get("excerpt") and not item.get("excerpt_truncated"):
                 key = digest([pointer["source"], pointer["source_sha256"], pointer["revision_or_version"]])
                 row["lines"].setdefault(key, []).append(pointer["location"]["line"])

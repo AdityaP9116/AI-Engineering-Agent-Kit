@@ -10,7 +10,7 @@ from aek import context_artifacts as artifacts
 from aek import context_docs, intelligence, knowledge, task_utilization
 from aek import context_selection as selection
 from aek import intelligence_source as source
-from aek.core import Error, Store, get, identifier, records, redact, trusted_command
+from aek.core import Error, Store, get, identifier, records, redact, required, trusted_command
 from aek.environment_registry import active_kind, storage
 
 PINS = {"context-mode": "2.2.1", "context7": "4.7.3", "repomix": "1.19.0"}
@@ -40,6 +40,7 @@ def add_parsers(commands):
         cmd.add_argument("--workflow")
         cmd.add_argument("--level", type=int, choices=(0, 1, 2), default=2)
         if action == "retrieve":
+            cmd.add_argument("--review-evidence", action="store_true", help="Bind full local evidence to a task receipt")
             cmd.add_argument("--representation", choices=("full", "compact"), default="full")
         cmd.add_argument("--limit", type=int, default=8)
         cmd.add_argument("--backend-limit", type=int, default=12)
@@ -167,8 +168,16 @@ def retrieve(root, cfg, args):
     snapshot = tracked = None
     activity = None
     activity_status = None
+    review_task = None
     compact = getattr(args, "representation", "full") == "compact"
     with store.transaction(write=False) as conn:
+        if getattr(args, "review_evidence", False):
+            if not (args.workflow and args.receipt and args.level == 2 and args.backend == "native"
+                    and args.intent == "source" and not compact):
+                raise Error("Review evidence requires full level-2 native source retrieval with --workflow and --receipt")
+            review_task = required(conn, "workflow", identifier(args.workflow))
+            if review_task["stage"] not in {"EXECUTE", "VERIFY"}:
+                raise Error("Review evidence requires a workflow in EXECUTE or VERIFY")
         if args.receipt:
             key = identifier(args.receipt)
             snapshot = get(conn, selection.RECEIPT, key)
@@ -251,9 +260,12 @@ def retrieve(root, cfg, args):
                     raise Error("Receipt reached its item limit. Use a new receipt")
                 if args.level == 2:
                     actual["focused"] = sorted(set(actual["focused"]) | {item["id"] for item in chosen})
+                if review_task and get(conn, "workflow", args.workflow) != review_task:
+                    raise Error("Workflow changed during review evidence retrieval")
                 selection.remember(
                     conn, actual, chosen, used, metrics, detail.get("optional_attempts", []),
                     task=args.workflow if event else None,
+                    review_task=review_task["id"] if review_task else None,
                 )
                 if event:
                     activity_status = task_utilization.observe(conn, cfg, event)

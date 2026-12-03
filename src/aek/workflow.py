@@ -246,6 +246,10 @@ def advance(conn, root: Path, key: str, event: str, evidence: dict) -> dict:
             "reviewer": line(evidence.get("reviewer"), "Reviewer"),
             "evidence": line(evidence.get("evidence"), "Review evidence"),
         }
+        if "review_assignment" in evidence or "packet_digest" in evidence:
+            from aek.review_packet import workflow_evidence
+
+            details["review_packet"] = workflow_evidence(root, conn, task, evidence)
         stage = "RECORD" if disposition == "accepted" else "DIAGNOSE_OR_RESEARCH"
     elif (event, stage) == ("record", "RECORD"):
         handoff = required(conn, "handoff", identifier(evidence.get("handoff")))
