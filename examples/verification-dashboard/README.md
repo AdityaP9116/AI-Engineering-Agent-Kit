@@ -97,3 +97,8 @@ tenant policy, deploy configuration, telemetry export, or automatic migration
 during startup. The composite index supports ordered owner lookups without a
 performance claim. The web build uses the React 18 production browser
 distributions and TypeScript declarations for the shared hook and root APIs.
+
+## E3 delivery and browser gates
+
+Use the [E3 runbook](delivery/README.md) for a fresh socket-only fixture, the
+locked Chromium suite, Ubuntu CI replay, and the native backup and restore drill.
