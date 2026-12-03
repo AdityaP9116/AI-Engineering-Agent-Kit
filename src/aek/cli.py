@@ -181,6 +181,7 @@ def parser() -> argparse.ArgumentParser:
             _data(phase, required=True)
         else:
             phase.add_argument("--item", help="Read one evidence record with its current freshness")
+            phase.add_argument("--review", action="store_true", help="Report evidence chronology and refresh needs")
     phases.add_parser("list")
     item = _data(phases.add_parser("add"), required=True)
     item.add_argument("phase")
@@ -454,9 +455,12 @@ def _state_command(args, root, cfg):
                 review = EvidenceReview(root, conn, args.key)
                 if args.item:
                     item = required(conn, "research", f"{args.key}/{identifier(args.item)}")
-                    return review.annotate(item)
+                    return review.report(phase, [item]) if args.review else review.annotate(item)
+                rows = research.phase_items(conn, args.key)
+                if args.review:
+                    return review.report(phase, rows)
                 return phase | guidance_view(cfg, phase) | {
-                    "records": [review.annotate(row) for row in research.phase_items(conn, args.key)],
+                    "records": [review.annotate(row) for row in rows],
                 }
             return records(conn, "phase")
         if name == "usage":

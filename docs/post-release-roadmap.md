@@ -17,6 +17,10 @@ Phase B adds opt-in observation of explicit task-bound retrieval and receipt exp
 
 Phase C owns broader research freshness and evidence chronology, independent reviewer context, and supported native lifecycle correlation. Prioritize exact assignment and reviewer evidence before adding host behavior, then qualify independent review using bounded evidence and a comparable baseline. Review-only imports and fixture results do not establish native adoption, lower provider usage or greater engineering performance. Blocked authenticated Phase 11 pilots retain their existing qualification requirement.
 
+C2 adds operator-recorded chronology and a local evidence review report. The native qualification gate remains open. A supported host must provide verifiable evidence tying its independently supplied reviewer session to the approved task, assignment and exact packet, then tie that session to the returned review and parent reconciliation. Qualify the bounded review against a comparable baseline. The local manual packet lane and synthetic research records do not qualify that host lifecycle. [Research chronology and review](scientific-research.md#record-and-review-evidence-chronology)
+
+Phase D can start from the local review diff once accepted. Begin with source-linked orientation for one read-only Codebase Understanding task using the existing Git, OpenSpec and local knowledge paths. Carry native reviewer lifecycle qualification as an open Phase C follow-up.
+
 ## Candidate inventory
 
 | Phase | Candidates and intended evaluation |

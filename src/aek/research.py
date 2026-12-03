@@ -1,5 +1,8 @@
 """Resumable research phases with cited evidence and experiment gates."""
 
+import re
+from datetime import UTC, datetime
+
 from aek.core import Error, get, identifier, line, now, put, records, required, strings
 from aek.knowledge import reference, source_list
 
@@ -12,6 +15,44 @@ ITEMS = {
     "result": ("experiment", "observed", "limitations", "artifact"),
     "decision": ("choice", "rationale", "reversal_condition"),
 }
+CHRONOLOGY_TYPES = {
+    "source": ("documentary-observation", "interactive-event"),
+    "result": ("experimental-measurement",),
+}
+
+
+def _timestamp(value, field):
+    if isinstance(value, str) and re.fullmatch(
+        r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-][01]\d:[0-5]\d|[+-]2[0-3]:[0-5]\d)",
+        value,
+    ):
+        try:
+            return datetime.fromisoformat(value).astimezone(UTC)
+        except (ValueError, OverflowError):
+            pass
+    raise Error(f"{field} must be an ISO 8601 timestamp with a UTC offset")
+
+
+def _chronology(kind, data, recorded_at):
+    if kind not in CHRONOLOGY_TYPES:
+        raise Error("Evidence chronology belongs on a source or result")
+    if not isinstance(data, dict) or set(data) - {"type", "occurred_at", "revision", "expires_at"}:
+        raise Error("Chronology fields are type, occurred_at, revision and expires_at")
+    evidence_type = data.get("type")
+    if evidence_type not in CHRONOLOGY_TYPES[kind]:
+        raise Error(f"Chronology type for {kind} must be " + " or ".join(CHRONOLOGY_TYPES[kind]))
+    value = {"type": evidence_type}
+    for field in ("occurred_at", "expires_at"):
+        if field in data:
+            value[field] = _timestamp(data[field], field).isoformat(timespec="microseconds")
+    occurred = value.get("occurred_at")
+    if occurred and occurred > recorded_at:
+        raise Error("Evidence occurrence cannot be after recorded_at")
+    if occurred and "expires_at" in value and value["expires_at"] <= occurred:
+        raise Error("Evidence expiry must be after occurrence")
+    if "revision" in data:
+        value["revision"] = line(data["revision"], "Evidence revision")
+    return value
 
 
 def new_phase(conn, key: str, data: dict) -> dict:
@@ -30,6 +71,11 @@ def new_phase(conn, key: str, data: dict) -> dict:
         "next_action": line(data.get("next_action", "Search existing project evidence"), "Next action"),
         "history": [], "created_at": now(), "updated_at": now(),
     }
+    if data.get("task_id") is not None:
+        task = required(conn, "workflow", identifier(data["task_id"]))
+        if task.get("research", {}).get("phase", key) != key:
+            raise Error("Workflow is linked to a different research phase")
+        phase["task_id"] = task["id"]
     return put(conn, "phase", key, phase)
 
 
@@ -54,6 +100,8 @@ def add_item(conn, phase_key: str, kind: str, key: str, data: dict, *, root=None
         raise Error("Experiments and results belong in analysis or experiments")
     value = {field: line(data.get(field), field) for field in ITEMS[kind]}
     value.update(id=identifier(key), phase=phase_key, kind=kind, recorded_at=now())
+    if "chronology" in data:
+        value["chronology"] = _chronology(kind, data["chronology"], value["recorded_at"])
     if kind == "source":
         value["reference"] = reference(value["reference"])
     if kind == "experiment":

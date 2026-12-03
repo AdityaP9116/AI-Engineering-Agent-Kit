@@ -617,3 +617,115 @@ def test_comparative_retrieval_fixture(root, capsys):
     for provider_dir in (".agents", ".claude"):
         assert (root / provider_dir / "skills/aek-scientific-evidence/SKILL.md").read_text(
             encoding="utf-8") == asset("skills/scientific-evidence/SKILL.md")
+
+
+def test_chronology_cli_preserves_types_times_and_provenance(root, capsys, monkeypatch):
+    monkeypatch.setattr("aek.research.now", lambda: "2025-02-03T14:00:00.000000+00:00")
+    monkeypatch.setattr("aek.scientific_evidence.now", lambda: "2025-02-04T14:00:00.000000+00:00")
+    cli(root, capsys, "workflow", "start", "fixture-task", "--objective", "Review fixture",
+        "--criterion", "Trace observations")
+    task_phase = {"objective": "Review fixture", "questions": ["What occurred?"], "task_id": "fixture-task"}
+    run(root, capsys, "new-phase", PHASE, data=task_phase)
+    basic = {"title": "Fixture", "method": "Compare", "limitations": "Synthetic only"}
+    chronology = {"occurred_at": "2025-02-01T08:00:00-06:00", "revision": "r1"}
+    paper = run(root, capsys, "add", PHASE, "source", "paper", data=basic | {
+        "reference": f"doi:{DOI}", "chronology": chronology | {"type": "documentary-observation"},
+    })
+    event = run(root, capsys, "add", PHASE, "source", "event", data=basic | {
+        "reference": "git:fixtures/interaction.json",
+        "chronology": chronology | {"type": "interactive-event", "revision": "event-v2"},
+    })
+    run(root, capsys, "advance", PHASE, data={"next_action": "Analyze"})
+    run(root, capsys, "add", PHASE, "hypothesis", "hypothesis", data={
+        "claim": "Fixture improves", "prediction": "Error decreases", "falsifier": "Error rises",
+    })
+    run(root, capsys, "add", PHASE, "experiment", "run", data={
+        "hypothesis": "hypothesis", "method": "Fixture simulation", "baseline": "v1",
+        "metric": "error", "configuration": "seed 12", "stop_condition": "one run",
+    })
+    result = run(root, capsys, "add", PHASE, "result", "measurement", data={
+        "experiment": "run", "observed": "Error decreased", "limitations": "Fixture",
+        "artifact": "git:fixtures/result.json",
+        "chronology": chronology | {"type": "experimental-measurement", "revision": "run-v3",
+                                    "expires_at": "2025-02-05T14:00:00Z"},
+    })
+    report = run(root, capsys, "show", PHASE, "--review")
+    assert (report["phase"], report["task_id"]) == (PHASE, "fixture-task")
+    entries = {row["id"]: row for row in report["records"]}
+    for row, kind, revision in (
+        (paper, "documentary-observation", "r1"), (event, "interactive-event", "event-v2"),
+        (result, "experimental-measurement", "run-v3"),
+    ):
+        assert row["recorded_at"] == "2025-02-03T14:00:00.000000+00:00"
+        assert {key: value for key, value in row["chronology"].items() if key != "expires_at"} == {
+            "type": kind, "occurred_at": "2025-02-01T14:00:00.000000+00:00", "revision": revision,
+        }
+        entry = entries[row["id"]]
+        assert entry["chronology"] == row["chronology"]
+        assert entry["reference"] == row.get("reference", row.get("artifact"))
+        assert entry["state"] == "current"
+    assert result["experiment"] == "run"
+    assert result["chronology"]["expires_at"] == "2025-02-05T14:00:00.000000+00:00"
+    monkeypatch.setattr("aek.scientific_evidence.now", lambda: "2025-02-05T14:00:00.000000+00:00")
+    expired = run(root, capsys, "show", PHASE, "--item", "measurement")
+    assert expired["evidence_freshness"] == {
+        "state": "historical-only", "issues": [{"record": "measurement", "reason": "evidence-expired"}],
+    }
+
+
+def test_chronology_cli_expiry_legacy_and_phase_isolation(root, capsys, monkeypatch):
+    monkeypatch.setattr("aek.research.now", lambda: "2025-02-03T14:00:00.000000+00:00")
+    monkeypatch.setattr("aek.scientific_evidence.now", lambda: "2025-02-04T14:00:00.000000+00:00")
+    phase(root, capsys)
+    run(root, capsys, "new-phase", "later", data={
+        "previous": PHASE, "objective": "Repeat the fixture", "questions": ["Can it be repeated?"],
+    })
+    legacy = source(root, capsys, "legacy")
+    basic = {"title": "Fixture", "method": "Compare", "limitations": "Synthetic", "reference": f"doi:{DOI}"}
+    run(root, capsys, "add", PHASE, "source", "paper", data=basic | {
+        "chronology": {"type": "documentary-observation", "occurred_at": "2025-02-01T14:00:00Z",
+                       "revision": "r1", "expires_at": "2025-02-04T14:00:00Z"},
+    })
+    run(root, capsys, "add", "later", "source", "paper", data=basic | {
+        "chronology": {"type": "interactive-event", "revision": "event-v2"},
+    })
+    claim = {"claim": "Fixture claim", "basis": "inference", "confidence": "low", "limitations": "Fixture"}
+    run(root, capsys, "add", PHASE, "finding", "claim", data=claim | {"evidence": ["paper"]})
+    error = run(root, capsys, "add", "later", "finding", "claim",
+                data=claim | {"evidence": ["legacy"]}, code=2)
+    assert "Unknown research record later/legacy" in error
+    assert run(root, capsys, "show", PHASE, "--item", "legacy") == legacy
+    report = run(root, capsys, "show", PHASE, "--review")
+    entries = {row["id"]: row for row in report["records"]}
+    assert entries["legacy"]["chronology"] is None
+    assert entries["legacy"]["recorded_at"] == legacy["recorded_at"]
+    assert entries["legacy"]["missing_chronology"] == ["type", "occurred_at", "revision"]
+    assert entries["paper"]["state"] == "historical-only"
+    assert entries["paper"]["issues"] == [{"source": "paper", "reason": "evidence-expired"}]
+    assert entries["paper"]["next_action"]
+    assert entries["claim"]["state"] == "historical-only"
+    later = run(root, capsys, "show", "later", "--item", "paper", "--review")
+    assert (later["phase"], later["task_id"]) == ("later", None)
+    assert later["records"][0]["state"] == "incomplete"
+    assert later["records"][0]["missing_chronology"] == ["occurred_at"]
+    assert later["records"][0]["next_action"]
+    monkeypatch.setattr("aek.scientific_evidence.now", lambda: "2025-02-04T13:59:59.999999+00:00")
+    assert run(root, capsys, "show", PHASE, "--item", "paper", "--review")["records"][0]["state"] == "current"
+
+
+@pytest.mark.parametrize(("changes", "message"), [
+    ({"type": "experimental-measurement"}, "Chronology type for source"),
+    ({"occurred_at": "2025-02-01T14:00:00"}, "timestamp with a UTC offset"),
+    ({"occurred_at": "2025-02-01T14:00:00+00:99"}, "timestamp with a UTC offset"),
+    ({"occurred_at": "2025-02-04T14:00:00Z"}, "after recorded_at"),
+    ({"expires_at": "2025-02-01T14:00:00Z"}, "expiry must be after occurrence"),
+])
+def test_chronology_cli_rejects_invalid_evidence(root, capsys, monkeypatch, changes, message):
+    monkeypatch.setattr("aek.research.now", lambda: "2025-02-03T14:00:00.000000+00:00")
+    phase(root, capsys)
+    error = run(root, capsys, "add", PHASE, "source", "paper", code=2, data={
+        "title": "Fixture", "method": "Compare", "limitations": "Synthetic", "reference": f"doi:{DOI}",
+        "chronology": {"type": "documentary-observation", "occurred_at": "2025-02-01T14:00:00Z"} | changes,
+    })
+    assert message in error
+    assert run(root, capsys, "show", PHASE)["records"] == []
