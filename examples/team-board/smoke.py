@@ -12,7 +12,7 @@ from contextlib import contextmanager, redirect_stdout
 from html.parser import HTMLParser
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from time import perf_counter
+from time import perf_counter, sleep
 from unittest.mock import patch
 from urllib.parse import urlsplit
 
@@ -32,34 +32,59 @@ class Markup(HTMLParser):
 
 @contextmanager
 def live(directory):
-    with subprocess.Popen(
-        [sys.executable, str(HERE / "app.py"), "--data-dir", directory, "--port", "0"],
-        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-    ) as process:
-        logs = []
-        try:
-            address = urlsplit(process.stdout.readline().strip())
-            if address.hostname != "127.0.0.1" or not address.port:
-                output, _ = process.communicate(timeout=10)
-                raise RuntimeError(f"Board failed to start: {address.geturl()}\n{output}")
-
-            def request(method, path, body=None, headers=None):
-                connection = http.client.HTTPConnection(address.hostname, address.port, timeout=5)
+    with TemporaryDirectory(prefix="team-board-logs-") as capture:
+        log_path = Path(capture) / "server.log"
+        # The handler flushes logs before writing the response body.
+        with log_path.open("wb") as output, subprocess.Popen(
+            [sys.executable, str(HERE / "app.py"), "--data-dir", directory, "--port", "0"],
+            stdout=output, stderr=subprocess.STDOUT,
+        ) as process:
+            logs = []
+            try:
                 try:
-                    connection.request(method, path, body, headers or {})
-                    response = connection.getresponse()
-                    return response.status, response.read()
-                finally:
-                    connection.close()
+                    deadline = perf_counter() + 10
+                    while True:
+                        with log_path.open(errors="replace") as captured:
+                            line = captured.readline()
+                        if line.endswith("\n"):
+                            break
+                        if process.poll() is not None:
+                            raise RuntimeError("Board exited before announcing its address")
+                        if perf_counter() >= deadline:
+                            raise TimeoutError("Board did not announce its address within 10 seconds")
+                        sleep(0.01)
+                    address = urlsplit(line.strip())
+                    if address.hostname != "127.0.0.1" or not address.port:
+                        raise RuntimeError(f"Board failed to start: {address.geturl()}")
 
-            yield request, logs
-        finally:
-            if process.poll() is None:
-                process.send_signal(signal.SIGINT if os.name != "nt" else signal.SIGTERM)
-            output, _ = process.communicate(timeout=10)
-            logs.extend(output.splitlines())
-        if os.name != "nt":
-            assert process.returncode == 0, logs
+                    def request(method, path, body=None, headers=None):
+                        connection = http.client.HTTPConnection(address.hostname, address.port, timeout=5)
+                        try:
+                            connection.request(method, path, body, headers or {})
+                            response = connection.getresponse()
+                            return response.status, response.read()
+                        finally:
+                            connection.close()
+
+                    yield request, logs
+                finally:
+                    try:
+                        if process.poll() is None:
+                            process.send_signal(signal.SIGINT if os.name != "nt" else signal.SIGTERM)
+                        process.wait(timeout=10)
+                    except subprocess.TimeoutExpired:
+                        process.kill()
+                        process.wait()
+                        raise
+                    finally:
+                        logs.extend(log_path.read_text(errors="replace").splitlines())
+            except Exception as exc:
+                if logs:
+                    exc.add_note("\n".join(logs))
+                raise
+            del logs[:1]  # Exclude the startup address from the request logs.
+            if os.name != "nt":
+                assert process.returncode == 0, logs
 
 
 class StreamServer:

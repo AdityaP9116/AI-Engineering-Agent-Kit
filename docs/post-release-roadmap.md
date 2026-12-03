@@ -30,6 +30,9 @@ smoke checks and delivery checklist. Phase F can use it to qualify the live
 loopback and browser gates on eligible hosts and to compare cold profile
 installation and isolation across Windows and Ubuntu/WSL.
 
+The [Phase F qualification report](audits/phase-f-qualification.md) records the
+exact candidate, local evidence, matched baseline and remaining host checks.
+
 ## Candidate inventory
 
 | Phase | Candidates and intended evaluation |
