@@ -1,0 +1,29 @@
+name: AEK model-free Ubuntu host preflight
+on:
+  push:
+    branches:
+      - qualification/ubuntu-host-preflight
+permissions: {}
+jobs:
+  host-preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Check Linux scope prerequisites without credentials
+        shell: bash
+        run: |
+          set -eu
+          if [[ "$(uname -s)" != Linux || ! -r /sys/fs/cgroup/cgroup.controllers ]]; then
+            echo 'NO-GO: Linux cgroup v2 unavailable'; exit 1
+          fi
+          command -v systemd-run >/dev/null || { echo 'NO-GO: systemd-run unavailable'; exit 1; }
+          if ! timeout 5s systemctl --user show --property=Version --value >/dev/null 2>&1; then
+            echo 'NO-GO: no accessible user supervisor'; exit 1
+          fi
+          if ! timeout 10s systemd-run --user --wait --collect --quiet \
+            -p RuntimeMaxSec=2s -p TimeoutStopSec=1s -p KillMode=control-group \
+            -p Restart=no /usr/bin/true >/dev/null 2>&1; then
+            echo 'NO-GO: user supervisor cannot start the fixed no-op'; exit 1
+          fi
+          echo 'PREFLIGHT ONLY: cgroup v2, user supervisor and transient no-op available'
+          echo 'Not qualified: isolation and whole-worker shutdown not tested'
