@@ -1,4 +1,4 @@
-name: AEK exact scheduler-to-namespace model-free metadata
+name: AEK real-host expiry negative controls
 on:
   push:
     branches:
@@ -9,6 +9,12 @@ jobs:
   composed-fixture:
     runs-on: ubuntu-24.04
     timeout-minutes: 3
+    strategy:
+      fail-fast: false
+      matrix:
+        fault: [launch-expiry, initialize-expiry]
+    env:
+      AEK_FAULT_CASE: ${{ matrix.fault }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -26,7 +32,7 @@ jobs:
             if [ "$admitted" = 1 ]; then
               sudo -n systemctl stop "$unit" >/dev/null 2>&1 || true
             fi
-            rm -f "$d"/{fixture,decoy,worker.py,observer.py,leader-ready,child-ready,invocation,release,term,keeper,candidate,admitted,metadata-ready,metadata-progress,server-started,initialize-allowed,aek-source.tgz,codex,codex.zst,codex.sha} "$d"/{leader-ready,child-ready,invocation,term,keeper,candidate,metadata-ready,metadata-progress,server-started}.tmp
+            rm -f "$d"/{fixture,decoy,worker.py,observer.py,leader-ready,child-ready,invocation,release,term,keeper,candidate,admitted,metadata-ready,metadata-progress,server-started,initialize-allowed,initialize-written,aek-source.tgz,codex,codex.zst,codex.sha} "$d"/{leader-ready,child-ready,invocation,term,keeper,candidate,metadata-ready,metadata-progress,server-started,initialize-written}.tmp
             rm -rf -- "$d/clean-home" "$d/runtime" "$d/aek-project" "$d/external-journal"
             rmdir "$d"
           }
@@ -143,7 +149,8 @@ jobs:
               server = subprocess.Popen([str(binary),"app-server","--listen","stdio://"],cwd=home,env=env,
                   stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,close_fds=True)
               mark("server-started", str(server.pid))
-              waitfile("initialize-allowed", 7)
+              waitfile("initialize-allowed", 14)
+              mark("initialize-written")
               phase("request")
               init={"id":1,"method":"initialize","params":{"clientInfo":{"name":"aek_fixed_probe","version":"0.1.0"}}}
               server.stdin.write((json.dumps(init)+"\n").encode()); server.stdin.flush()
@@ -239,7 +246,21 @@ jobs:
               tail = p.read_text().rsplit(")",1)[1].split()
               return int(tail[1]), tail[19]
           
-          def check(authorize_initialize, witness):
+          class GateExpired(RuntimeError):
+              pass
+          
+          def after_deadline(lease):
+              _, now = native_readonly._clock()
+              remaining = (lease["deadline_ns"] - now) / native_readonly.NS_PER_SECOND
+              if remaining > 12:
+                  raise RuntimeError("fault test deadline exceeds bounded wait")
+              time.sleep(max(0,remaining)+0.05)
+          
+          case=os.environ.get("AEK_FAULT_CASE")
+          if case not in ("launch-expiry","initialize-expiry"):
+              raise SystemExit("unknown fixed fault mode")
+          
+          def check(authorize_initialize, witness, lease):
               until(lambda: (d/"candidate").is_file() and (d/"keeper").is_file(), 5, "keeper or gated candidate missing")
               keeper, = checked_ids("keeper", 1)
               candidate, = checked_ids("candidate", 1)
@@ -323,15 +344,18 @@ jobs:
                   raise RuntimeError("initialize ran before durable authorization")
               authorize_initialize()
               witness("initialize-spent")
-              print("PASS: both initialize gates committed before native protocol delivery", flush=True)
-              (d/"initialize-allowed").touch(exist_ok=False)
-              until(lambda: (d/"metadata-ready").is_file() and (d/"child-ready").is_file(),
-                    7, "pinned initialize reply was not confirmed")
-              witness("initialize-spent")
-              if (checked_ids("metadata-ready",1)!=(server_pid,) or checked_ids("child-ready",1)!=(child,)
-                      or state()!=(1,{leader,child,server_pid})):
-                  raise RuntimeError("metadata or worker attribution changed")
-              print("PASS: pinned Codex 0.114.0 returned correlated initialize metadata inside that exact leaf", flush=True)
+              after_deadline(lease)
+              try:
+                  witness("initialize-spent")
+              except GateExpired:
+                  pass
+              else:
+                  raise RuntimeError("expired initialize remained eligible")
+              if (any((d/name).exists() for name in ("initialize-allowed","initialize-written","metadata-ready"))
+                      or exited(server_fd) or state()!=(1,{leader,child,server_pid})):
+                  raise RuntimeError("expired initialize did not remain gated with a live contained process")
+              fault_witnessed.append("initialize-expiry")
+              print("PASS: after both initialize commits expired, fixed pipe write stayed gated while native process stayed contained",flush=True)
               (d / "release").touch(exist_ok=False)
               until(lambda: exited(leader_fd) and state() == (1, {child, server_pid}), 4, "leader retirement did not leave the exact child")
               signal.pidfd_send_signal(child_fd, signal.SIGTERM)
@@ -423,7 +447,7 @@ jobs:
                   manifest={
                       "executable_sha256":nd.EXECUTABLE_SHA256,"profile_sha256":nd.PROFILE_SHA256,
                       "scope_sha256":digest(["isolated-ci-unit",unit]),
-                      "broker_sha256":digest(["test-only-journal-identity",unit]),"deadline_seconds":30,
+                      "broker_sha256":digest(["test-only-journal-identity",unit]),"deadline_seconds":6,
                   }
                   want={k:attempt[k] for k in ("launch_id","attempt","worker")}
                   lease=nd.reserve(root,conn,subject,"native-metadata","observer",want,manifest)
@@ -433,6 +457,7 @@ jobs:
               return root,subject,store,manifest,lease,broker
           
           durable = []
+          fault_witnessed = []
           try:
               root,subject,store,manifest,lease,broker=configure()
               baseline=store.path.read_bytes()
@@ -459,13 +484,41 @@ jobs:
                       boot,now=native_readonly._clock()
                       expected=nd.SPENT if phase=="launch-spent" else nd.INITIALIZE_SPENT
                       if (saved["state"]!=expected or committed!=(generation,phase)
-                              or saved["binding"]["boot_sha256"]!=boot or not saved["reserved_ns"]<=now<saved["deadline_ns"]):
-                          raise RuntimeError("independent readback could not confirm both current commit gates")
+                              or saved["binding"]["boot_sha256"]!=boot or saved["reserved_ns"]>now):
+                          raise RuntimeError("independent readback could not confirm both exact commit gates")
+                      if now>=saved["deadline_ns"]:
+                          raise GateExpired("original deadline elapsed")
                   witness("launch-spent")
-                  print("PASS: both launch gates committed before the transient system unit was started",flush=True)
+                  if case=="launch-expiry":
+                      after_deadline(lease)
+                      try:
+                          witness("launch-spent")
+                      except GateExpired:
+                          pass
+                      else:
+                          raise RuntimeError("expired launch remained eligible")
+                      state=subprocess.run(["systemctl","show","-p","LoadState","--value",unit],text=True,
+                                           capture_output=True,timeout=3,check=False).stdout.strip()
+                      if state!="not-found" or (d/"keeper").exists() or (d/"server-started").exists():
+                          raise RuntimeError("expired launch was not independently absent")
+                      fault_witnessed.append("launch-expiry")
+                      print("PASS: after both launch commits expired the uniquely named worker unit had never been loaded",flush=True)
+                      raise GateExpired("known before-launch deadline")
                   start_only_after_both_commits()
-                  check(authorize_initialize, witness)
-              bridge.dispatch_metadata(root,subject,lease["id"],manifest,broker,"lead",transport)
+                  check(authorize_initialize,witness,lease)
+              try:
+                  bridge.dispatch_metadata(root,subject,lease["id"],manifest,broker,"lead",transport)
+              except Error:
+                  if case!="launch-expiry":
+                      raise
+                  with Store(root).transaction(write=False) as conn:
+                      if required(conn,nd.KIND,lease["id"])["state"]!=nd.SPENT:
+                          raise RuntimeError("expired dispatch did not preserve ownership")
+              else:
+                  if case=="launch-expiry":
+                      raise RuntimeError("expired launch reported successful transport")
+              if fault_witnessed != [case]:
+                  raise RuntimeError("expected fault proof was not independently witnessed")
               expect=list(durable)
               store.path.write_bytes(baseline)
               again=Journal(broker.directory,root,manifest["broker_sha256"])
