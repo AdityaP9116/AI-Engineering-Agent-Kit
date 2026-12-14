@@ -1,6 +1,0 @@
-{
-  "cases": [
-    {"task": "Specify the visual direction for a redesigned web interface", "expected_activate": true},
-    {"task": "Repair a database migration rollback", "expected_activate": false}
-  ]
-}
