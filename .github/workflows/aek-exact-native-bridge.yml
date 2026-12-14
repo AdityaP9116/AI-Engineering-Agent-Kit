@@ -1,4 +1,4 @@
-name: AEK two-worker model-free scope canary
+name: AEK model-free signed capacity retirement and sibling preservation
 on:
   push:
     branches:
@@ -35,7 +35,7 @@ jobs:
           trap cleanup EXIT
           mkdir "$d/runtime"
           cat source-*.b64 | base64 -d > "$d/aek-source.tgz"
-          printf '%s  %s\n' 1fb508475286d39aa6876bac8a3f680d1c151215206d35f48eaf3f0fc2bd875a "$d/aek-source.tgz" | sha256sum -c --status
+          printf '%s  %s\n' ac5e02d57b196c172dbd37cc9d5f9b43d04e8fd12b1e75eb4a7650aaf58e048a "$d/aek-source.tgz" | sha256sum -c --status
           tar -xzf "$d/aek-source.tgz" -C "$d/runtime"
           printf 'fixture' > "$d/fixture"
           printf 'decoy' > "$d/decoy"
@@ -265,7 +265,7 @@ jobs:
               tail = p.read_text().rsplit(")",1)[1].split()
               return int(tail[1]), tail[19]
           
-          def check(authorize_initialize, witness):
+          def check(authorize_initialize, witness, fence_before_stop):
               until(lambda: (d/"candidate").is_file() and (d/"keeper").is_file(), 5, "keeper or gated candidate missing")
               keeper, = checked_ids("keeper", 1)
               candidate, = checked_ids("candidate", 1)
@@ -369,11 +369,17 @@ jobs:
                   until(lambda: (shared/"a-retired").is_file(),8,"worker A signed fail-only retirement missing")
                   if any(exited(f) for f in (leader_fd,child_fd,server_fd)) or state()!=(1,{leader,child,server_pid}):
                       raise RuntimeError("worker B lost original scope or process identity when A stopped")
-                  print("PASS: B remained alive and in its original scope after A authenticated retirement",flush=True)
+                  with Journal(authority/"external-journal",shared/"project",
+                               json.loads((shared/"b-input.json").read_text())["manifest"]["broker_sha256"])._open(write=False) as q:
+                      states=q.execute("SELECT executor_slot,state FROM admissions ORDER BY executor_slot").fetchall()
+                  if states!=[("specialist-a","retired"),("specialist-b","initialize-spent")]:
+                      raise RuntimeError("A retirement did not release only its own external capacity")
+                  print("PASS: B stayed alive in its original scope and kept capacity after only A was retired",flush=True)
               else:
                   if (shared/"b-retired").exists():
                       raise RuntimeError("B retired before the intended A fault")
                   print("PASS: A and B reached metadata concurrently; stopping A first",flush=True)
+              fence_before_stop()
               (d / "release").touch(exist_ok=False)
               until(lambda: exited(leader_fd) and state() == (1, {child, server_pid}), 4, "leader retirement did not leave the exact child")
               signal.pidfd_send_signal(child_fd, signal.SIGTERM)
@@ -480,8 +486,12 @@ jobs:
                   witness("launch-spent")
                   print("PASS: both launch gates committed before the transient system unit was started",flush=True)
                   start_only_after_both_commits()
-                  populated, closed, empty = check(authorize_initialize, witness)
-                  nonce=failed.begin_cleanup(root,subject,lease["id"])
+                  challenges = {}
+                  def fence_before_stop():
+                      challenges["broker"]=broker.begin_retirement(lease,generation)
+                      challenges["project"]=failed.begin_cleanup(root,subject,lease["id"])
+                  populated, closed, empty = check(authorize_initialize, witness, fence_before_stop)
+                  nonce=challenges["project"]
                   b=lease["binding"]
                   receipt={
                       "challenge_sha256":nonce,"kind":"original-retained-scope-empty","lease_id":lease["id"],
@@ -507,7 +517,15 @@ jobs:
                           slot=required(conn,scheduler.KIND,"native-metadata")["nodes"][label]
                       if slot["state"]!="unknown":
                           raise RuntimeError("wrong sibling scope changed worker A ownership")
-                      print("PASS: signed sibling-scope evidence did not release A",flush=True)
+                      wrong_for_broker=wrong | {"challenge_sha256":challenges["broker"]}
+                      try:
+                          broker.retire(lease,generation,challenges["broker"],der,
+                                        wrong_for_broker,signed(wrong_for_broker).hex())
+                      except Error:
+                          pass
+                      else:
+                          raise RuntimeError("wrong sibling scope released A broker capacity")
+                      print("PASS: signed sibling-scope evidence released neither A ownership nor A capacity",flush=True)
                   signature=signed(receipt)
                   result=failed.verify_then_mark_failed(root,subject,lease["id"],nonce,der,receipt,signature.hex())
                   with store.transaction(write=False) as conn:
@@ -521,7 +539,18 @@ jobs:
                       pass
                   else:
                       raise RuntimeError("signed cleanup challenge was reusable")
-                  print("PASS: exact signed scope proof settled local ownership only as failed; replay rejected",flush=True)
+                  external_receipt=receipt | {"challenge_sha256":challenges["broker"]}
+                  tombstone=broker.retire(lease,generation,challenges["broker"],der,
+                                          external_receipt,signed(external_receipt).hex())
+                  if result["tombstone_sha256"]!=tombstone:
+                      raise RuntimeError("broker retirement did not match original local scope proof")
+                  try:
+                      broker.spend(lease,generation,"launch")
+                  except Error:
+                      pass
+                  else:
+                      raise RuntimeError("broker relaunched retired historical lease")
+                  print("PASS: exact signed scope proof closed local failure and retired only "+label+" broker slot; replays rejected",flush=True)
               bridge.dispatch_metadata(root,subject,lease["id"],manifest,broker,"specialist-"+label,transport)
               if len(durable)!=1:
                   raise RuntimeError("fixture did not reach one distinct transport")
@@ -668,9 +697,9 @@ jobs:
                   raise RuntimeError("metadata received unjustified successful task or fan-in credit")
               with broker._open(write=False) as conn:
                   states=conn.execute("SELECT executor_slot,state FROM admissions ORDER BY executor_slot").fetchall()
-              if states!=[("specialist-a","initialize-spent"),("specialist-b","initialize-spent")]:
-                  raise RuntimeError("local failure settlement improperly released external broker capacity")
-              print("PASS: both local leases closed only as failed, lead blocked, external capacity held",flush=True)
+              if states!=[("specialist-a","retired"),("specialist-b","retired")]:
+                  raise RuntimeError("independent authenticated retirements not committed")
+              print("PASS: both local leases failed only; dependent lead blocked; both original generations retired",flush=True)
           except (OSError,RuntimeError,ValueError,subprocess.SubprocessError) as exc:
               print("NO-GO: "+(str(exc) if isinstance(exc,RuntimeError) else type(exc).__name__),flush=True)
               raise SystemExit(1)
