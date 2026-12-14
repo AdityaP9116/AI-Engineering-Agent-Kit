@@ -1,4 +1,4 @@
-name: AEK real model-free signed scheduler reconciliation
+name: AEK two-worker model-free scope canary
 on:
   push:
     branches:
@@ -28,8 +28,8 @@ jobs:
               sudo -n /usr/bin/rm -f -- "/run/${unit%.service}/initialize-allowed" >/dev/null 2>&1 || true
               sudo -n /usr/bin/rmdir -- "/run/${unit%.service}" >/dev/null 2>&1 || true
             fi
-            rm -f "$d"/{fixture,decoy,worker.py,observer.py,leader-ready,child-ready,invocation,release,term,keeper,candidate,admitted,metadata-ready,metadata-progress,server-started,initialize-allowed,aek-source.tgz,codex,codex.zst,codex.sha} "$d"/{leader-ready,child-ready,invocation,term,keeper,candidate,metadata-ready,metadata-progress,server-started}.tmp
-            rm -rf -- "$d/clean-home" "$d/runtime" "$d/aek-project" "$d/external-journal" "$d/broker-authority"
+            rm -f "$d"/{fixture,decoy,worker.py,observer.py,leader-ready,child-ready,invocation,release,term,keeper,candidate,admitted,metadata-ready,metadata-progress,server-started,initialize-allowed,aek-source.tgz,codex,codex.zst,codex.sha,orchestrator.py} "$d"/{leader-ready,child-ready,invocation,term,keeper,candidate,metadata-ready,metadata-progress,server-started}.tmp
+            rm -rf -- "$d/clean-home" "$d/runtime" "$d/aek-project" "$d/external-journal" "$d/broker-authority" "$d/a" "$d/b" "$d/master"
             rmdir "$d"
           }
           trap cleanup EXIT
@@ -123,7 +123,7 @@ jobs:
           deny_ipv4 = deny(lambda: socket.socket(socket.AF_INET, socket.SOCK_STREAM), {errno.EACCES, errno.EPERM, errno.EAFNOSUPPORT})
           deny_ipv6 = deny(lambda: socket.socket(socket.AF_INET6, socket.SOCK_STREAM), {errno.EACCES, errno.EPERM, errno.EAFNOSUPPORT})
           deny_admission = deny(lambda: os.open(procs, os.O_WRONLY), {errno.EACCES, errno.EPERM, errno.EROFS})
-          deny_broker = deny(lambda: (d/"broker-authority"/"protected-fixture").read_bytes(),
+          deny_broker = deny(lambda: (d.parent/"master"/"broker-authority"/"protected-fixture").read_bytes(),
                              {errno.EACCES,errno.EPERM})
           deny_self_authorize = deny(lambda: os.open(authorization/"fixed-denial-probe", os.O_WRONLY|os.O_CREAT, 0o600),
                                      {errno.EACCES,errno.EPERM,errno.EROFS})
@@ -217,13 +217,16 @@ jobs:
           from aek.native_broker_journal import Journal
           from aek.workspace import digest
           
-          unit, raw_dir = sys.argv[1:]
+          unit, raw_dir, raw_shared, label = sys.argv[1:]
+          shared = Path(raw_shared)
+          if label not in ('a','b'):
+              raise SystemExit('unexpected fixed fixture label')
           d = Path(raw_dir)
           if not re.fullmatch(r"aek-composed-[1-9][0-9]*-[1-9][0-9]*[.]service", unit):
               raise SystemExit("invalid owned unit name")
           leaf = Path("/sys/fs/cgroup/system.slice") / unit / "worker"
           authorization = Path("/run") / unit.removesuffix(".service")
-          authority = d/"broker-authority"
+          authority = shared/"broker-authority"
           key = authority/"probe-private.pem"
           def system_openssl(*args):
               return subprocess.run(["/usr/bin/openssl", *args], check=True, capture_output=True,
@@ -355,7 +358,22 @@ jobs:
               if (checked_ids("metadata-ready",1)!=(server_pid,) or checked_ids("child-ready",1)!=(child,)
                       or state()!=(1,{leader,child,server_pid})):
                   raise RuntimeError("metadata or worker attribution changed")
-              print("PASS: pinned Codex 0.114.0 returned correlated initialize metadata inside that exact leaf", flush=True)
+              print("PASS: "+label+" returned native initialize metadata from its own scope",flush=True)
+              (shared/(label+"-metadata")).touch(exist_ok=False)
+              until(lambda: all((shared/(x+"-metadata")).is_file() for x in ("a","b")),
+                    6,"both fixed workers were not initialized concurrently")
+              until(lambda: (shared/"parallel-audited").is_file(),5,"independent overlap observation missing")
+              if any(exited(f) for f in (leader_fd,child_fd,server_fd)) or state()!=(1,{leader,child,server_pid}):
+                  raise RuntimeError("parallel fixture is not alive in its original scope")
+              if label=="b":
+                  until(lambda: (shared/"a-retired").is_file(),8,"worker A signed fail-only retirement missing")
+                  if any(exited(f) for f in (leader_fd,child_fd,server_fd)) or state()!=(1,{leader,child,server_pid}):
+                      raise RuntimeError("worker B lost original scope or process identity when A stopped")
+                  print("PASS: B remained alive and in its original scope after A authenticated retirement",flush=True)
+              else:
+                  if (shared/"b-retired").exists():
+                      raise RuntimeError("B retired before the intended A fault")
+                  print("PASS: A and B reached metadata concurrently; stopping A first",flush=True)
               (d / "release").touch(exist_ok=False)
               until(lambda: exited(leader_fd) and state() == (1, {child, server_pid}), 4, "leader retirement did not leave the exact child")
               signal.pidfd_send_signal(child_fd, signal.SIGTERM)
@@ -409,7 +427,7 @@ jobs:
                   "NoNewPrivileges=yes", "PrivateNetwork=yes", "RestrictNamespaces=yes",
                   "ProtectControlGroups=yes", "RestrictAddressFamilies=AF_UNIX",
                   "StandardOutput=null", "StandardError=null", "ProtectHome=yes",
-                  "InaccessiblePaths="+str(d/"decoy")+" "+str(authority)+" "+str(d/"aek-project"),
+                  "InaccessiblePaths="+str(d/"decoy")+" "+str(shared),
                   "ReadOnlyPaths="+str(authorization),
               ]
               args=["sudo","-n","systemd-run","--quiet","--unit",unit]
@@ -421,62 +439,25 @@ jobs:
                   raise RuntimeError("system supervisor rejected the fixed unit")
           
           def configure():
-              authority.mkdir(mode=0o700)
-              (authority/"protected-fixture").write_text("independent synthetic broker marker")
-              system_openssl("genpkey","-algorithm","ED25519","-out",str(key))
-              key.chmod(0o600)
-              der = system_openssl("pkey","-in",str(key),"-pubout","-outform","DER")
-              root = d/"aek-project"
-              root.mkdir(mode=0o700)
-              subprocess.run(["git","init","-q",str(root)],check=True,timeout=5,
-                             stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
-              installation.init(root,key="native-probe")
-              (root/"oracle.txt").write_text("model-free metadata only")
-              for args in (["add","."],["-c","user.name=Fixture","-c","user.email=local@example.invalid",
-                                        "commit","-qm","Fixed native harness fixture"]):
-                  subprocess.run(["git","-C",str(root),*args],check=True,timeout=5,
-                                 stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
-              subject=settings(root)["project"]["id"]
+              inputs=json.loads((shared/(label+"-input.json")).read_text())
+              root=shared/"project"
+              subject=inputs["subject"]
               store=Store(root)
-              nodes={"nodes":[{"id":"observer","worker":"fixed-native-worker","role":"lead","required":True,
-                               "depends_on":[],"artifact":"unused-metadata-only","expected_sha256":digest("never scored"),
-                               "timeout":30,"retries":0}]}
-              with store.transaction() as conn:
-                  contract=workflow_modules.create_contract(root,conn,subject,"planning",None,{})
-                  workflow.create(conn,"job","Fixed native metadata harness",["bounded"],{},None,
-                                  contract=contract)
-                  workflow.advance(conn,root,"job","understand",{"scope":"Fixed fixture"})
-                  workflow.advance(conn,root,"job","diagnose",{
-                      "observation":"No native lease applied","hypothesis":"Two journals gate execution",
-                      "experiment":"Restore project Store","result":"Fixture ready","evidence":"git:oracle.txt"})
-                  workflow.advance(conn,root,"job","plan",{"steps":["Try fixed native metadata"]})
-                  draft=scheduler.preview(root,conn,subject,"native-metadata","job",nodes)
-                  scheduler.freeze(root,conn,subject,"native-metadata","job",nodes | {"review":{
-                      "reviewer":"independent-checker","approval_digest":digest(draft),
-                      "evidence_sha256":digest("Fixed test not production approval")}})
-                  attempt=scheduler.update(root,conn,subject,"native-metadata","launch")["launched"][0]
-                  manifest={
-                      "executable_sha256":nd.EXECUTABLE_SHA256,"profile_sha256":nd.PROFILE_SHA256,
-                      "scope_sha256":digest(["isolated-ci-unit",unit]),
-                      "broker_sha256":hashlib.sha256(der).hexdigest(),"deadline_seconds":30,
-                  }
-                  want={k:attempt[k] for k in ("launch_id","attempt","worker")}
-                  lease=nd.reserve(root,conn,subject,"native-metadata","observer",want,manifest)
-              directory=authority/"external-journal"
-              directory.mkdir(mode=0o700)
-              broker=Journal(directory,root,manifest["broker_sha256"],bootstrap=True)
+              manifest=inputs["manifest"]
+              lease=inputs["lease"]
+              der=bytes.fromhex(inputs["public_key_der"])
+              broker=Journal(authority/"external-journal",root,manifest["broker_sha256"])
               return root,subject,store,manifest,lease,broker,der
           
           durable = []
           try:
               root,subject,store,manifest,lease,broker,der=configure()
-              baseline=store.path.read_bytes()
               def no_transport(*_):
                   durable.append("unexpected")
                   raise RuntimeError("unexpected transport admission")
               try:
                   bridge.dispatch_metadata(root,subject,lease["id"],manifest | {"profile_sha256":digest("wrong")},
-                                           broker,"lead",no_transport)
+                                           broker,"specialist-"+label,no_transport)
               except Error:
                   pass
               if durable or (d/"keeper").exists():
@@ -509,12 +490,28 @@ jobs:
                       "boot_sha256":b["boot_sha256"],"generation":generation,"populated_ns":populated,
                       "admissions_closed_ns":closed,"empty_ns":empty,"known_workers_exited":True,
                   }
-                  (authority/"signed-message").write_bytes(native_stop_proof.DOMAIN+json.dumps(
-                      receipt,sort_keys=True,separators=(",",":")).encode("ascii"))
-                  signature=system_openssl("pkeyutl","-sign","-inkey",str(key),"-rawin","-in","signed-message")
+                  def signed(value):
+                      (authority/(label+"-signed-message")).write_bytes(native_stop_proof.DOMAIN+json.dumps(
+                          value,sort_keys=True,separators=(",",":")).encode("ascii"))
+                      return system_openssl("pkeyutl","-sign","-inkey",str(key),"-rawin","-in",label+"-signed-message")
+                  if label == "a":
+                      sibling_scope=json.loads((shared/"b-input.json").read_text())["manifest"]["scope_sha256"]
+                      wrong=receipt | {"scope_sha256":sibling_scope}
+                      try:
+                          failed.verify_then_mark_failed(root,subject,lease["id"],nonce,der,wrong,signed(wrong).hex())
+                      except Error:
+                          pass
+                      else:
+                          raise RuntimeError("worker B scope was allowed to release worker A")
+                      with store.transaction(write=False) as conn:
+                          slot=required(conn,scheduler.KIND,"native-metadata")["nodes"][label]
+                      if slot["state"]!="unknown":
+                          raise RuntimeError("wrong sibling scope changed worker A ownership")
+                      print("PASS: signed sibling-scope evidence did not release A",flush=True)
+                  signature=signed(receipt)
                   result=failed.verify_then_mark_failed(root,subject,lease["id"],nonce,der,receipt,signature.hex())
                   with store.transaction(write=False) as conn:
-                      slot=required(conn,scheduler.KIND,"native-metadata")["nodes"]["observer"]
+                      slot=required(conn,scheduler.KIND,"native-metadata")["nodes"][label]
                   if (result["outcome"]!="failed" or slot["state"]!="failed"
                           or "artifact" in slot["attempts"][-1]):
                       raise RuntimeError("retained-scope settlement incorrectly granted result credit")
@@ -525,19 +522,11 @@ jobs:
                   else:
                       raise RuntimeError("signed cleanup challenge was reusable")
                   print("PASS: exact signed scope proof settled local ownership only as failed; replay rejected",flush=True)
-              bridge.dispatch_metadata(root,subject,lease["id"],manifest,broker,"lead",transport)
-              expect=list(durable)
-              store.path.write_bytes(baseline)
-              again=Journal(broker.directory,root,manifest["broker_sha256"])
-              try:
-                  bridge.dispatch_metadata(root,subject,lease["id"],manifest,again,"lead",no_transport)
-              except Error:
-                  pass
-              else:
-                  raise RuntimeError("restored project Store did not reject re-dispatch")
-              if durable != expect or len(expect)!=1:
-                  raise RuntimeError("restored project Store reached forbidden duplicate transport")
-              print("PASS: restored project Store did not reopen a spent independent broker admission",flush=True)
+              bridge.dispatch_metadata(root,subject,lease["id"],manifest,broker,"specialist-"+label,transport)
+              if len(durable)!=1:
+                  raise RuntimeError("fixture did not reach one distinct transport")
+              (shared/(label+"-retired")).touch(exist_ok=False)
+          
           except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
               print("NO-GO: " + (str(exc) if isinstance(exc, RuntimeError) else type(exc).__name__), flush=True)
               raise SystemExit(1)
@@ -555,5 +544,144 @@ jobs:
           mkdir -m 700 "$d/clean-home" "$d/clean-home/.codex"
           printf 'Exact executable SHA-256: '; cat "$d/codex.sha"
           /usr/bin/python3 -I "$d/worker.py" "$d" control
-          admitted=1
-          PYTHONPATH="$d/runtime/src" /usr/bin/python3 -B "$d/observer.py" "$unit" "$d"
+          cat > "$d/orchestrator.py" <<'AEK_DUAL'
+          import hashlib
+          import json
+          import os
+          import shutil
+          import subprocess
+          import sys
+          import time
+          from pathlib import Path
+          
+          from aek import installation, native_dispatch as nd, scheduler, workflow, workflow_modules
+          from aek.core import Error, Store, required, settings
+          from aek.native_broker_journal import Journal
+          from aek.workspace import digest
+          
+          base=Path(sys.argv[1])
+          run,attempt=sys.argv[2:]
+          if not (run.isdecimal() and attempt.isdecimal() and run[0]!="0" and attempt[0]!="0"):
+              raise SystemExit("invalid fixed job identity")
+          master=base/"master"
+          master.mkdir(mode=0o700)
+          authority=master/"broker-authority"
+          authority.mkdir(mode=0o700)
+          (authority/"protected-fixture").write_text("protected shared broker fixture")
+          def openssl(*args):
+              return subprocess.run(["/usr/bin/openssl",*args],cwd=authority,check=True,capture_output=True,
+                                    timeout=5,env={"PATH":"/usr/bin:/bin","LANG":"C","OPENSSL_CONF":"/dev/null"}).stdout
+          openssl("genpkey","-algorithm","ED25519","-out","probe-private.pem")
+          der=openssl("pkey","-in","probe-private.pem","-pubout","-outform","DER")
+          (authority/"probe-private.pem").chmod(0o600)
+          
+          root=master/"project"
+          root.mkdir(mode=0o700)
+          def git(*args):
+              subprocess.run(["git","-C",str(root),*args],check=True,timeout=5,
+                             stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+          git("init","-q")
+          installation.init(root,key="parallel-native-probe")
+          (root/"oracle.txt").write_text("fixture metadata only; no model output")
+          git("add",".")
+          git("-c","user.name=Fixture","-c","user.email=local@example.invalid","commit","-qm","Parallel oracle")
+          subject=settings(root)["project"]["id"]
+          store=Store(root)
+          def node(label, role, deps):
+              return {"id":label,"worker":"worker-"+label,"role":role,"required":True,"depends_on":deps,
+                      "artifact":"unused-"+label,"expected_sha256":digest("metadata only"),
+                      "timeout":30,"retries":0}
+          nodes={"nodes":[node("a","specialist",[]),node("b","specialist",[]),node("lead","lead",["a","b"])]}
+          external=authority/"external-journal"
+          external.mkdir(mode=0o700)
+          broker_sha256=hashlib.sha256(der).hexdigest()
+          broker=Journal(external,root,broker_sha256,bootstrap=True)
+          
+          units={}
+          with store.transaction() as conn:
+              contract=workflow_modules.create_contract(root,conn,subject,"planning",None,{})
+              workflow.create(conn,"job","Fixed two-worker native metadata harness",["bounded"],{},None,contract=contract)
+              workflow.advance(conn,root,"job","understand",{"scope":"Two contained fixtures"})
+              workflow.advance(conn,root,"job","diagnose",{"observation":"No overlapping witness yet",
+                  "hypothesis":"Stopping A preserves B","experiment":"Fixed dual metadata initialization",
+                  "result":"Fixture graph ready","evidence":"git:oracle.txt"})
+              workflow.advance(conn,root,"job","plan",{"steps":["Observe two live scopes"]})
+              draft=scheduler.preview(root,conn,subject,"native-metadata","job",nodes)
+              scheduler.freeze(root,conn,subject,"native-metadata","job",nodes | {"review":{
+                  "reviewer":"independent-checker","approval_digest":digest(draft),
+                  "evidence_sha256":digest("Fixed model-free graph only")}})
+              launched=scheduler.update(root,conn,subject,"native-metadata","launch")["launched"]
+              if [a["node"] for a in launched]!=["a","b"]:
+                  raise SystemExit("unexpected fixed scheduler ready set")
+              for i,a in enumerate(launched,1):
+                  label=a["node"]
+                  unit=f"aek-composed-{run}-{attempt}{i}.service"
+                  units[label]=unit
+                  manifest={"executable_sha256":nd.EXECUTABLE_SHA256,"profile_sha256":nd.PROFILE_SHA256,
+                      "scope_sha256":digest(["parallel-ci-unit",unit]),"broker_sha256":broker_sha256,
+                      "deadline_seconds":30}
+                  intent={k:a[k] for k in ("attempt","launch_id","worker")}
+                  lease=nd.reserve(root,conn,subject,"native-metadata",label,intent,manifest)
+                  (master/(label+"-input.json")).write_text(json.dumps({
+                      "subject":subject,"manifest":manifest,"lease":lease,"public_key_der":der.hex()}))
+          
+          children=[]
+          def running():
+              for _,p in children:
+                  if p.poll() is not None and p.returncode!=0:
+                      raise RuntimeError("a fixed contained observer failed before its scheduled barrier")
+          try:
+              for label,unit in units.items():
+                  here=base/label
+                  here.mkdir(mode=0o700)
+                  for file in ("worker.py","fixture","decoy","codex"):
+                      shutil.copy2(base/file,here/file)
+                  (here/"clean-home"/".codex").mkdir(parents=True,mode=0o700)
+                  p=subprocess.Popen([sys.executable,"-B",str(base/"observer.py"),unit,str(here),str(master),label],
+                                     stdin=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+                  children.append((label,p))
+              deadline=time.monotonic()+10
+              while not all((master/(label+"-metadata")).is_file() for label in units):
+                  running()
+                  if time.monotonic()>=deadline:
+                      raise RuntimeError("parallel witness deadline")
+                  time.sleep(0.01)
+              for unit in units.values():
+                  events=Path("/sys/fs/cgroup/system.slice")/unit/"worker"/"cgroup.events"
+                  if dict(line.split() for line in events.read_text().splitlines())["populated"]!="1":
+                      raise RuntimeError("independent parent did not observe both active cgroups")
+              with store.transaction() as conn:
+                  step=scheduler.update(root,conn,subject,"native-metadata","launch")
+                  if step["launched"] or any(step["nodes"][label]["state"]!="unknown" for label in units):
+                      raise RuntimeError("lead or extra worker launched while only metadata was available")
+              print("PASS: independent parent witnessed two populated worker scopes and held the dependent lead",flush=True)
+              (master/"parallel-audited").touch(exist_ok=False)
+              for label,p in children:
+                  if p.wait(timeout=25)!=0:
+                      raise RuntimeError("contained observer did not pass")
+              with store.transaction(write=False) as conn:
+                  final=required(conn,scheduler.KIND,"native-metadata")
+              if final["nodes"]["lead"]["state"]!="pending" or any(
+                  final["nodes"][label]["state"]!="failed" or "artifact" in final["nodes"][label]["attempts"][-1]
+                  for label in units
+              ):
+                  raise RuntimeError("metadata received unjustified successful task or fan-in credit")
+              with broker._open(write=False) as conn:
+                  states=conn.execute("SELECT executor_slot,state FROM admissions ORDER BY executor_slot").fetchall()
+              if states!=[("specialist-a","initialize-spent"),("specialist-b","initialize-spent")]:
+                  raise RuntimeError("local failure settlement improperly released external broker capacity")
+              print("PASS: both local leases closed only as failed, lead blocked, external capacity held",flush=True)
+          except (OSError,RuntimeError,ValueError,subprocess.SubprocessError) as exc:
+              print("NO-GO: "+(str(exc) if isinstance(exc,RuntimeError) else type(exc).__name__),flush=True)
+              raise SystemExit(1)
+          finally:
+              for unit in units.values():
+                  empty=["sudo","-n","systemctl","stop",unit]
+                  subprocess.run(empty,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=4,check=False)
+                  auth=Path("/run")/unit.removesuffix(".service")
+                  subprocess.run(["sudo","-n","/usr/bin/rm","-f","--",str(auth/"initialize-allowed")],
+                                 stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=4,check=False)
+                  subprocess.run(["sudo","-n","/usr/bin/rmdir","--",str(auth)],
+                                 stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=4,check=False)
+          AEK_DUAL
+          PYTHONPATH="$d/runtime/src" /usr/bin/python3 -B "$d/orchestrator.py" "$d" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
