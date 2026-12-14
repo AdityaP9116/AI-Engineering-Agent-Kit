@@ -1,4 +1,4 @@
-name: AEK model-free signed capacity retirement and sibling preservation
+name: AEK model-free authenticated retry and sibling continuity
 on:
   push:
     branches:
@@ -29,13 +29,13 @@ jobs:
               sudo -n /usr/bin/rmdir -- "/run/${unit%.service}" >/dev/null 2>&1 || true
             fi
             rm -f "$d"/{fixture,decoy,worker.py,observer.py,leader-ready,child-ready,invocation,release,term,keeper,candidate,admitted,metadata-ready,metadata-progress,server-started,initialize-allowed,aek-source.tgz,codex,codex.zst,codex.sha,orchestrator.py} "$d"/{leader-ready,child-ready,invocation,term,keeper,candidate,metadata-ready,metadata-progress,server-started}.tmp
-            rm -rf -- "$d/clean-home" "$d/runtime" "$d/aek-project" "$d/external-journal" "$d/broker-authority" "$d/a" "$d/b" "$d/master"
+            rm -rf -- "$d/clean-home" "$d/runtime" "$d/aek-project" "$d/external-journal" "$d/broker-authority" "$d/a" "$d/b" "$d/a2" "$d/master"
             rmdir "$d"
           }
           trap cleanup EXIT
           mkdir "$d/runtime"
           cat source-*.b64 | base64 -d > "$d/aek-source.tgz"
-          printf '%s  %s\n' ac5e02d57b196c172dbd37cc9d5f9b43d04e8fd12b1e75eb4a7650aaf58e048a "$d/aek-source.tgz" | sha256sum -c --status
+          printf '%s  %s\n' ea5cb9b06e667597f3ec06197057042bc064a85b28bdb8f42fba39ad37ff3d53 "$d/aek-source.tgz" | sha256sum -c --status
           tar -xzf "$d/aek-source.tgz" -C "$d/runtime"
           printf 'fixture' > "$d/fixture"
           printf 'decoy' > "$d/decoy"
@@ -219,7 +219,9 @@ jobs:
           
           unit, raw_dir, raw_shared, label = sys.argv[1:]
           shared = Path(raw_shared)
-          if label not in ('a','b'):
+          scheduler_node = "a" if label=="a2" else label
+          fixed_slot = "specialist-a" if label in ("a","a2") else "specialist-b"
+          if label not in ('a','b','a2'):
               raise SystemExit('unexpected fixed fixture label')
           d = Path(raw_dir)
           if not re.fullmatch(r"aek-composed-[1-9][0-9]*-[1-9][0-9]*[.]service", unit):
@@ -366,19 +368,25 @@ jobs:
               if any(exited(f) for f in (leader_fd,child_fd,server_fd)) or state()!=(1,{leader,child,server_pid}):
                   raise RuntimeError("parallel fixture is not alive in its original scope")
               if label=="b":
-                  until(lambda: (shared/"a-retired").is_file(),8,"worker A signed fail-only retirement missing")
+                  until(lambda: (shared/"a-retry-audited").is_file(),14,"worker A retry not observed while B active")
                   if any(exited(f) for f in (leader_fd,child_fd,server_fd)) or state()!=(1,{leader,child,server_pid}):
                       raise RuntimeError("worker B lost original scope or process identity when A stopped")
                   with Journal(authority/"external-journal",shared/"project",
                                json.loads((shared/"b-input.json").read_text())["manifest"]["broker_sha256"])._open(write=False) as q:
-                      states=q.execute("SELECT executor_slot,state FROM admissions ORDER BY executor_slot").fetchall()
-                  if states!=[("specialist-a","retired"),("specialist-b","initialize-spent")]:
+                      states=q.execute("SELECT executor_slot,state FROM admissions ORDER BY executor_slot,generation").fetchall()
+                  if states!=[("specialist-a","retired"),("specialist-a","retired"),("specialist-b","initialize-spent")]:
                       raise RuntimeError("A retirement did not release only its own external capacity")
-                  print("PASS: B stayed alive in its original scope and kept capacity after only A was retired",flush=True)
-              else:
+                  print("PASS: B stayed alive with unchanged scope through A stop and the completed A retry lifecycle",flush=True)
+              elif label=="a":
                   if (shared/"b-retired").exists():
                       raise RuntimeError("B retired before the intended A fault")
                   print("PASS: A and B reached metadata concurrently; stopping A first",flush=True)
+              else:
+                  b_unit=json.loads((shared/"b-input.json").read_text())["unit"]
+                  b_events=Path("/sys/fs/cgroup/system.slice")/b_unit/"worker"/"cgroup.events"
+                  if dict(line.split() for line in b_events.read_text().splitlines())["populated"]!="1":
+                      raise RuntimeError("A retry did not overlap original B scope")
+                  print("PASS: replacement A reached real metadata while original B was still active",flush=True)
               fence_before_stop()
               (d / "release").touch(exist_ok=False)
               until(lambda: exited(leader_fd) and state() == (1, {child, server_pid}), 4, "leader retirement did not leave the exact child")
@@ -463,7 +471,7 @@ jobs:
                   raise RuntimeError("unexpected transport admission")
               try:
                   bridge.dispatch_metadata(root,subject,lease["id"],manifest | {"profile_sha256":digest("wrong")},
-                                           broker,"specialist-"+label,no_transport)
+                                           broker,fixed_slot,no_transport)
               except Error:
                   pass
               if durable or (d/"keeper").exists():
@@ -514,7 +522,7 @@ jobs:
                       else:
                           raise RuntimeError("worker B scope was allowed to release worker A")
                       with store.transaction(write=False) as conn:
-                          slot=required(conn,scheduler.KIND,"native-metadata")["nodes"][label]
+                          slot=required(conn,scheduler.KIND,"native-metadata")["nodes"][scheduler_node]
                       if slot["state"]!="unknown":
                           raise RuntimeError("wrong sibling scope changed worker A ownership")
                       wrong_for_broker=wrong | {"challenge_sha256":challenges["broker"]}
@@ -529,7 +537,7 @@ jobs:
                   signature=signed(receipt)
                   result=failed.verify_then_mark_failed(root,subject,lease["id"],nonce,der,receipt,signature.hex())
                   with store.transaction(write=False) as conn:
-                      slot=required(conn,scheduler.KIND,"native-metadata")["nodes"][label]
+                      slot=required(conn,scheduler.KIND,"native-metadata")["nodes"][scheduler_node]
                   if (result["outcome"]!="failed" or slot["state"]!="failed"
                           or "artifact" in slot["attempts"][-1]):
                       raise RuntimeError("retained-scope settlement incorrectly granted result credit")
@@ -551,7 +559,7 @@ jobs:
                   else:
                       raise RuntimeError("broker relaunched retired historical lease")
                   print("PASS: exact signed scope proof closed local failure and retired only "+label+" broker slot; replays rejected",flush=True)
-              bridge.dispatch_metadata(root,subject,lease["id"],manifest,broker,"specialist-"+label,transport)
+              bridge.dispatch_metadata(root,subject,lease["id"],manifest,broker,fixed_slot,transport)
               if len(durable)!=1:
                   raise RuntimeError("fixture did not reach one distinct transport")
               (shared/(label+"-retired")).touch(exist_ok=False)
@@ -583,7 +591,7 @@ jobs:
           import time
           from pathlib import Path
           
-          from aek import installation, native_dispatch as nd, scheduler, workflow, workflow_modules
+          from aek import installation, native_dispatch as nd, native_reconciled_retry, scheduler, workflow, workflow_modules
           from aek.core import Error, Store, required, settings
           from aek.native_broker_journal import Journal
           from aek.workspace import digest
@@ -620,7 +628,7 @@ jobs:
               return {"id":label,"worker":"worker-"+label,"role":role,"required":True,"depends_on":deps,
                       "artifact":"unused-"+label,"expected_sha256":digest("metadata only"),
                       "timeout":30,"retries":0}
-          nodes={"nodes":[node("a","specialist",[]),node("b","specialist",[]),node("lead","lead",["a","b"])]}
+          nodes={"nodes":[(node("a","specialist",[]) | {"retries":1}),node("b","specialist",[]),node("lead","lead",["a","b"])]}
           external=authority/"external-journal"
           external.mkdir(mode=0o700)
           broker_sha256=hashlib.sha256(der).hexdigest()
@@ -652,7 +660,7 @@ jobs:
                   intent={k:a[k] for k in ("attempt","launch_id","worker")}
                   lease=nd.reserve(root,conn,subject,"native-metadata",label,intent,manifest)
                   (master/(label+"-input.json")).write_text(json.dumps({
-                      "subject":subject,"manifest":manifest,"lease":lease,"public_key_der":der.hex()}))
+                      "subject":subject,"manifest":manifest,"lease":lease,"public_key_der":der.hex(),"unit":unit}))
           
           children=[]
           def running():
@@ -685,21 +693,61 @@ jobs:
                       raise RuntimeError("lead or extra worker launched while only metadata was available")
               print("PASS: independent parent witnessed two populated worker scopes and held the dependent lead",flush=True)
               (master/"parallel-audited").touch(exist_ok=False)
+              initial_a=children[0][1]
+              if initial_a.wait(timeout=12)!=0:
+                  raise RuntimeError("A failed its first observed retirement")
+              a_input=json.loads((master/"a-input.json").read_text())
+              with store.transaction(write=False) as conn:
+                  before_b=required(conn,scheduler.KIND,"native-metadata")["nodes"]["b"]
+              old_lease=a_input["lease"]
+              native_reconciled_retry.allow_next(root,subject,old_lease["id"],broker)
+              retry_unit=f"aek-composed-{run}-{attempt}3.service"
+              units["a2"]=retry_unit
+              with store.transaction() as conn:
+                  n=scheduler.update(root,conn,subject,"native-metadata","launch")
+                  retry,=n["launched"]
+                  if retry["node"]!="a" or retry["attempt"]!=2 or retry["launch_id"]==old_lease["binding"]["intent"]["launch_id"]:
+                      raise RuntimeError("retry did not get a distinct scheduler attempt identity")
+                  if n["nodes"]["b"]!=before_b:
+                      raise RuntimeError("starting A retry changed B's exact scheduler state")
+                  mf=a_input["manifest"] | {"scope_sha256":digest(["parallel-ci-unit",retry_unit])}
+                  intent={k:retry[k] for k in ("attempt","launch_id","worker")}
+                  new_lease=nd.reserve(root,conn,subject,"native-metadata","a",intent,mf)
+                  (master/"a2-input.json").write_text(json.dumps({
+                      "subject":subject,"manifest":mf,"lease":new_lease,"public_key_der":der.hex(),"unit":retry_unit}))
+              here=base/"a2"
+              here.mkdir(mode=0o700)
+              for file in ("worker.py","fixture","decoy","codex"):
+                  shutil.copy2(base/file,here/file)
+              (here/"clean-home"/".codex").mkdir(parents=True,mode=0o700)
+              r=subprocess.Popen([sys.executable,"-B",str(base/"observer.py"),retry_unit,str(here),str(master),"a2"],
+                                 stdin=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+              children.append(("a2",r))
+              if r.wait(timeout=12)!=0 or not (master/"a2-retired").is_file():
+                  raise RuntimeError("replacement A did not retire")
+              with store.transaction(write=False) as conn:
+                  if required(conn,scheduler.KIND,"native-metadata")["nodes"]["b"]!=before_b:
+                      raise RuntimeError("A retirement or retry rewrote B")
+              b_events=Path("/sys/fs/cgroup/system.slice")/units["b"]/"worker"/"cgroup.events"
+              if dict(line.split() for line in b_events.read_text().splitlines())["populated"]!="1":
+                  raise RuntimeError("independent parent did not observe B active after A retry")
+              print("PASS: retired A retry used new scope and identity; dependent B unchanged",flush=True)
+              (master/"a-retry-audited").touch(exist_ok=False)
               for label,p in children:
-                  if p.wait(timeout=25)!=0:
+                  if p.wait(timeout=15)!=0:
                       raise RuntimeError("contained observer did not pass")
               with store.transaction(write=False) as conn:
                   final=required(conn,scheduler.KIND,"native-metadata")
               if final["nodes"]["lead"]["state"]!="pending" or any(
                   final["nodes"][label]["state"]!="failed" or "artifact" in final["nodes"][label]["attempts"][-1]
-                  for label in units
+                  for label in ("a","b")
               ):
                   raise RuntimeError("metadata received unjustified successful task or fan-in credit")
               with broker._open(write=False) as conn:
-                  states=conn.execute("SELECT executor_slot,state FROM admissions ORDER BY executor_slot").fetchall()
-              if states!=[("specialist-a","retired"),("specialist-b","retired")]:
+                  states=conn.execute("SELECT executor_slot,state FROM admissions ORDER BY executor_slot,generation").fetchall()
+              if states!=[("specialist-a","retired"),("specialist-a","retired"),("specialist-b","retired")]:
                   raise RuntimeError("independent authenticated retirements not committed")
-              print("PASS: both local leases failed only; dependent lead blocked; both original generations retired",flush=True)
+              print("PASS: both local leases failed only; dependent lead blocked; all three original and retry generations retired",flush=True)
           except (OSError,RuntimeError,ValueError,subprocess.SubprocessError) as exc:
               print("NO-GO: "+(str(exc) if isinstance(exc,RuntimeError) else type(exc).__name__),flush=True)
               raise SystemExit(1)
