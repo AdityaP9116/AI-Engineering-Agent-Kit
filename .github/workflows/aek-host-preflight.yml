@@ -27,3 +27,129 @@ jobs:
           fi
           echo 'PREFLIGHT ONLY: cgroup v2, user supervisor and transient no-op available'
           echo 'Not qualified: isolation and whole-worker shutdown not tested'
+      - name: Observe a fixed leader and TERM-resistant child in an owned scope
+        shell: bash
+        run: |
+          set -eu
+          tmp="$(mktemp -d)"
+          trap 'rm -f "$tmp/fixed_scope.py"; rmdir "$tmp"' EXIT
+          cat > "$tmp/fixed_scope.py" <<'AEK_FIXED_SCOPE'
+          import os
+          import select
+          import signal
+          import time
+          from pathlib import Path
+          
+          def until(predicate, label, seconds=3):
+              deadline = time.monotonic() + seconds
+              while time.monotonic() < deadline:
+                  if predicate():
+                      return
+                  time.sleep(0.01)
+              raise RuntimeError(label)
+          
+          def run():
+              groups = Path("/proc/self/cgroup").read_text().splitlines()
+              paths = [line[3:] for line in groups if line.startswith("0::/")]
+              if len(paths) != 1:
+                  raise RuntimeError("unified cgroup missing")
+              root = Path("/sys/fs/cgroup") / paths[0].lstrip("/")
+              if not (root.name.startswith("aek-fixed-worker-") and root.name.endswith(".service")):
+                  raise RuntimeError("not inside the dedicated transient unit")
+              if os.getpid() not in {int(p) for p in (root / "cgroup.procs").read_text().split()}:
+                  raise RuntimeError("observer membership mismatch")
+              leaf = root / "fixed-worker-leaf"
+              leaf.mkdir()
+              release_r, release_w = os.pipe()
+              ready_r, ready_w = os.pipe()
+              term_r, term_w = os.pipe()
+              leader = None
+              child_fd = None
+              events = None
+              def members():
+                  return {int(p) for p in (leaf / "cgroup.procs").read_text().split()}
+              def read_pipe(fd, label):
+                  if not select.select([fd], [], [], 3)[0]:
+                      raise RuntimeError(label)
+                  return os.read(fd, 64)
+              try:
+                  events = os.open(leaf / "cgroup.events", os.O_RDONLY)
+                  identity = os.fstat(events)
+                  def populated():
+                      current = (leaf / "cgroup.events").stat()
+                      if (current.st_dev, current.st_ino) != (identity.st_dev, identity.st_ino):
+                          raise RuntimeError("scope identity changed")
+                      values = dict(line.split() for line in os.pread(events, 4096, 0).decode().splitlines())
+                      return int(values["populated"])
+                  if populated() != 0:
+                      raise RuntimeError("scope not initially empty")
+                  leader = os.fork()
+                  if leader == 0:
+                      try:
+                          for fd in (release_w, ready_r, term_r, events):
+                              os.close(fd)
+                          (leaf / "cgroup.procs").write_text(str(os.getpid()))
+                          child = os.fork()
+                          if child == 0:
+                              os.close(release_r)
+                              signal.signal(signal.SIGTERM, lambda *_: os.write(term_w, b"TERM"))
+                              os.write(ready_w, str(os.getpid()).encode())
+                              os.close(ready_w)
+                              while True:
+                                  signal.pause()
+                          os.close(ready_w)
+                          os.close(term_w)
+                          if os.read(release_r, 1) != b"G":
+                              os._exit(3)
+                          os._exit(0)
+                      except BaseException:
+                          os._exit(2)
+                  for fd in (release_r, ready_w, term_w):
+                      os.close(fd)
+                  child = int(read_pipe(ready_r, "fixture did not report ready"))
+                  if child in (leader, os.getpid()) or members() != {leader, child} or populated() != 1:
+                      raise RuntimeError("unexpected worker membership")
+                  child_fd = os.pidfd_open(child)
+                  os.write(release_w, b"G")
+                  def reap_leader():
+                      nonlocal leader
+                      pid, status = os.waitpid(leader, os.WNOHANG)
+                      if not pid:
+                          return False
+                      leader = None
+                      if status != 0:
+                          raise RuntimeError("leader exit not clean")
+                      return True
+                  until(reap_leader, "leader did not exit")
+                  if members() != {child} or populated() != 1:
+                      raise RuntimeError("leader exit control did not leave the sole child")
+                  signal.pidfd_send_signal(child_fd, signal.SIGTERM)
+                  if read_pipe(term_r, "child did not acknowledge TERM") != b"TERM" or members() != {child} or populated() != 1:
+                      raise RuntimeError("TERM resistance was not observed")
+                  print("PASS: leader exited; child acknowledged TERM and the same scope remained populated", flush=True)
+                  # No launch or migration path remains after the owned leader is reaped.
+                  (leaf / "cgroup.kill").write_text("1")
+                  until(lambda: populated() == 0 and not members(), "same scope did not drain")
+                  if not select.select([child_fd], [], [], 0)[0]:
+                      raise RuntimeError("child exit was not independently observable")
+                  print("PASS: real whole-worker scope drained; original events identity retained", flush=True)
+                  print("NOT QUALIFIED: filesystem and network isolation; production adapter; live Codex", flush=True)
+              finally:
+                  if (leaf / "cgroup.kill").exists():
+                      (leaf / "cgroup.kill").write_text("1")
+                  if leader is not None:
+                      os.waitpid(leader, 0)
+                  if events is not None:
+                      os.close(events)
+                  if child_fd is not None:
+                      os.close(child_fd)
+                  until(lambda: not members(), "owned scope cleanup timed out")
+                  leaf.rmdir()
+          
+          if __name__ == "__main__":
+              run()
+          AEK_FIXED_SCOPE
+          systemd-run --user --wait --collect --pipe --quiet \
+            --unit "aek-fixed-worker-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" \
+            -p Delegate=yes -p RuntimeMaxSec=22s -p TimeoutStopSec=2s \
+            -p KillMode=control-group -p Restart=no /usr/bin/python3 -B "$tmp/fixed_scope.py"
