@@ -1,4 +1,4 @@
-name: AEK model-free Ubuntu composed fixture
+name: AEK model-free pinned Codex metadata and scope stop
 on:
   push:
     branches:
@@ -9,7 +9,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     steps:
-      - name: Prove containment and scoped stop on the same worker
+      - name: Confirm pinned initialize-only Codex transport in the contained scope
         shell: bash
         run: |
           set -eu
@@ -22,7 +22,8 @@ jobs:
             if [ "$admitted" = 1 ]; then
               sudo -n systemctl stop "$unit" >/dev/null 2>&1 || true
             fi
-            rm -f "$d"/{fixture,decoy,worker.py,observer.py,leader-ready,child-ready,invocation,release,term,keeper,candidate,admitted} "$d"/{leader-ready,child-ready,invocation,term,keeper,candidate}.tmp
+            rm -f "$d"/{fixture,decoy,worker.py,observer.py,leader-ready,child-ready,invocation,release,term,keeper,candidate,admitted,metadata-ready,codex,codex.zst,codex.sha} "$d"/{leader-ready,child-ready,invocation,term,keeper,candidate,metadata-ready}.tmp
+            rm -rf -- "$d/clean-home"
             rmdir "$d"
           }
           trap cleanup EXIT
@@ -30,6 +31,10 @@ jobs:
           printf 'decoy' > "$d/decoy"
           cat > "$d/worker.py" <<'AEK_WORKER'
           import errno
+          import hashlib
+          import json
+          import select
+          import subprocess
           import os
           import signal
           import socket
@@ -111,6 +116,42 @@ jobs:
           child = os.fork()
           if child == 0:
               signal.signal(signal.SIGTERM, lambda *_: mark("term"))
+              binary = d / "codex"
+              expected_digest = (d / "codex.sha").read_text().strip()
+              with binary.open("rb") as stream:
+                  if len(expected_digest) != 64 or hashlib.file_digest(stream, "sha256").hexdigest() != expected_digest:
+                      raise SystemExit("exact Codex binary hash mismatch")
+              home = d / "clean-home"
+              env = {"PATH":"/usr/bin:/bin","HOME":str(home),"CODEX_HOME":str(home/".codex"),"LANG":"C.UTF-8"}
+              if any(home.iterdir()):
+                  raise SystemExit("Codex home not fresh")
+              server = subprocess.Popen([str(binary),"app-server","--listen","stdio://"],cwd=home,env=env,
+                  stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,close_fds=True)
+              init={"id":1,"method":"initialize","params":{"clientInfo":{"name":"aek_fixed_probe","version":"0.1.0"}}}
+              server.stdin.write((json.dumps(init)+"\n").encode()); server.stdin.flush()
+              end=time.monotonic()+4
+              raw=bytearray()
+              while b"\n" not in raw:
+                  remaining=end-time.monotonic()
+                  if remaining<=0 or not select.select([server.stdout],[],[],remaining)[0]:
+                      raise SystemExit("initialize deadline")
+                  chunk=os.read(server.stdout.fileno(),min(4097-len(raw),2048))
+                  if not chunk:
+                      raise SystemExit("initialize EOF")
+                  raw.extend(chunk)
+                  if len(raw)>4096:
+                      raise SystemExit("initialize oversized")
+              line,tail=raw.split(b"\n",1)
+              parsed=json.loads(line)
+              if tail or type(parsed) is not dict or type(parsed.get("id")) is not int or parsed["id"]!=1 or "error" in parsed:
+                  raise SystemExit("initialize correlation failed")
+              result=parsed.get("result")
+              if type(result) is not dict or not isinstance(result.get("userAgent"),str) or "0.114.0" not in result["userAgent"]:
+                  raise SystemExit("initialize result mismatch")
+              server.stdin.write(b'{"method":"initialized"}\n'); server.stdin.flush()
+              if server.poll() is not None:
+                  raise SystemExit("app-server stopped early")
+              mark("metadata-ready",str(server.pid))
               mark("child-ready", str(os.getpid()))
               while True:
                   signal.pause()
@@ -210,6 +251,9 @@ jobs:
               if not re.fullmatch(r"[0-9a-f]{32}", invocation) or (d / "invocation").read_text() != invocation:
                   raise RuntimeError("unit invocation did not match worker admission")
               leader, child = checked_ids("leader-ready", 2)
+              server_pid, = checked_ids("metadata-ready", 1)
+              if server_pid in (leader,child,keeper) or proc_identity(server_pid)[0] != child:
+                  raise RuntimeError("metadata process is not the fixed child descendant")
               if leader != candidate or exited(once) or child == leader or checked_ids("child-ready", 1) != (child,):
                   raise RuntimeError("fixture identity mismatch")
               if Path("/proc/self/cgroup").read_text().strip().endswith("/" + unit + "/worker"):
@@ -218,9 +262,9 @@ jobs:
               while_ids.append(dirfd)
               events = os.open("cgroup.events", os.O_RDONLY | os.O_NOFOLLOW, dir_fd=dirfd)
               while_ids.append(events)
-              for pid in (leader, child):
+              for pid in (leader, child, server_pid):
                   while_ids.append(os.pidfd_open(pid))
-              leader_fd, child_fd = while_ids[-2:]
+              leader_fd, child_fd, server_fd = while_ids[-3:]
               event_stat = os.fstat(events)
               dir_stat = os.fstat(dirfd)
               def identity(st):
@@ -233,17 +277,17 @@ jobs:
                   with os.fdopen(fd) as f:
                       members = {int(p) for p in f.read().split()}
                   return int(values["populated"]), members
-              if state() != (1, {leader, child}) or exited(leader_fd) or exited(child_fd):
+              if state() != (1, {leader, child, server_pid}) or exited(leader_fd) or exited(child_fd) or exited(server_fd):
                   raise RuntimeError("expected exact populated membership")
-              print("PASS: contained leader and child entered the same exact worker leaf", flush=True)
+              print("PASS: pinned Codex 0.114.0 returned correlated initialize metadata and remained inside the contained worker leaf", flush=True)
               (d / "release").touch(exist_ok=False)
-              until(lambda: exited(leader_fd) and state() == (1, {child}), 4, "leader retirement did not leave the exact child")
+              until(lambda: exited(leader_fd) and state() == (1, {child, server_pid}), 4, "leader retirement did not leave the exact child")
               signal.pidfd_send_signal(child_fd, signal.SIGTERM)
               until(lambda: (d / "term").is_file(), 3, "child TERM acknowledgement missing")
-              if exited(child_fd) or state() != (1, {child}):
+              if exited(child_fd) or exited(server_fd) or state() != (1, {child, server_pid}):
                   raise RuntimeError("TERM resistance not proved")
               print("PASS: leader exited; contained child acknowledged TERM and remained in the same leaf", flush=True)
-              if state() != (1, {child}):
+              if state() != (1, {child, server_pid}):
                   raise RuntimeError("scope changed before stop")
               # The owned fixed leaf is delegated to the observer UID. The worker's
               # sandbox mounts cgroup controls read-only; no PID is used for this stop.
@@ -268,7 +312,7 @@ jobs:
                   timeout=2,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).returncode
               if rc:
                   raise RuntimeError("owned scope stop refused")
-              until(lambda: exited(child_fd) and state() == (0, set()), 3, "same retained leaf did not drain")
+              until(lambda: exited(child_fd) and exited(server_fd) and state() == (0, set()), 3, "same retained leaf did not drain")
               if (d / "decoy").read_bytes() != b"decoy":
                   raise RuntimeError("protected decoy changed")
               if proc_identity(keeper)[0] == leader:
@@ -286,6 +330,15 @@ jobs:
               for fd in while_ids:
                   os.close(fd)
           AEK_OBSERVER
+          pinned=91bf62d55c608f488795ce1ef35d922ddda7cd3a417848dda073a235d130dda3
+          curl --proto '=https' --proto-redir '=https' -fsSL --connect-timeout 8 --max-time 65 --max-filesize 50000000 \
+            'https://github.com/openai/codex/releases/download/rust-v0.114.0/codex-x86_64-unknown-linux-musl.zst' -o "$d/codex.zst"
+          printf '%s  %s\n' "$pinned" "$d/codex.zst" | sha256sum -c --status
+          zstd -q -d -c -- "$d/codex.zst" > "$d/codex"
+          chmod 500 "$d/codex"
+          sha256sum "$d/codex" | cut -d ' ' -f 1 > "$d/codex.sha"
+          mkdir -m 700 "$d/clean-home"
+          printf 'Exact executable SHA-256: '; cat "$d/codex.sha"
           /usr/bin/python3 -I "$d/worker.py" "$d" control
           if ! sudo -n systemd-run --quiet --unit "$unit" \
             -p "User=$(id -un)" -p "Group=$(id -gn)" \
