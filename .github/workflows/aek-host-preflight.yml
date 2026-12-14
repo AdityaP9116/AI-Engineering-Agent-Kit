@@ -1,216 +1,237 @@
-name: AEK model-free Ubuntu host preflight
+name: AEK model-free Ubuntu composed fixture
 on:
   push:
     branches:
       - qualification/ubuntu-host-preflight
 permissions: {}
 jobs:
-  host-preflight:
+  composed-fixture:
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     steps:
-      - name: Check Linux scope prerequisites without credentials
+      - name: Prove containment and scoped stop on the same worker
         shell: bash
         run: |
           set -eu
-          if [[ "$(uname -s)" != Linux || ! -r /sys/fs/cgroup/cgroup.controllers ]]; then
-            echo 'NO-GO: Linux cgroup v2 unavailable'; exit 1
-          fi
-          command -v systemd-run >/dev/null || { echo 'NO-GO: systemd-run unavailable'; exit 1; }
-          if ! timeout 5s systemctl --user show --property=Version --value >/dev/null 2>&1; then
-            echo 'NO-GO: no accessible user supervisor'; exit 1
-          fi
-          if ! timeout 10s systemd-run --user --wait --collect --quiet \
-            -p RuntimeMaxSec=2s -p TimeoutStopSec=1s -p KillMode=control-group \
-            -p Restart=no /usr/bin/true >/dev/null 2>&1; then
-            echo 'NO-GO: user supervisor cannot start the fixed no-op'; exit 1
-          fi
-          echo 'PREFLIGHT ONLY: cgroup v2, user supervisor and transient no-op available'
-          echo 'Not qualified: isolation and whole-worker shutdown not tested'
-      - name: Observe a fixed leader and TERM-resistant child in an owned scope
-        shell: bash
-        run: |
-          set -eu
-          tmp="$(mktemp -d)"
-          trap 'rm -f "$tmp/fixed_scope.py"; rmdir "$tmp"' EXIT
-          cat > "$tmp/fixed_scope.py" <<'AEK_FIXED_SCOPE'
+          [[ "$GITHUB_RUN_ID" =~ ^[1-9][0-9]*$ && "$GITHUB_RUN_ATTEMPT" =~ ^[1-9][0-9]*$ ]]
+          test -r /sys/fs/cgroup/cgroup.controllers
+          d="$(mktemp -d)"
+          unit="aek-composed-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.service"
+          admitted=0
+          cleanup() {
+            if [ "$admitted" = 1 ]; then
+              sudo -n systemctl stop "$unit" >/dev/null 2>&1 || true
+            fi
+            rm -f "$d"/{fixture,decoy,worker.py,observer.py,leader-ready,child-ready,invocation,release,term} "$d"/{leader-ready,child-ready,invocation,term}.tmp
+            rmdir "$d"
+          }
+          trap cleanup EXIT
+          printf 'fixture' > "$d/fixture"
+          printf 'decoy' > "$d/decoy"
+          cat > "$d/worker.py" <<'AEK_WORKER'
+          import errno
           import os
-          import select
           import signal
+          import socket
+          import sys
           import time
           from pathlib import Path
           
-          def until(predicate, label, seconds=3):
+          d = Path(sys.argv[1])
+          mode = sys.argv[2]
+          if os.geteuid() == 0 or (d / "fixture").read_bytes() != b"fixture":
+              raise SystemExit("invalid fixture identity")
+          if mode == "control":
+              assert (d / "decoy").read_bytes() == b"decoy"
+              for family in (socket.AF_INET, socket.AF_INET6):
+                  with socket.socket(family, socket.SOCK_STREAM):
+                      pass
+              print("PASS: identical decoy and socket families available in control")
+              raise SystemExit(0)
+          
+          def deny(op, errors):
+              try:
+                  v = op()
+              except OSError as e:
+                  return e.errno in errors
+              if isinstance(v, socket.socket):
+                  v.close()
+              elif isinstance(v, int):
+                  os.close(v)
+              return False
+          
+          rel = Path("/proc/self/cgroup").read_text().strip()[3:]
+          expected = "/system.slice/" + sys.argv[3] + "/worker"
+          for fd in Path("/proc/self/fd").iterdir():
+              try:
+                  target = os.readlink(fd)
+              except FileNotFoundError:
+                  continue
+              if target.startswith("/sys/fs/cgroup/"):
+                  raise SystemExit("unexpected inherited cgroup descriptor")
+          invocation = os.environ.get("INVOCATION_ID", "")
+          if len(invocation) != 32 or any(c not in "0123456789abcdef" for c in invocation):
+              raise SystemExit("missing exact unit invocation")
+          if rel != expected:
+              raise SystemExit("unexpected fixture cgroup")
+          procs = Path("/sys/fs/cgroup") / rel.lstrip("/") / "cgroup.procs"
+          if not procs.is_file():
+              raise SystemExit("missing worker cgroup")
+          deny_file = deny(lambda: (d / "decoy").read_bytes(), {errno.EACCES, errno.EPERM})
+          deny_ipv4 = deny(lambda: socket.socket(socket.AF_INET, socket.SOCK_STREAM), {errno.EACCES, errno.EPERM, errno.EAFNOSUPPORT})
+          deny_ipv6 = deny(lambda: socket.socket(socket.AF_INET6, socket.SOCK_STREAM), {errno.EACCES, errno.EPERM, errno.EAFNOSUPPORT})
+          deny_admission = deny(lambda: os.open(procs, os.O_WRONLY), {errno.EACCES, errno.EPERM, errno.EROFS})
+          if not all((deny_file, deny_ipv4, deny_ipv6, deny_admission)):
+              raise SystemExit("one or more fixed containment gates refused qualification")
+          
+          def mark(name, value="yes"):
+              tmp = d / (name + ".tmp")
+              with tmp.open("x") as f:
+                  f.write(value)
+              tmp.rename(d / name)
+          
+          child = os.fork()
+          if child == 0:
+              signal.signal(signal.SIGTERM, lambda *_: mark("term"))
+              mark("child-ready", str(os.getpid()))
+              while True:
+                  signal.pause()
+          mark("invocation", invocation)
+          mark("leader-ready", f"{os.getpid()} {child}")
+          deadline = time.monotonic() + 12
+          while time.monotonic() < deadline:
+              if (d / "release").exists():
+                  raise SystemExit(0)
+              time.sleep(0.01)
+          raise SystemExit("observer did not release leader")
+          AEK_WORKER
+          cat > "$d/observer.py" <<'AEK_OBSERVER'
+          import os
+          import re
+          import select
+          import signal
+          import subprocess
+          import sys
+          import time
+          from pathlib import Path
+          
+          unit, raw_dir = sys.argv[1:]
+          d = Path(raw_dir)
+          if not re.fullmatch(r"aek-composed-[1-9][0-9]*-[1-9][0-9]*[.]service", unit):
+              raise SystemExit("invalid owned unit name")
+          leaf = Path("/sys/fs/cgroup/system.slice") / unit / "worker"
+          
+          def until(fn, seconds, label):
               deadline = time.monotonic() + seconds
               while time.monotonic() < deadline:
-                  if predicate():
+                  if fn():
                       return
                   time.sleep(0.01)
               raise RuntimeError(label)
           
-          def run():
-              groups = Path("/proc/self/cgroup").read_text().splitlines()
-              paths = [line[3:] for line in groups if line.startswith("0::/")]
-              if len(paths) != 1:
-                  raise RuntimeError("unified cgroup missing")
-              root = Path("/sys/fs/cgroup") / paths[0].lstrip("/")
-              if not (root.name.startswith("aek-fixed-worker-") and root.name.endswith(".service")):
-                  raise RuntimeError("not inside the dedicated transient unit")
-              if os.getpid() not in {int(p) for p in (root / "cgroup.procs").read_text().split()}:
-                  raise RuntimeError("observer membership mismatch")
-              leaf = root / "fixed-worker-leaf"
-              leaf.mkdir()
-              release_r, release_w = os.pipe()
-              ready_r, ready_w = os.pipe()
-              term_r, term_w = os.pipe()
-              leader = None
-              child_fd = None
-              events = None
-              def members():
-                  return {int(p) for p in (leaf / "cgroup.procs").read_text().split()}
-              def read_pipe(fd, label):
-                  if not select.select([fd], [], [], 3)[0]:
-                      raise RuntimeError(label)
-                  return os.read(fd, 64)
-              try:
-                  events = os.open(leaf / "cgroup.events", os.O_RDONLY)
-                  identity = os.fstat(events)
-                  def populated():
-                      current = (leaf / "cgroup.events").stat()
-                      if (current.st_dev, current.st_ino) != (identity.st_dev, identity.st_ino):
-                          raise RuntimeError("scope identity changed")
-                      values = dict(line.split() for line in os.pread(events, 4096, 0).decode().splitlines())
-                      return int(values["populated"])
-                  if populated() != 0:
-                      raise RuntimeError("scope not initially empty")
-                  leader = os.fork()
-                  if leader == 0:
-                      try:
-                          for fd in (release_w, ready_r, term_r, events):
-                              os.close(fd)
-                          (leaf / "cgroup.procs").write_text(str(os.getpid()))
-                          child = os.fork()
-                          if child == 0:
-                              os.close(release_r)
-                              signal.signal(signal.SIGTERM, lambda *_: os.write(term_w, b"TERM"))
-                              os.write(ready_w, str(os.getpid()).encode())
-                              os.close(ready_w)
-                              while True:
-                                  signal.pause()
-                          os.close(ready_w)
-                          os.close(term_w)
-                          if os.read(release_r, 1) != b"G":
-                              os._exit(3)
-                          os._exit(0)
-                      except BaseException:
-                          os._exit(2)
-                  for fd in (release_r, ready_w, term_w):
-                      os.close(fd)
-                  child = int(read_pipe(ready_r, "fixture did not report ready"))
-                  if child in (leader, os.getpid()) or members() != {leader, child} or populated() != 1:
-                      raise RuntimeError("unexpected worker membership")
-                  child_fd = os.pidfd_open(child)
-                  os.write(release_w, b"G")
-                  def reap_leader():
-                      nonlocal leader
-                      pid, status = os.waitpid(leader, os.WNOHANG)
-                      if not pid:
-                          return False
-                      leader = None
-                      if status != 0:
-                          raise RuntimeError("leader exit not clean")
-                      return True
-                  until(reap_leader, "leader did not exit")
-                  if members() != {child} or populated() != 1:
-                      raise RuntimeError("leader exit control did not leave the sole child")
-                  signal.pidfd_send_signal(child_fd, signal.SIGTERM)
-                  if read_pipe(term_r, "child did not acknowledge TERM") != b"TERM" or members() != {child} or populated() != 1:
-                      raise RuntimeError("TERM resistance was not observed")
-                  print("PASS: leader exited; child acknowledged TERM and the same scope remained populated", flush=True)
-                  # No launch or migration path remains after the owned leader is reaped.
-                  (leaf / "cgroup.kill").write_text("1")
-                  until(lambda: populated() == 0 and not members(), "same scope did not drain")
-                  if not select.select([child_fd], [], [], 0)[0]:
-                      raise RuntimeError("child exit was not independently observable")
-                  print("PASS: real whole-worker scope drained; original events identity retained", flush=True)
-                  print("NOT QUALIFIED: filesystem and network isolation; production adapter; live Codex", flush=True)
-              finally:
-                  if (leaf / "cgroup.kill").exists():
-                      (leaf / "cgroup.kill").write_text("1")
-                  if leader is not None:
-                      os.waitpid(leader, 0)
-                  if events is not None:
-                      os.close(events)
-                  if child_fd is not None:
-                      os.close(child_fd)
-                  until(lambda: not members(), "owned scope cleanup timed out")
-                  leaf.rmdir()
+          def exited(fd):
+              return bool(select.select([fd], [], [], 0)[0])
           
-          if __name__ == "__main__":
-              run()
-          AEK_FIXED_SCOPE
-          systemd-run --user --wait --collect --pipe --quiet \
-            --unit "aek-fixed-worker-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" \
-            -p Delegate=yes -p RuntimeMaxSec=22s -p TimeoutStopSec=2s \
-            -p KillMode=control-group -p Restart=no /usr/bin/python3 -B "$tmp/fixed_scope.py"
-      - name: Check separate fixed filesystem and socket denial controls
-        shell: bash
-        run: |
-          set -eu
-          tmp="$(mktemp -d)"
-          trap 'rm -f "$tmp/containment.py" "$tmp/fixture" "$tmp/decoy"; rmdir "$tmp"' EXIT
-          printf 'fixture' > "$tmp/fixture"
-          printf 'decoy' > "$tmp/decoy"
-          cat > "$tmp/containment.py" <<'AEK_CONTAINMENT'
-          import errno
-          import os
-          import socket
-          import sys
-          from pathlib import Path
+          def checked_ids(name, count):
+              p = d / name
+              raw = p.read_text()
+              if len(raw) > 32:
+                  raise RuntimeError("oversized fixture marker")
+              ids = tuple(int(v) for v in raw.split())
+              if len(ids) != count or any(i <= 1 for i in ids):
+                  raise RuntimeError("invalid fixture identity")
+              return ids
           
-          mode, fixture, decoy = sys.argv[1:]
-          if os.geteuid() == 0:
-              raise SystemExit('fixed containment worker must be unprivileged')
-          if Path(fixture).read_bytes() != b"fixture":
-              raise SystemExit("fixture read failed")
-          if mode == "control":
-              if Path(decoy).read_bytes() != b"decoy":
-                  raise SystemExit("decoy missing in positive control")
-              for family in (socket.AF_INET, socket.AF_INET6):
-                  with socket.socket(family, socket.SOCK_STREAM):
-                      pass
-              print("PASS: the same decoy file and both socket families work without controls")
-          else:
-              def denied(operation, label, allowed_errors):
-                  try:
-                      value = operation()
-                  except OSError as ex:
-                      if ex.errno not in allowed_errors:
-                          raise SystemExit(label + ": wrong failure mode")
-                      print("PASS: " + label)
-                      return
-                  if isinstance(value, socket.socket):
-                      value.close()
-                  if isinstance(value, int):
-                      os.close(value)
-                  raise SystemExit(label + ": access was allowed")
-              denied(lambda: Path(decoy).read_bytes(), "decoy denied", {errno.EACCES, errno.EPERM})
-              for family, name in ((socket.AF_INET, "IPv4"), (socket.AF_INET6, "IPv6")):
-                  denied(lambda: socket.socket(family, socket.SOCK_STREAM), name + " socket creation denied", {errno.EPERM, errno.EACCES, errno.EAFNOSUPPORT})
-              relpath = next(s[3:] for s in Path("/proc/self/cgroup").read_text().splitlines() if s.startswith("0::/"))
-              procs = Path("/sys/fs/cgroup") / relpath.lstrip("/") / "cgroup.procs"
-              if not procs.is_file():
-                  raise SystemExit("missing scope write target is not evidence")
-              denied(lambda: os.open(procs, os.O_WRONLY), "worker cgroup admission handle denied", {errno.EACCES, errno.EPERM, errno.EROFS})
-              print("PASS: separate fixed containment probe; no production or model claim")
-          AEK_CONTAINMENT
-          /usr/bin/python3 -B "$tmp/containment.py" control "$tmp/fixture" "$tmp/decoy"
-          sudo -n systemd-run --wait --collect --pipe --quiet \
-            --unit "aek-fixed-containment-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" \
-            -p RuntimeMaxSec=10s -p TimeoutStopSec=2s -p KillMode=control-group \
-            -p Restart=no -p NoNewPrivileges=yes -p PrivateNetwork=yes \
-            -p "User=$(id -un)" -p "Group=$(id -gn)" -p RestrictNamespaces=yes \
+          while_ids = []
+          def check():
+              until(lambda: (d / "leader-ready").is_file() and (d / "child-ready").is_file(), 6, "fixture readiness or containment not witnessed")
+              invocation = subprocess.check_output(["systemctl","show","-p","InvocationID","--value",unit],text=True,timeout=2).strip()
+              if not re.fullmatch(r"[0-9a-f]{32}", invocation) or (d / "invocation").read_text() != invocation:
+                  raise RuntimeError("unit invocation did not match worker admission")
+              leader, child = checked_ids("leader-ready", 2)
+              if child == leader or checked_ids("child-ready", 1) != (child,):
+                  raise RuntimeError("fixture identity mismatch")
+              if Path("/proc/self/cgroup").read_text().strip().endswith("/" + unit + "/worker"):
+                  raise RuntimeError("observer is not external")
+              dirfd = os.open(leaf, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+              while_ids.append(dirfd)
+              events = os.open("cgroup.events", os.O_RDONLY | os.O_NOFOLLOW, dir_fd=dirfd)
+              while_ids.append(events)
+              for pid in (leader, child):
+                  while_ids.append(os.pidfd_open(pid))
+              leader_fd, child_fd = while_ids[-2:]
+              event_stat = os.fstat(events)
+              dir_stat = os.fstat(dirfd)
+              def identity(st):
+                  return st.st_dev, st.st_ino
+              def state():
+                  if identity(leaf.stat()) != identity(dir_stat) or identity((leaf / "cgroup.events").stat()) != identity(event_stat):
+                      raise RuntimeError("worker leaf or event file was replaced")
+                  values = dict(line.split() for line in os.pread(events, 4096, 0).decode().splitlines())
+                  fd = os.open("cgroup.procs", os.O_RDONLY | os.O_NOFOLLOW, dir_fd=dirfd)
+                  with os.fdopen(fd) as f:
+                      members = {int(p) for p in f.read().split()}
+                  return int(values["populated"]), members
+              if state() != (1, {leader, child}) or exited(leader_fd) or exited(child_fd):
+                  raise RuntimeError("expected exact populated membership")
+              print("PASS: contained leader and child entered the same exact worker leaf", flush=True)
+              (d / "release").touch(exist_ok=False)
+              until(lambda: exited(leader_fd) and state() == (1, {child}), 4, "leader retirement did not leave the exact child")
+              signal.pidfd_send_signal(child_fd, signal.SIGTERM)
+              until(lambda: (d / "term").is_file(), 3, "child TERM acknowledgement missing")
+              if exited(child_fd) or state() != (1, {child}):
+                  raise RuntimeError("TERM resistance not proved")
+              print("PASS: leader exited; contained child acknowledged TERM and remained in the same leaf", flush=True)
+              if state() != (1, {child}):
+                  raise RuntimeError("scope changed before stop")
+              # The owned fixed leaf is delegated to the observer UID. The worker's
+              # sandbox mounts cgroup controls read-only; no PID is used for this stop.
+              if subprocess.check_output(["systemctl","show","-p","InvocationID","--value",unit],text=True,timeout=2).strip() != invocation:
+                  raise RuntimeError("unit invocation changed before stop")
+              sudo_helper = r"""
+          import os,re,sys
+          unit,dev,ino=sys.argv[1:]
+          if not re.fullmatch(r"aek-composed-[1-9][0-9]*-[1-9][0-9]*[.]service",unit):
+              raise SystemExit(7)
+          fd=os.open("/sys/fs/cgroup/system.slice/"+unit+"/worker",os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+          s=os.fstat(fd)
+          if (str(s.st_dev),str(s.st_ino))!=(dev,ino):
+              raise SystemExit(8)
+          killfd=os.open("cgroup.kill",os.O_WRONLY|os.O_NOFOLLOW,dir_fd=fd)
+          with os.fdopen(killfd,"w") as kill:
+              if kill.write("1")!=1:
+                  raise SystemExit(9)
+          os.close(fd)
+          """
+              rc = subprocess.run(["sudo","-n","/usr/bin/python3","-I","-c",sudo_helper,unit,str(dir_stat.st_dev),str(dir_stat.st_ino)],
+                  timeout=2,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).returncode
+              if rc:
+                  raise RuntimeError("owned scope stop refused")
+              until(lambda: exited(child_fd) and state() == (0, set()), 3, "same retained leaf did not drain")
+              if (d / "decoy").read_bytes() != b"decoy":
+                  raise RuntimeError("protected decoy changed")
+              print("PASS: same retained scope emptied and child exited before retirement; protected bytes unchanged", flush=True)
+          
+          try:
+              check()
+          except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
+              print("NO-GO: " + (str(exc) if isinstance(exc, RuntimeError) else type(exc).__name__), flush=True)
+              raise SystemExit(1)
+          finally:
+              for fd in while_ids:
+                  os.close(fd)
+          AEK_OBSERVER
+          /usr/bin/python3 -I "$d/worker.py" "$d" control
+          if ! sudo -n systemd-run --quiet --unit "$unit" \
+            -p "User=$(id -un)" -p "Group=$(id -gn)" \
+            -p Type=exec -p Delegate=yes -p DelegateSubgroup=worker \
+            -p RemainAfterExit=yes -p ExitType=cgroup -p Restart=no \
+            -p RuntimeMaxSec=22s -p TimeoutStopSec=2s -p KillMode=control-group \
+            -p NoNewPrivileges=yes -p PrivateNetwork=yes -p RestrictNamespaces=yes \
             -p ProtectControlGroups=yes -p RestrictAddressFamilies=AF_UNIX \
-            -p "InaccessiblePaths=$tmp/decoy" \
-            /usr/bin/python3 -B "$tmp/containment.py" isolated "$tmp/fixture" "$tmp/decoy"
-          test "$(cat "$tmp/decoy")" = decoy
+            -p StandardOutput=null -p StandardError=null -p "InaccessiblePaths=$d/decoy" \
+            /usr/bin/python3 -I "$d/worker.py" "$d" isolated "$unit" >/dev/null 2>&1; then
+            echo 'NO-GO: system supervisor rejected transient unit'; exit 1
+          fi
+          admitted=1
+          /usr/bin/python3 -I "$d/observer.py" "$unit" "$d"
