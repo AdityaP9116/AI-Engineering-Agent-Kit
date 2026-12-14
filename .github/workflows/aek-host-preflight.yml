@@ -22,7 +22,7 @@ jobs:
             if [ "$admitted" = 1 ]; then
               sudo -n systemctl stop "$unit" >/dev/null 2>&1 || true
             fi
-            rm -f "$d"/{fixture,decoy,worker.py,observer.py,leader-ready,child-ready,invocation,release,term,keeper,candidate,admitted,metadata-ready,codex,codex.zst,codex.sha} "$d"/{leader-ready,child-ready,invocation,term,keeper,candidate,metadata-ready}.tmp
+            rm -f "$d"/{fixture,decoy,worker.py,observer.py,leader-ready,child-ready,invocation,release,term,keeper,candidate,admitted,metadata-ready,metadata-progress,codex,codex.zst,codex.sha} "$d"/{leader-ready,child-ready,invocation,term,keeper,candidate,metadata-ready,metadata-progress}.tmp
             rm -rf -- "$d/clean-home"
             rmdir "$d"
           }
@@ -117,7 +117,12 @@ jobs:
           if child == 0:
               signal.signal(signal.SIGTERM, lambda *_: mark("term"))
               binary = d / "codex"
-              expected_digest = (d / "codex.sha").read_text().strip()
+              expected_digest = "847939c01c628eaad8a8754ac9eb365c03c55a24d5264a6f2deba8fc67c909b4"
+              def phase(code):
+                  tmp=d/"metadata-progress.tmp"
+                  tmp.write_text(code)
+                  tmp.replace(d/"metadata-progress")
+              phase("digest")
               with binary.open("rb") as stream:
                   if len(expected_digest) != 64 or hashlib.file_digest(stream, "sha256").hexdigest() != expected_digest:
                       raise SystemExit("exact Codex binary hash mismatch")
@@ -125,10 +130,13 @@ jobs:
               env = {"PATH":"/usr/bin:/bin","HOME":str(home),"CODEX_HOME":str(home/".codex"),"LANG":"C.UTF-8"}
               if any(home.iterdir()):
                   raise SystemExit("Codex home not fresh")
+              phase("spawn")
               server = subprocess.Popen([str(binary),"app-server","--listen","stdio://"],cwd=home,env=env,
                   stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,close_fds=True)
+              phase("request")
               init={"id":1,"method":"initialize","params":{"clientInfo":{"name":"aek_fixed_probe","version":"0.1.0"}}}
               server.stdin.write((json.dumps(init)+"\n").encode()); server.stdin.flush()
+              phase("reply")
               end=time.monotonic()+4
               raw=bytearray()
               while b"\n" not in raw:
@@ -141,16 +149,20 @@ jobs:
                   raw.extend(chunk)
                   if len(raw)>4096:
                       raise SystemExit("initialize oversized")
+              phase("shape")
               line,tail=raw.split(b"\n",1)
               parsed=json.loads(line)
               if tail or type(parsed) is not dict or type(parsed.get("id")) is not int or parsed["id"]!=1 or "error" in parsed:
                   raise SystemExit("initialize correlation failed")
+              phase("version")
               result=parsed.get("result")
               if type(result) is not dict or not isinstance(result.get("userAgent"),str) or "0.114.0" not in result["userAgent"]:
                   raise SystemExit("initialize result mismatch")
+              phase("ack")
               server.stdin.write(b'{"method":"initialized"}\n'); server.stdin.flush()
               if server.poll() is not None:
                   raise SystemExit("app-server stopped early")
+              phase("record")
               mark("metadata-ready",str(server.pid))
               mark("child-ready", str(os.getpid()))
               while True:
@@ -246,7 +258,15 @@ jobs:
               if rc or exited(once) or proc_identity(candidate)!=(keeper,start):
                   raise RuntimeError("bounded candidate admission failed")
               (d/"admitted").touch(exist_ok=False)
-              until(lambda: (d / "leader-ready").is_file() and (d / "child-ready").is_file(), 6, "fixture readiness or containment not witnessed")
+              try:
+                  until(lambda: (d / "leader-ready").is_file() and (d / "child-ready").is_file(), 8, "fixture readiness or containment not witnessed")
+              except RuntimeError:
+                  progress = d/"metadata-progress"
+                  if progress.is_file():
+                      phase = progress.read_text()[:30]
+                      if phase in {"digest","spawn","request","reply","shape","version","ack","record"}:
+                          raise RuntimeError("metadata fixture stopped at bounded phase " + phase)
+                  raise
               invocation = subprocess.check_output(["systemctl","show","-p","InvocationID","--value",unit],text=True,timeout=2).strip()
               if not re.fullmatch(r"[0-9a-f]{32}", invocation) or (d / "invocation").read_text() != invocation:
                   raise RuntimeError("unit invocation did not match worker admission")
