@@ -169,6 +169,8 @@ jobs:
           from pathlib import Path
           
           mode, fixture, decoy = sys.argv[1:]
+          if os.geteuid() == 0:
+              raise SystemExit('fixed containment worker must be unprivileged')
           if Path(fixture).read_bytes() != b"fixture":
               raise SystemExit("fixture read failed")
           if mode == "control":
@@ -203,10 +205,11 @@ jobs:
               print("PASS: separate fixed containment probe; no production or model claim")
           AEK_CONTAINMENT
           /usr/bin/python3 -B "$tmp/containment.py" control "$tmp/fixture" "$tmp/decoy"
-          systemd-run --user --wait --collect --pipe --quiet \
+          sudo -n systemd-run --wait --collect --pipe --quiet \
             --unit "aek-fixed-containment-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" \
             -p RuntimeMaxSec=10s -p TimeoutStopSec=2s -p KillMode=control-group \
-            -p Restart=no -p NoNewPrivileges=yes -p PrivateUsers=yes \
+            -p Restart=no -p NoNewPrivileges=yes -p PrivateNetwork=yes \
+            -p "User=$(id -un)" -p "Group=$(id -gn)" -p RestrictNamespaces=yes \
             -p ProtectControlGroups=yes -p RestrictAddressFamilies=AF_UNIX \
             -p "InaccessiblePaths=$tmp/decoy" \
             /usr/bin/python3 -B "$tmp/containment.py" isolated "$tmp/fixture" "$tmp/decoy"
