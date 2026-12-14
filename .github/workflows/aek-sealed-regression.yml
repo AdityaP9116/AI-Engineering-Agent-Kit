@@ -21,7 +21,7 @@ jobs:
           trap 'rm -rf -- "$d"' EXIT
           mkdir "$d/src" "$d/private-user" "$d/tmp"
           cat source-*.b64 | base64 -d > "$d/source.tgz"
-          printf '%s  %s\n' 9b5549b5dd3751b4e5831ee0edccbd99caee27b4d958e25552abba0636eb1534 "$d/source.tgz" | sha256sum -c --status
+          printf '%s  %s\n' 2594b7a84b1e687cb0966e9e5d14731b675ac5b016da090047b7432ece524370 "$d/source.tgz" | sha256sum -c --status
           tar -xzf "$d/source.tgz" -C "$d/src"
           test ! -e "$d/tmp/.git"
           test ! -e /tmp/.git
