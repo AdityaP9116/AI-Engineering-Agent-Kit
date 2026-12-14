@@ -1,4 +1,4 @@
-name: AEK model-free authenticated retry and sibling continuity
+name: AEK native-required retry and sibling continuity
 on:
   push:
     branches:
@@ -35,7 +35,7 @@ jobs:
           trap cleanup EXIT
           mkdir "$d/runtime"
           cat source-*.b64 | base64 -d > "$d/aek-source.tgz"
-          printf '%s  %s\n' ea5cb9b06e667597f3ec06197057042bc064a85b28bdb8f42fba39ad37ff3d53 "$d/aek-source.tgz" | sha256sum -c --status
+          printf '%s  %s\n' 75eaa9c3939f911216a8339c41b576bde9a5423eb0b64e3022a75ee79906c7bf "$d/aek-source.tgz" | sha256sum -c --status
           tar -xzf "$d/aek-source.tgz" -C "$d/runtime"
           printf 'fixture' > "$d/fixture"
           printf 'decoy' > "$d/decoy"
@@ -710,6 +710,19 @@ jobs:
                       raise RuntimeError("retry did not get a distinct scheduler attempt identity")
                   if n["nodes"]["b"]!=before_b:
                       raise RuntimeError("starting A retry changed B's exact scheduler state")
+                  if retry.get("native_retry_required") is not True:
+                      raise RuntimeError("reconciled retry did not retain native-only authority")
+                  fake={k:retry[k] for k in ("attempt","launch_id","worker")} | {
+                      "event_id":"untrusted-generic-claim","outcome":"accepted",
+                      "evidence_sha256":digest("fixture not trusted")}
+                  try:
+                      scheduler.update(root,conn,subject,"native-metadata","receipt","a",fake)
+                  except Error as problem:
+                      if "Native-required retry" not in str(problem):
+                          raise RuntimeError("unexpected denial reason for generic receipt")
+                  else:
+                      raise RuntimeError("ordinary synthetic receipt was allowed before fresh native ownership")
+                  print("PASS: native-required A2 refused a generic receipt before fresh native binding",flush=True)
                   mf=a_input["manifest"] | {"scope_sha256":digest(["parallel-ci-unit",retry_unit])}
                   intent={k:retry[k] for k in ("attempt","launch_id","worker")}
                   new_lease=nd.reserve(root,conn,subject,"native-metadata","a",intent,mf)
