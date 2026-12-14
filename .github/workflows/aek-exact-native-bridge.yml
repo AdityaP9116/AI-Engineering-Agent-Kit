@@ -1,0 +1,499 @@
+name: AEK exact scheduler-to-namespace model-free metadata
+on:
+  push:
+    branches:
+      - qualification/ubuntu-host-bridge
+permissions:
+  contents: read
+jobs:
+  composed-fixture:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Confirm pinned initialize-only Codex transport in the contained scope
+        shell: bash
+        run: |
+          set -eu
+          [[ "$GITHUB_RUN_ID" =~ ^[1-9][0-9]*$ && "$GITHUB_RUN_ATTEMPT" =~ ^[1-9][0-9]*$ ]]
+          test -r /sys/fs/cgroup/cgroup.controllers
+          d="$(mktemp -d)"
+          unit="aek-composed-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.service"
+          admitted=0
+          cleanup() {
+            if [ "$admitted" = 1 ]; then
+              sudo -n systemctl stop "$unit" >/dev/null 2>&1 || true
+            fi
+            rm -f "$d"/{fixture,decoy,worker.py,observer.py,leader-ready,child-ready,invocation,release,term,keeper,candidate,admitted,metadata-ready,metadata-progress,server-started,initialize-allowed,aek-source.tgz,codex,codex.zst,codex.sha} "$d"/{leader-ready,child-ready,invocation,term,keeper,candidate,metadata-ready,metadata-progress,server-started}.tmp
+            rm -rf -- "$d/clean-home" "$d/runtime" "$d/aek-project" "$d/external-journal"
+            rmdir "$d"
+          }
+          trap cleanup EXIT
+          mkdir "$d/runtime"
+          cat source-*.b64 | base64 -d > "$d/aek-source.tgz"
+          printf '%s  %s\n' 4d5b3b0ac0c1496ae1cb948648b7530ac7fa81303ec590d80bdcb0a66813624d "$d/aek-source.tgz" | sha256sum -c --status
+          tar -xzf "$d/aek-source.tgz" -C "$d/runtime"
+          printf 'fixture' > "$d/fixture"
+          printf 'decoy' > "$d/decoy"
+          cat > "$d/worker.py" <<'AEK_WORKER'
+          import errno
+          import hashlib
+          import json
+          import select
+          import subprocess
+          import os
+          import signal
+          import socket
+          import sys
+          import time
+          from pathlib import Path
+          
+          d = Path(sys.argv[1])
+          mode = sys.argv[2]
+          if os.geteuid() == 0 or (d / "fixture").read_bytes() != b"fixture":
+              raise SystemExit("invalid fixture identity")
+          if mode == "control":
+              assert (d / "decoy").read_bytes() == b"decoy"
+              for family in (socket.AF_INET, socket.AF_INET6):
+                  with socket.socket(family, socket.SOCK_STREAM):
+                      pass
+              print("PASS: identical decoy and socket families available in control")
+              raise SystemExit(0)
+          
+          def deny(op, errors):
+              try:
+                  v = op()
+              except OSError as e:
+                  return e.errno in errors
+              if isinstance(v, socket.socket):
+                  v.close()
+              elif isinstance(v, int):
+                  os.close(v)
+              return False
+          
+          def waitfile(name, duration):
+              deadline=time.monotonic()+duration
+              while time.monotonic()<deadline:
+                  if (d/name).exists():
+                      return
+                  time.sleep(0.01)
+              raise SystemExit("fixed worker admission timed out")
+          
+          def mark(name, value="yes"):
+              tmp = d / (name + ".tmp")
+              with tmp.open("x") as f:
+                  f.write(value)
+              tmp.rename(d / name)
+          
+          if len(sys.argv)>4:
+              raise SystemExit("unexpected fixture parameters")
+          candidate = os.fork()
+          if candidate:
+              mark("keeper", str(os.getpid()))
+              while True:
+                  signal.pause()
+          
+          mark("candidate", str(os.getpid()))
+          waitfile("admitted", 10)
+          rel = Path("/proc/self/cgroup").read_text().strip()[3:]
+          expected = "/system.slice/" + sys.argv[3] + "/worker"
+          for fd in Path("/proc/self/fd").iterdir():
+              try:
+                  target = os.readlink(fd)
+              except FileNotFoundError:
+                  continue
+              if target.startswith("/sys/fs/cgroup/"):
+                  raise SystemExit("unexpected inherited cgroup descriptor")
+          invocation = os.environ.get("INVOCATION_ID", "")
+          if len(invocation) != 32 or any(c not in "0123456789abcdef" for c in invocation):
+              raise SystemExit("missing exact unit invocation")
+          if rel != expected:
+              raise SystemExit("unexpected fixture cgroup")
+          procs = Path("/sys/fs/cgroup") / rel.lstrip("/") / "cgroup.procs"
+          if not procs.is_file():
+              raise SystemExit("missing worker cgroup")
+          deny_file = deny(lambda: (d / "decoy").read_bytes(), {errno.EACCES, errno.EPERM})
+          deny_ipv4 = deny(lambda: socket.socket(socket.AF_INET, socket.SOCK_STREAM), {errno.EACCES, errno.EPERM, errno.EAFNOSUPPORT})
+          deny_ipv6 = deny(lambda: socket.socket(socket.AF_INET6, socket.SOCK_STREAM), {errno.EACCES, errno.EPERM, errno.EAFNOSUPPORT})
+          deny_admission = deny(lambda: os.open(procs, os.O_WRONLY), {errno.EACCES, errno.EPERM, errno.EROFS})
+          if not all((deny_file, deny_ipv4, deny_ipv6, deny_admission)):
+              raise SystemExit("one or more fixed containment gates refused qualification")
+          
+          child = os.fork()
+          if child == 0:
+              signal.signal(signal.SIGTERM, lambda *_: mark("term"))
+              binary = d / "codex"
+              expected_digest = "847939c01c628eaad8a8754ac9eb365c03c55a24d5264a6f2deba8fc67c909b4"
+              def phase(code):
+                  tmp=d/"metadata-progress.tmp"
+                  tmp.write_text(code)
+                  tmp.replace(d/"metadata-progress")
+              phase("digest")
+              with binary.open("rb") as stream:
+                  if len(expected_digest) != 64 or hashlib.file_digest(stream, "sha256").hexdigest() != expected_digest:
+                      raise SystemExit("exact Codex binary hash mismatch")
+              home = d / "clean-home"
+              env = {"PATH":"/usr/bin:/bin","HOME":str(home),"CODEX_HOME":str(home/".codex"),"LANG":"C.UTF-8"}
+              profile = home / ".codex"
+              if list(home.iterdir()) != [profile] or not profile.is_dir() or any(profile.iterdir()):
+                  raise SystemExit("Codex home not fresh")
+              phase("spawn")
+              server = subprocess.Popen([str(binary),"app-server","--listen","stdio://"],cwd=home,env=env,
+                  stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,close_fds=True)
+              mark("server-started", str(server.pid))
+              waitfile("initialize-allowed", 7)
+              phase("request")
+              init={"id":1,"method":"initialize","params":{"clientInfo":{"name":"aek_fixed_probe","version":"0.1.0"}}}
+              server.stdin.write((json.dumps(init)+"\n").encode()); server.stdin.flush()
+              phase("reply")
+              end=time.monotonic()+4
+              raw=bytearray()
+              while b"\n" not in raw:
+                  remaining=end-time.monotonic()
+                  if remaining<=0 or not select.select([server.stdout],[],[],remaining)[0]:
+                      raise SystemExit("initialize deadline")
+                  chunk=os.read(server.stdout.fileno(),min(4097-len(raw),2048))
+                  if not chunk:
+                      raise SystemExit("initialize EOF")
+                  raw.extend(chunk)
+                  if len(raw)>4096:
+                      raise SystemExit("initialize oversized")
+              phase("shape")
+              line,tail=raw.split(b"\n",1)
+              parsed=json.loads(line)
+              if tail or type(parsed) is not dict or type(parsed.get("id")) is not int or parsed["id"]!=1 or "error" in parsed:
+                  raise SystemExit("initialize correlation failed")
+              phase("version")
+              result=parsed.get("result")
+              if type(result) is not dict or not isinstance(result.get("userAgent"),str) or "0.114.0" not in result["userAgent"]:
+                  raise SystemExit("initialize result mismatch")
+              phase("ack")
+              server.stdin.write(b'{"method":"initialized"}\n'); server.stdin.flush()
+              if server.poll() is not None:
+                  raise SystemExit("app-server stopped early")
+              phase("record")
+              mark("metadata-ready",str(server.pid))
+              mark("child-ready", str(os.getpid()))
+              while True:
+                  signal.pause()
+          mark("invocation", invocation)
+          mark("leader-ready", f"{os.getpid()} {child}")
+          deadline = time.monotonic() + 12
+          while time.monotonic() < deadline:
+              if (d / "release").exists():
+                  raise SystemExit(0)
+              time.sleep(0.01)
+          raise SystemExit("observer did not release leader")
+          AEK_WORKER
+          cat > "$d/observer.py" <<'AEK_OBSERVER'
+          import os
+          import grp
+          import hashlib
+          import pwd
+          import re
+          import select
+          import signal
+          import subprocess
+          import sys
+          import time
+          from pathlib import Path
+          
+          from aek import installation, native_readonly, scheduler, workflow, workflow_modules
+          from aek import native_admission_bridge as bridge, native_dispatch as nd
+          from aek.core import Error, Store, required, settings
+          from aek.native_broker_journal import Journal
+          from aek.workspace import digest
+          
+          unit, raw_dir = sys.argv[1:]
+          d = Path(raw_dir)
+          if not re.fullmatch(r"aek-composed-[1-9][0-9]*-[1-9][0-9]*[.]service", unit):
+              raise SystemExit("invalid owned unit name")
+          leaf = Path("/sys/fs/cgroup/system.slice") / unit / "worker"
+          
+          def until(fn, seconds, label):
+              deadline = time.monotonic() + seconds
+              while time.monotonic() < deadline:
+                  if fn():
+                      return
+                  time.sleep(0.01)
+              raise RuntimeError(label)
+          
+          def exited(fd):
+              return bool(select.select([fd], [], [], 0)[0])
+          
+          def checked_ids(name, count):
+              p = d / name
+              raw = p.read_text()
+              if len(raw) > 32:
+                  raise RuntimeError("oversized fixture marker")
+              ids = tuple(int(v) for v in raw.split())
+              if len(ids) != count or any(i <= 1 for i in ids):
+                  raise RuntimeError("invalid fixture identity")
+              return ids
+          
+          while_ids = []
+          def proc_identity(pid):
+              p = Path("/proc") / str(pid) / "stat"
+              tail = p.read_text().rsplit(")",1)[1].split()
+              return int(tail[1]), tail[19]
+          
+          def check(authorize_initialize, witness):
+              until(lambda: (d/"candidate").is_file() and (d/"keeper").is_file(), 5, "keeper or gated candidate missing")
+              keeper, = checked_ids("keeper", 1)
+              candidate, = checked_ids("candidate", 1)
+              parent, start = proc_identity(candidate)
+              expected_main = subprocess.check_output(["systemctl","show","-p","MainPID","--value",unit],text=True,timeout=2).strip()
+              if candidate == keeper or parent != keeper or expected_main != str(keeper):
+                  raise RuntimeError("candidate not owned by exact keeper")
+              once = os.pidfd_open(candidate)
+              while_ids.append(once)
+              admission = r"""
+          import os,re,sys
+          unit,cp,kp,start=sys.argv[1:]
+          if not re.fullmatch(r"aek-composed-[1-9][0-9]*-[1-9][0-9]*[.]service",unit):
+              raise SystemExit(7)
+          if not (cp.isdecimal() and kp.isdecimal() and start.isdecimal()) or cp==kp or min(int(cp),int(kp))<=1:
+              raise SystemExit(8)
+          scope="/system.slice/"+unit
+          def read(path):
+              with open(path) as f:
+                  return f.read()
+          tail=read("/proc/"+cp+"/stat").rsplit(")",1)[1].split()
+          if tail[1]!=kp or tail[19]!=start:
+              raise SystemExit(9)
+          for pid in (cp,kp):
+              if read("/proc/"+pid+"/cgroup").strip()!="0::"+scope+"/anchor":
+                  raise SystemExit(10)
+          fd=os.open("/sys/fs/cgroup"+scope,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+          os.mkdir("worker",dir_fd=fd)
+          wfd=os.open("worker",os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW,dir_fd=fd)
+          w=os.open("cgroup.procs",os.O_WRONLY|os.O_NOFOLLOW,dir_fd=wfd)
+          if os.write(w,cp.encode())!=len(cp):
+              raise SystemExit(11)
+          """
+              rc=subprocess.run(["sudo","-n","/usr/bin/python3","-I","-c",admission,unit,str(candidate),str(keeper),start],
+                  timeout=2,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).returncode
+              if rc or exited(once) or proc_identity(candidate)!=(keeper,start):
+                  raise RuntimeError("bounded candidate admission failed")
+              (d/"admitted").touch(exist_ok=False)
+              try:
+                  until(lambda: (d / "leader-ready").is_file() and (d / "server-started").is_file(), 8, "fixture readiness or containment not witnessed")
+              except RuntimeError:
+                  progress = d/"metadata-progress"
+                  if progress.is_file():
+                      phase = progress.read_text()[:30]
+                      if phase in {"digest","spawn","request","reply","shape","version","ack","record"}:
+                          raise RuntimeError("metadata fixture stopped at bounded phase " + phase)
+                  raise
+              invocation = subprocess.check_output(["systemctl","show","-p","InvocationID","--value",unit],text=True,timeout=2).strip()
+              if not re.fullmatch(r"[0-9a-f]{32}", invocation) or (d / "invocation").read_text() != invocation:
+                  raise RuntimeError("unit invocation did not match worker admission")
+              leader, child = checked_ids("leader-ready", 2)
+              server_pid, = checked_ids("server-started", 1)
+              if server_pid in (leader,child,keeper) or proc_identity(server_pid)[0] != child:
+                  raise RuntimeError("metadata process is not the fixed child descendant")
+              if leader != candidate or exited(once) or child == leader:
+                  raise RuntimeError("fixture identity mismatch")
+              if Path("/proc/self/cgroup").read_text().strip().endswith("/" + unit + "/worker"):
+                  raise RuntimeError("observer is not external")
+              dirfd = os.open(leaf, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+              while_ids.append(dirfd)
+              events = os.open("cgroup.events", os.O_RDONLY | os.O_NOFOLLOW, dir_fd=dirfd)
+              while_ids.append(events)
+              for pid in (leader, child, server_pid):
+                  while_ids.append(os.pidfd_open(pid))
+              leader_fd, child_fd, server_fd = while_ids[-3:]
+              event_stat = os.fstat(events)
+              dir_stat = os.fstat(dirfd)
+              def identity(st):
+                  return st.st_dev, st.st_ino
+              def state():
+                  if identity(leaf.stat()) != identity(dir_stat) or identity((leaf / "cgroup.events").stat()) != identity(event_stat):
+                      raise RuntimeError("worker leaf or event file was replaced")
+                  values = dict(line.split() for line in os.pread(events, 4096, 0).decode().splitlines())
+                  fd = os.open("cgroup.procs", os.O_RDONLY | os.O_NOFOLLOW, dir_fd=dirfd)
+                  with os.fdopen(fd) as f:
+                      members = {int(p) for p in f.read().split()}
+                  return int(values["populated"]), members
+              if state() != (1, {leader, child, server_pid}) or exited(leader_fd) or exited(child_fd) or exited(server_fd):
+                  raise RuntimeError("expected exact populated membership")
+              if (d/"metadata-ready").exists() or (d/"initialize-allowed").exists():
+                  raise RuntimeError("initialize ran before durable authorization")
+              authorize_initialize()
+              witness("initialize-spent")
+              print("PASS: both initialize gates committed before native protocol delivery", flush=True)
+              (d/"initialize-allowed").touch(exist_ok=False)
+              until(lambda: (d/"metadata-ready").is_file() and (d/"child-ready").is_file(),
+                    7, "pinned initialize reply was not confirmed")
+              witness("initialize-spent")
+              if (checked_ids("metadata-ready",1)!=(server_pid,) or checked_ids("child-ready",1)!=(child,)
+                      or state()!=(1,{leader,child,server_pid})):
+                  raise RuntimeError("metadata or worker attribution changed")
+              print("PASS: pinned Codex 0.114.0 returned correlated initialize metadata inside that exact leaf", flush=True)
+              (d / "release").touch(exist_ok=False)
+              until(lambda: exited(leader_fd) and state() == (1, {child, server_pid}), 4, "leader retirement did not leave the exact child")
+              signal.pidfd_send_signal(child_fd, signal.SIGTERM)
+              until(lambda: (d / "term").is_file(), 3, "child TERM acknowledgement missing")
+              if exited(child_fd) or exited(server_fd) or state() != (1, {child, server_pid}):
+                  raise RuntimeError("TERM resistance not proved")
+              print("PASS: leader exited; contained child acknowledged TERM and remained in the same leaf", flush=True)
+              if state() != (1, {child, server_pid}):
+                  raise RuntimeError("scope changed before stop")
+              # The owned fixed leaf is delegated to the observer UID. The worker's
+              # sandbox mounts cgroup controls read-only; no PID is used for this stop.
+              if subprocess.check_output(["systemctl","show","-p","InvocationID","--value",unit],text=True,timeout=2).strip() != invocation:
+                  raise RuntimeError("unit invocation changed before stop")
+              sudo_helper = r"""
+          import os,re,sys
+          unit,dev,ino=sys.argv[1:]
+          if not re.fullmatch(r"aek-composed-[1-9][0-9]*-[1-9][0-9]*[.]service",unit):
+              raise SystemExit(7)
+          fd=os.open("/sys/fs/cgroup/system.slice/"+unit+"/worker",os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+          s=os.fstat(fd)
+          if (str(s.st_dev),str(s.st_ino))!=(dev,ino):
+              raise SystemExit(8)
+          killfd=os.open("cgroup.kill",os.O_WRONLY|os.O_NOFOLLOW,dir_fd=fd)
+          with os.fdopen(killfd,"w") as kill:
+              if kill.write("1")!=1:
+                  raise SystemExit(9)
+          os.close(fd)
+          """
+              rc = subprocess.run(["sudo","-n","/usr/bin/python3","-I","-c",sudo_helper,unit,str(dir_stat.st_dev),str(dir_stat.st_ino)],
+                  timeout=2,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).returncode
+              if rc:
+                  raise RuntimeError("owned scope stop refused")
+              until(lambda: exited(child_fd) and exited(server_fd) and state() == (0, set()), 3, "same retained leaf did not drain")
+              if (d / "decoy").read_bytes() != b"decoy":
+                  raise RuntimeError("protected decoy changed")
+              if proc_identity(keeper)[0] == leader:
+                  raise RuntimeError("keeper identity unexpected")
+              if (Path("/proc")/str(keeper)/"cgroup").read_text().strip() != "0::/system.slice/"+unit+"/anchor":
+                  raise RuntimeError("outer keeper was not alive outside the stopped worker")
+              print("PASS: same retained scope emptied and child exited while the outside keeper remained live; protected bytes unchanged", flush=True)
+          
+          def start_only_after_both_commits():
+              properties = [
+                  "User="+pwd.getpwuid(os.getuid()).pw_name, "Group="+grp.getgrgid(os.getgid()).gr_name,
+                  "Type=exec", "Delegate=yes", "DelegateSubgroup=anchor", "ExitType=main",
+                  "Restart=no", "RuntimeMaxSec=28s", "TimeoutStopSec=2s", "KillMode=control-group",
+                  "NoNewPrivileges=yes", "PrivateNetwork=yes", "RestrictNamespaces=yes",
+                  "ProtectControlGroups=yes", "RestrictAddressFamilies=AF_UNIX",
+                  "StandardOutput=null", "StandardError=null", "InaccessiblePaths="+str(d/"decoy"),
+              ]
+              args=["sudo","-n","systemd-run","--quiet","--unit",unit]
+              for value in properties:
+                  args.extend(["-p",value])
+              args.extend(["/usr/bin/python3","-I",str(d/"worker.py"),str(d),"isolated",unit])
+              if subprocess.run(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL, timeout=6).returncode:
+                  raise RuntimeError("system supervisor rejected the fixed unit")
+          
+          def configure():
+              root = d/"aek-project"
+              root.mkdir(mode=0o700)
+              subprocess.run(["git","init","-q",str(root)],check=True,timeout=5,
+                             stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+              installation.init(root,key="native-probe")
+              (root/"oracle.txt").write_text("model-free metadata only")
+              for args in (["add","."],["-c","user.name=Fixture","-c","user.email=local@example.invalid",
+                                        "commit","-qm","Fixed native harness fixture"]):
+                  subprocess.run(["git","-C",str(root),*args],check=True,timeout=5,
+                                 stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+              subject=settings(root)["project"]["id"]
+              store=Store(root)
+              nodes={"nodes":[{"id":"observer","worker":"fixed-native-worker","role":"lead","required":True,
+                               "depends_on":[],"artifact":"unused-metadata-only","expected_sha256":digest("never scored"),
+                               "timeout":30,"retries":0}]}
+              with store.transaction() as conn:
+                  contract=workflow_modules.create_contract(root,conn,subject,"planning",None,{})
+                  workflow.create(conn,"job","Fixed native metadata harness",["bounded"],{},None,
+                                  contract=contract)
+                  workflow.advance(conn,root,"job","understand",{"scope":"Fixed fixture"})
+                  workflow.advance(conn,root,"job","diagnose",{
+                      "observation":"No native lease applied","hypothesis":"Two journals gate execution",
+                      "experiment":"Restore project Store","result":"Fixture ready","evidence":"git:oracle.txt"})
+                  workflow.advance(conn,root,"job","plan",{"steps":["Try fixed native metadata"]})
+                  draft=scheduler.preview(root,conn,subject,"native-metadata","job",nodes)
+                  scheduler.freeze(root,conn,subject,"native-metadata","job",nodes | {"review":{
+                      "reviewer":"independent-checker","approval_digest":digest(draft),
+                      "evidence_sha256":digest("Fixed test not production approval")}})
+                  attempt=scheduler.update(root,conn,subject,"native-metadata","launch")["launched"][0]
+                  manifest={
+                      "executable_sha256":nd.EXECUTABLE_SHA256,"profile_sha256":nd.PROFILE_SHA256,
+                      "scope_sha256":digest(["isolated-ci-unit",unit]),
+                      "broker_sha256":digest(["test-only-journal-identity",unit]),"deadline_seconds":30,
+                  }
+                  want={k:attempt[k] for k in ("launch_id","attempt","worker")}
+                  lease=nd.reserve(root,conn,subject,"native-metadata","observer",want,manifest)
+              directory=d/"external-journal"
+              directory.mkdir(mode=0o700)
+              broker=Journal(directory,root,manifest["broker_sha256"],bootstrap=True)
+              return root,subject,store,manifest,lease,broker
+          
+          durable = []
+          try:
+              root,subject,store,manifest,lease,broker=configure()
+              baseline=store.path.read_bytes()
+              def no_transport(*_):
+                  durable.append("unexpected")
+                  raise RuntimeError("unexpected transport admission")
+              try:
+                  bridge.dispatch_metadata(root,subject,lease["id"],manifest | {"profile_sha256":digest("wrong")},
+                                           broker,"lead",no_transport)
+              except Error:
+                  pass
+              if durable or (d/"keeper").exists():
+                  raise RuntimeError("invalid profile reached launch")
+          
+              def transport(generation, authorize_initialize):
+                  durable.append(generation)
+                  def witness(phase):
+                      with Store(root).transaction(write=False) as conn:
+                          saved=required(conn,nd.KIND,lease["id"])
+                      with Journal(broker.directory,root,manifest["broker_sha256"])._open(write=False) as conn:
+                          committed=conn.execute(
+                              "SELECT generation,state FROM admissions WHERE lease_sha256=?", (lease["id"],)
+                          ).fetchone()
+                      boot,now=native_readonly._clock()
+                      expected=nd.SPENT if phase=="launch-spent" else nd.INITIALIZE_SPENT
+                      if (saved["state"]!=expected or committed!=(generation,phase)
+                              or saved["binding"]["boot_sha256"]!=boot or not saved["reserved_ns"]<=now<saved["deadline_ns"]):
+                          raise RuntimeError("independent readback could not confirm both current commit gates")
+                  witness("launch-spent")
+                  print("PASS: both launch gates committed before the transient system unit was started",flush=True)
+                  start_only_after_both_commits()
+                  check(authorize_initialize, witness)
+              bridge.dispatch_metadata(root,subject,lease["id"],manifest,broker,"lead",transport)
+              expect=list(durable)
+              store.path.write_bytes(baseline)
+              again=Journal(broker.directory,root,manifest["broker_sha256"])
+              try:
+                  bridge.dispatch_metadata(root,subject,lease["id"],manifest,again,"lead",no_transport)
+              except Error:
+                  pass
+              else:
+                  raise RuntimeError("restored project Store did not reject re-dispatch")
+              if durable != expect or len(expect)!=1:
+                  raise RuntimeError("restored project Store reached forbidden duplicate transport")
+              print("PASS: restored project Store did not reopen a spent independent broker admission",flush=True)
+          except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
+              print("NO-GO: " + (str(exc) if isinstance(exc, RuntimeError) else type(exc).__name__), flush=True)
+              raise SystemExit(1)
+          finally:
+              for fd in while_ids:
+                  os.close(fd)
+          AEK_OBSERVER
+          pinned=91bf62d55c608f488795ce1ef35d922ddda7cd3a417848dda073a235d130dda3
+          curl --proto '=https' --proto-redir '=https' -fsSL --connect-timeout 8 --max-time 65 --max-filesize 50000000 \
+            'https://github.com/openai/codex/releases/download/rust-v0.114.0/codex-x86_64-unknown-linux-musl.zst' -o "$d/codex.zst"
+          printf '%s  %s\n' "$pinned" "$d/codex.zst" | sha256sum -c --status
+          zstd -q -d -c -- "$d/codex.zst" > "$d/codex"
+          chmod 500 "$d/codex"
+          sha256sum "$d/codex" | cut -d ' ' -f 1 > "$d/codex.sha"
+          mkdir -m 700 "$d/clean-home" "$d/clean-home/.codex"
+          printf 'Exact executable SHA-256: '; cat "$d/codex.sha"
+          /usr/bin/python3 -I "$d/worker.py" "$d" control
+          admitted=1
+          PYTHONPATH="$d/runtime/src" /usr/bin/python3 -B "$d/observer.py" "$unit" "$d"
