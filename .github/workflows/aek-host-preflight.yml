@@ -128,7 +128,8 @@ jobs:
                       raise SystemExit("exact Codex binary hash mismatch")
               home = d / "clean-home"
               env = {"PATH":"/usr/bin:/bin","HOME":str(home),"CODEX_HOME":str(home/".codex"),"LANG":"C.UTF-8"}
-              if any(home.iterdir()):
+              profile = home / ".codex"
+              if list(home.iterdir()) != [profile] or not profile.is_dir() or any(profile.iterdir()):
                   raise SystemExit("Codex home not fresh")
               phase("spawn")
               server = subprocess.Popen([str(binary),"app-server","--listen","stdio://"],cwd=home,env=env,
@@ -357,7 +358,7 @@ jobs:
           zstd -q -d -c -- "$d/codex.zst" > "$d/codex"
           chmod 500 "$d/codex"
           sha256sum "$d/codex" | cut -d ' ' -f 1 > "$d/codex.sha"
-          mkdir -m 700 "$d/clean-home"
+          mkdir -m 700 "$d/clean-home" "$d/clean-home/.codex"
           printf 'Exact executable SHA-256: '; cat "$d/codex.sha"
           /usr/bin/python3 -I "$d/worker.py" "$d" control
           if ! sudo -n systemd-run --quiet --unit "$unit" \
