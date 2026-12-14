@@ -153,3 +153,61 @@ jobs:
             --unit "aek-fixed-worker-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" \
             -p Delegate=yes -p RuntimeMaxSec=22s -p TimeoutStopSec=2s \
             -p KillMode=control-group -p Restart=no /usr/bin/python3 -B "$tmp/fixed_scope.py"
+      - name: Check separate fixed filesystem and socket denial controls
+        shell: bash
+        run: |
+          set -eu
+          tmp="$(mktemp -d)"
+          trap 'rm -f "$tmp/containment.py" "$tmp/fixture" "$tmp/decoy"; rmdir "$tmp"' EXIT
+          printf 'fixture' > "$tmp/fixture"
+          printf 'decoy' > "$tmp/decoy"
+          cat > "$tmp/containment.py" <<'AEK_CONTAINMENT'
+          import errno
+          import os
+          import socket
+          import sys
+          from pathlib import Path
+          
+          mode, fixture, decoy = sys.argv[1:]
+          if Path(fixture).read_bytes() != b"fixture":
+              raise SystemExit("fixture read failed")
+          if mode == "control":
+              if Path(decoy).read_bytes() != b"decoy":
+                  raise SystemExit("decoy missing in positive control")
+              for family in (socket.AF_INET, socket.AF_INET6):
+                  with socket.socket(family, socket.SOCK_STREAM):
+                      pass
+              print("PASS: the same decoy file and both socket families work without controls")
+          else:
+              def denied(operation, label, allowed_errors):
+                  try:
+                      value = operation()
+                  except OSError as ex:
+                      if ex.errno not in allowed_errors:
+                          raise SystemExit(label + ": wrong failure mode")
+                      print("PASS: " + label)
+                      return
+                  if isinstance(value, socket.socket):
+                      value.close()
+                  if isinstance(value, int):
+                      os.close(value)
+                  raise SystemExit(label + ": access was allowed")
+              denied(lambda: Path(decoy).read_bytes(), "decoy denied", {errno.EACCES, errno.EPERM})
+              for family, name in ((socket.AF_INET, "IPv4"), (socket.AF_INET6, "IPv6")):
+                  denied(lambda: socket.socket(family, socket.SOCK_STREAM), name + " socket creation denied", {errno.EPERM, errno.EACCES, errno.EAFNOSUPPORT})
+              relpath = next(s[3:] for s in Path("/proc/self/cgroup").read_text().splitlines() if s.startswith("0::/"))
+              procs = Path("/sys/fs/cgroup") / relpath.lstrip("/") / "cgroup.procs"
+              if not procs.is_file():
+                  raise SystemExit("missing scope write target is not evidence")
+              denied(lambda: os.open(procs, os.O_WRONLY), "worker cgroup admission handle denied", {errno.EACCES, errno.EPERM, errno.EROFS})
+              print("PASS: separate fixed containment probe; no production or model claim")
+          AEK_CONTAINMENT
+          /usr/bin/python3 -B "$tmp/containment.py" control "$tmp/fixture" "$tmp/decoy"
+          systemd-run --user --wait --collect --pipe --quiet \
+            --unit "aek-fixed-containment-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" \
+            -p RuntimeMaxSec=10s -p TimeoutStopSec=2s -p KillMode=control-group \
+            -p Restart=no -p NoNewPrivileges=yes -p PrivateUsers=yes \
+            -p ProtectControlGroups=yes -p RestrictAddressFamilies=AF_UNIX \
+            -p "InaccessiblePaths=$tmp/decoy" \
+            /usr/bin/python3 -B "$tmp/containment.py" isolated "$tmp/fixture" "$tmp/decoy"
+          test "$(cat "$tmp/decoy")" = decoy
