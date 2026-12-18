@@ -2,6 +2,8 @@
 
 AEK organizes engineering tasks around reviewed plans, scoped changes, evidence and durable handoffs. The local CLI has zero runtime dependencies and works without a model account. It generates project-local Codex and Claude Code guidance. Native host permissions remain in effect, and third-party integrations are opt-in. [v1.0 release notes](docs/release-notes-v1.0.0.md) · [Compatibility](docs/compatibility.md)
 
+See the [engineering orchestration roadmap](ROADMAP.md) for current milestones and verification gates.
+
 ## Quick start
 
 Install the verified 1.0.0 wheel offline with Python 3.12. Follow the [Windows or Ubuntu installation guide](docs/installation.md) to check its SHA-256 and configure PATH.
