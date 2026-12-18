@@ -190,6 +190,14 @@ def resume(root, conn, project, task):
     blockers = []
     if handoff_state == "stale-capture":
         blockers.append("The draft handoff is stale; capture a fresh handoff for the current workflow")
+    accepted_code = next((row["code"] for row in reversed(contract["completed"]) if row.get("code")), None)
+    if task["stage"] in {"MODULE_COMPLETE", "COMPLETE"} and accepted_code:
+        try:
+            code_matches = modules.code_evidence(root, contract) == accepted_code
+        except (Error, OSError, UnicodeError):
+            code_matches = False
+        if not code_matches:
+            blockers.append("Reviewed implementation snapshot changed or could not be verified")
     if comparison == "changed":
         blockers.append("Inspect Git changes since the handoff")
     if repo["state"] == "unavailable" or (contract["base"] and not repo.get("revision")):

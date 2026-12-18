@@ -291,6 +291,14 @@ def test_completed_resume_uses_recorded_review_capture_not_later_note(project):
         })
         with pytest.raises(Error, match="Capture a fresh handoff"):
             workflow.advance(conn, project, task_id, "record", {"handoff": "early-note", "summary": "Ready"})
+        old = knowledge.handoff(conn, "pre-upgrade-note", note, root=project, project=project_id)
+        weak = old["continuity"].copy()
+        for field in ("attempt", "plan", "accepted_review"):
+            weak.pop(field)
+        weak["repository"] = {k: value for k, value in weak["repository"].items() if k != "checkout_identity"}
+        put(conn, "handoff", "pre-upgrade-note", old | {"continuity": weak}, replace=True)
+        with pytest.raises(Error, match="Capture a fresh handoff"):
+            workflow.advance(conn, project, task_id, "record", {"handoff": "pre-upgrade-note", "summary": "Ready"})
         saved = knowledge.handoff(conn, "recorded-note", note, root=project, project=project_id)
         assert saved["continuity"]["accepted_review"]
         assert saved["continuity"]["attempt"] == 1
@@ -302,3 +310,39 @@ def test_completed_resume_uses_recorded_review_capture_not_later_note(project):
         assert view["handoff"]["id"] == "recorded-note"
         assert view["repository"]["since_handoff"] == "matches-observation"
         assert view["checks_to_resolve"] == []
+
+
+def test_completed_resume_refuses_drift_in_reviewed_untracked_bytes(project):
+    make_spec(project)
+    project_id = settings(project)["project"]["id"]
+    task_id = "implementation"
+    candidate = project / "candidate.py"
+    with Store(project).transaction() as conn:
+        workflow.approve_plan(conn, project, "example", "reviewer")
+        new(conn, project, task_id, "implementation", {"files": ["candidate.py"]}, change="example")
+        prepare(conn, project, task_id)
+        candidate.write_bytes(b"value = 2\n")
+        knowledge.knowledge(conn, "implementation-output", {
+            "kind": "knowledge", "title": "Candidate", "summary": "Fixture passed",
+        })
+        workflow.advance(conn, project, task_id, "execute", {
+            "summary": "Changed value", "outputs": ["knowledge:implementation-output"],
+        })
+        workflow.advance(conn, project, task_id, "verify", {
+            "results": {"correct": {"passed": True, "evidence": "Candidate bytes reviewed"}},
+        })
+        workflow.advance(conn, project, task_id, "review", {
+            "disposition": "accepted", "reviewer": "reviewer", "evidence": "Reviewed candidate",
+        })
+        note = {"task_id": task_id, "objective": "Fixture", "next_action": "Record reviewed candidate"}
+        knowledge.handoff(conn, "accepted-code-note", note, root=project, project=project_id)
+        done = workflow.advance(conn, project, task_id, "record", {
+            "handoff": "accepted-code-note", "summary": "Recorded",
+        })
+        fresh = workflow_continuity.resume(project, conn, project_id, done)
+        assert fresh["checks_to_resolve"] == []
+        candidate.write_bytes(b"value = 9\n")
+        stale = workflow_continuity.resume(project, conn, project_id, done)
+        assert stale["repository"]["since_handoff"] == "matches-observation"
+        assert "Reviewed implementation snapshot changed or could not be verified" in stale["checks_to_resolve"]
+        assert stale["next_action"] == "Resolve the recorded checks before continuing"
