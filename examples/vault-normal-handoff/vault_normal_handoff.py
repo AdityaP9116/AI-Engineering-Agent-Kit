@@ -33,6 +33,8 @@ def binding(result, task):
         or result["handoff_state"] != "captured" or result["checks_to_resolve"] != []
         or r["state"] != "observed" or r["since_handoff"] != "matches-observation"
         or {k: value for k, value in r.items() if k != "since_handoff"} != c["repository"]
+        or (result.get("module") == "documentation"
+            and result.get("reviewed_documentation_snapshot") != c["repository"])
         or a["state"] != "applicable" or a["source"] != "openspec"
         or not isinstance(result["plan"], dict)
         or result["plan"].get("fingerprint") != a["fingerprint"]

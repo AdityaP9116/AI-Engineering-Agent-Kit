@@ -168,6 +168,12 @@ def advance(conn, root: Path, key: str, event: str, evidence: dict) -> dict:
             raise Error("Implementation changed after module review")
         if stage in {"VERIFY", "REVIEW", "RECORD"} and event in {"verify", "review", "record"}:
             modular.require_current(root, conn, contract["submission"]["outputs"])
+            documentation = contract["submission"].get("documentation_snapshot")
+            if documentation is not None:
+                from aek.workflow_continuity import documentation_snapshot
+
+                if documentation_snapshot(root) != documentation:
+                    raise Error("Documentation changed since submission. Return to diagnosis")
             code = contract["submission"].get("code")
             if code and modular.code_evidence(root, contract) != code:
                 raise Error("Implementation changed since submission. Return to diagnosis")
@@ -214,6 +220,10 @@ def advance(conn, root: Path, key: str, event: str, evidence: dict) -> dict:
             details["outputs"] = modular.submitted_artifacts(root, conn, contract, evidence)
             if module == "implementation":
                 details["code"] = modular.code_evidence(root, contract)
+            elif module == "documentation" and task["change"]:
+                from aek.workflow_continuity import documentation_snapshot
+
+                details["documentation_snapshot"] = documentation_snapshot(root)
             contract["submission"] = details
         task["attempt"] += 1
         stage = "VERIFY"

@@ -37,3 +37,5 @@ python -B -m unittest discover -s examples/vault-normal-handoff -p 'test_*.py'
 This deliberately narrow example does not qualify sync, access isolation, unattended dispatch, or workflow variants without OpenSpec approval.
 
 If a task has a pre-upgrade capture without the new binding, recapture it from RECORD before recording it. A completed legacy task does not acquire new evidence retroactively. Run the example in a quiescent checkout; it is not a guard against concurrent file changes.
+
+For OpenSpec-backed modular documentation, the Git-observed tracked snapshot is captured when the work is submitted. A later edit requires a fresh reviewed submission; capturing a newer note is not sufficient. Resume also rechecks completed output pins.

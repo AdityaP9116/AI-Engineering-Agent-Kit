@@ -310,6 +310,11 @@ def test_completed_resume_uses_recorded_review_capture_not_later_note(project):
         assert view["handoff"]["id"] == "recorded-note"
         assert view["repository"]["since_handoff"] == "matches-observation"
         assert view["checks_to_resolve"] == []
+        output = required(conn, "knowledge", "continuity-output")
+        put(conn, "knowledge", "continuity-output", output | {"status": "superseded"}, replace=True)
+        drift = workflow_continuity.resume(project, conn, project_id, done)
+        assert "Review changed or unavailable artifacts" in drift["checks_to_resolve"]
+
 
 
 def test_completed_resume_refuses_drift_in_reviewed_untracked_bytes(project):

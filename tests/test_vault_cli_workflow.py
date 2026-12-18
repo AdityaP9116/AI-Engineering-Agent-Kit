@@ -206,10 +206,16 @@ def test_real_aek_openspec_workflow_to_pinned_vault(tmp_path, monkeypatch):
     assert document.read_bytes() == expected
     evidence = hashlib.sha256(document.read_bytes()).hexdigest()
     step("verify", {"results": {CRITERION: {"passed": True, "evidence": evidence}}})
-    step(
-        "review",
-        {"disposition": "accepted", "reviewer": "fixture-only-reviewer", "evidence": evidence},
-    )
+    review = {"disposition": "accepted", "reviewer": "fixture-only-reviewer", "evidence": evidence}
+    document.write_bytes(expected + b"Unverified edit before review.\n")
+    assert "Documentation changed since submission" in step("review", review, code=2).stderr
+    document.write_bytes(expected)
+    step("review", review)
+    document.write_bytes(expected + b"Unreviewed edit before capture.\n")
+    handoff("drifted-record")
+    refused = step("record", {"handoff": "drifted-record", "summary": "Do not accept drift"}, code=2)
+    assert "Documentation changed since submission" in refused.stderr
+    document.write_bytes(expected)
 
     # A captured pre-review draft cannot complete a task. Before any record is
     # accepted the bridge must refuse, even with a later handoff captured in RECORD.
@@ -232,6 +238,15 @@ def test_real_aek_openspec_workflow_to_pinned_vault(tmp_path, monkeypatch):
     assert decision["status"] == "current-handoff"
     assert decision["identity"]["handoff"] == "accepted-handoff"
     assert decision["identity"]["approval"] == strict["fingerprint"]
+    design = spec / "design.md"
+    design_before = design.read_bytes()
+    design.write_bytes(design_before + b"\nUnapproved design change.\n")
+    drifted = json.loads(aek("workflow", "context", TASK, "--resume").stdout)
+    assert drifted["approval"]["state"] == "review-required"
+    assert json.loads(bridge(current, code=2).stderr)["status"] == "refused"
+    design.write_bytes(design_before)
+    assert json.loads(bridge(current).stdout)["status"] == "current-handoff"
+
     note.write_text(frontmatter.replace("attempt: 1", "attempt: 9"), encoding="utf-8")
     stale = commit(vault, "Synthetic stale attempt")
     refusal = json.loads(bridge(stale, code=2).stderr)

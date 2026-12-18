@@ -19,6 +19,7 @@ def contract_for(project, task):
 
 def pins_for(contract):
     pins = modules.inputs(contract) + contract.get("submission", {}).get("outputs", [])
+    pins += [pin for row in contract["completed"] for pin in row.get("outputs", [])]
     return list({(pin["ref"], pin["sha256"]): pin for pin in pins}.values())
 
 
@@ -52,6 +53,16 @@ def _repository(root):
     return {"state": "observed", **revision, "dirty": bool(status),
             "checkout_identity": identity,
             "fingerprint": digest([hashlib.sha256(raw).hexdigest() for raw in (status, staged, unstaged)])}
+
+
+def documentation_snapshot(root):
+    """Pin an observed tracked snapshot for an approved documentation submission."""
+    if git._git(root, "ls-files", "--others", "--exclude-standard", "-z"):
+        raise Error("Stage or remove nonignored untracked files before recording documentation evidence")
+    repo = _repository(root)
+    if repo["state"] != "observed" or not repo.get("revision"):
+        raise Error("Documentation snapshot could not be observed")
+    return repo
 
 
 def capture(root, project, task, *, repository=None):
@@ -198,6 +209,15 @@ def resume(root, conn, project, task):
             code_matches = False
         if not code_matches:
             blockers.append("Reviewed implementation snapshot changed or could not be verified")
+    completed = contract["completed"]
+    reviewed_documentation = completed[-1].get("documentation_snapshot") if completed else None
+    if task["stage"] in {"MODULE_COMPLETE", "COMPLETE"} and reviewed_documentation is not None:
+        try:
+            documentation_matches = documentation_snapshot(root) == reviewed_documentation
+        except (Error, OSError, UnicodeError):
+            documentation_matches = False
+        if not documentation_matches:
+            blockers.append("Reviewed documentation snapshot changed or could not be verified")
     if comparison == "changed":
         blockers.append("Inspect Git changes since the handoff")
     if repo["state"] == "unavailable" or (contract["base"] and not repo.get("revision")):
@@ -235,5 +255,6 @@ def resume(root, conn, project, task):
         "repository": repo | {"since_handoff": comparison}, "dependencies": dependencies,
         "approval": approval, "plan": task.get("plan"), "verification": current_verification, "artifacts": pins,
         "checks_to_resolve": blockers, "next_action": next_action,
+        "reviewed_documentation_snapshot": reviewed_documentation,
         "focused_context": f"aek context retrieve --workflow {task['id']} --intent history --level 2",
     }
