@@ -58,7 +58,7 @@ def propose(
     predecessor: str | None = None,
     approve: str | None = None,
 ) -> dict:
-    """Preview or seal an offline expectation on the current simulated plan.
+    """Preview or seal an offline expectation on the current arm-A simulated plan.
 
     Replace only the explicitly named generation. Pins are operator supplied;
     a matching seal is not attestation that a process, reviewer, or result exists.
@@ -74,11 +74,13 @@ def propose(
             plan["digest"] != plan_digest
             or plan["preparation"] != prep
             or plan["state"] != "simulated-plan"
+            or prep["arm"] != "a"
+            or type(plan["model_calls"]) is not int
             or plan["model_calls"] != 0
             or (controls["evidence_class"], controls["resource_use"], controls["network_profile"])
             != ("simulated", "none", "offline")
         ):
-            raise Error("Require the exact sealed offline simulated pilot plan")
+            raise Error("Require the exact sealed arm-A offline simulated pilot plan")
         pins = _pins(expected, prep)
         attempt_id = pins["attempt_id"]
         if get(conn, ATTEMPT, attempt_id) is not None:

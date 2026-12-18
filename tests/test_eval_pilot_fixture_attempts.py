@@ -16,7 +16,7 @@ from aek.core import Error, Store, get, put, records
 from aek.eval_offline_admission import Attempt
 
 
-def setup(directory):
+def setup(directory, arm="a"):
     parent = Path(directory)
     root = parent / "management"
     root.mkdir()
@@ -77,7 +77,7 @@ def setup(directory):
             conn,
             "fixture",
             task["id"],
-            "a",
+            arm,
             controls,
             str(source),
             str(parent / "checkout"),
@@ -155,9 +155,38 @@ class FixtureAttempts(unittest.TestCase):
     def test_mutable_state_cannot_impersonate_simulated_plan(self):
         with self.store.transaction() as conn:
             put(conn, pilot.PLAN, "fixture", self.plan | {"state": "approved-manual"}, replace=True)
-        with self.assertRaisesRegex(Error, "sealed offline simulated"):
+        with self.assertRaisesRegex(Error, "sealed arm-A offline simulated"):
             self.offer(self.first)
         self.assertEqual(self.rows(fixture.ATTEMPT), [])
+
+    def test_other_simulated_arms_cannot_preview_or_write_fixture_attempts(self):
+        for arm in ("b", "c"):
+            with self.subTest(arm=arm), tempfile.TemporaryDirectory() as directory:
+                store, plan, expected = setup(directory, arm)
+                self.assertEqual(plan["state"], "simulated-plan")
+                self.assertEqual(plan["preparation"]["arm"], arm)
+                before = store.path.read_bytes()
+                for approve in (None, "a" * 64):
+                    with self.subTest(approve=approve), self.assertRaisesRegex(Error, "arm-A"):
+                        fixture.propose(store, "fixture", plan["digest"], expected, approve=approve)
+                self.assertEqual(store.path.read_bytes(), before)
+
+    def test_model_calls_must_be_strict_integer_zero_to_preview_or_write(self):
+        for calls in (False, 0.0, 1):
+            with self.subTest(calls=calls):
+                with self.store.transaction() as conn:
+                    put(
+                        conn,
+                        pilot.PLAN,
+                        "fixture",
+                        self.plan | {"model_calls": calls},
+                        replace=True,
+                    )
+                before = self.store.path.read_bytes()
+                for approve in (None, "a" * 64):
+                    with self.subTest(approve=approve), self.assertRaisesRegex(Error, "arm-A"):
+                        self.offer(self.first, approve=approve)
+                self.assertEqual(self.store.path.read_bytes(), before)
 
     def test_cancel_invalidates_older_replace_preview(self):
         first = self.admit(self.first)
