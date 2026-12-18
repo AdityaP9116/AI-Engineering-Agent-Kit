@@ -27,4 +27,6 @@ AEK has demonstrated a supervised native run and merged an opt-in context and ha
 - Keep the workflow and evidence in AEK, commits and CI in GitHub, and detailed internal decision and test reports in Notion. Operator views report those records; they do not determine whether a check passed.
 - Keep permissions project-scoped. A worker cannot grant itself authority to publish, deploy, spend, or change approved requirements.
 
-**Next:** Run a model-free test on one disposable Linux checkout. Check that the worker can access only the fixture it needs, that cancellation leaves no processes behind in its original scope, and that a separate verifier replays the exact patch. Keep unattended dispatch disabled pending end-to-end qualification on the intended host and runtime.
+**Latest Stage 3 checkpoint:** A fixed, model-free worker on a disposable native Linux checkout passed fixture isolation checks, cancellation with the original process scope observed empty, and replay of the exact patch on a clean copy. This tests the local containment and replay setup, not a real Codex task or production AEK dispatch.
+
+**Next:** Connect these checks to the exact AEK worker and reviewer path. Keep unattended dispatch disabled until an end-to-end test binds the authorized runtime, cancellation evidence, and independently verified patch to the same attempt.
