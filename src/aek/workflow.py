@@ -258,6 +258,10 @@ def advance(conn, root: Path, key: str, event: str, evidence: dict) -> dict:
         details = {"handoff": handoff["id"], "summary": line(evidence.get("summary"), "Record summary")}
         stage = "COMPLETE"
         if contract:
+            from aek.workflow_continuity import require_record_capture
+
+            if handoff.get("continuity"):
+                require_record_capture(root, contract["project"], task, handoff)
             if any(row["handoff"] == handoff["id"] for row in contract["completed"]):
                 raise Error("Create a fresh task handoff for this module")
             contract["completed"].append({

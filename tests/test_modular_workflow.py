@@ -267,3 +267,38 @@ def test_retracted_source_leaves_historical_findings_without_applicable_artifact
         }]
         with pytest.raises(Error, match="historical-only evidence"):
             prepare(conn, project, "plan")
+
+
+def test_completed_resume_uses_recorded_review_capture_not_later_note(project):
+    project_id = settings(project)["project"]["id"]
+    task_id = "continuity"
+    with Store(project).transaction() as conn:
+        new(conn, project, task_id, "planning")
+        prepare(conn, project, task_id)
+        note = {"task_id": task_id, "objective": "Review fixture", "next_action": "Read evidence"}
+        knowledge.handoff(conn, "early-note", note, root=project, project=project_id)
+        knowledge.knowledge(conn, "continuity-output", {
+            "kind": "knowledge", "title": "Reviewed fixture", "summary": "Ready",
+        })
+        workflow.advance(conn, project, task_id, "submit", {
+            "summary": "Ready", "outputs": ["knowledge:continuity-output"],
+        })
+        workflow.advance(conn, project, task_id, "verify", {
+            "results": {"correct": {"passed": True, "evidence": "Verified fixture"}},
+        })
+        workflow.advance(conn, project, task_id, "review", {
+            "disposition": "accepted", "reviewer": "reviewer", "evidence": "Reviewed fixture",
+        })
+        with pytest.raises(Error, match="Capture a fresh handoff"):
+            workflow.advance(conn, project, task_id, "record", {"handoff": "early-note", "summary": "Ready"})
+        saved = knowledge.handoff(conn, "recorded-note", note, root=project, project=project_id)
+        assert saved["continuity"]["accepted_review"]
+        assert saved["continuity"]["attempt"] == 1
+        assert saved["continuity"]["repository"]["checkout_identity"]
+        done = workflow.advance(conn, project, task_id, "record", {"handoff": "recorded-note", "summary": "Ready"})
+        knowledge.handoff(conn, "z-later-note", note, root=project, project=project_id)
+        view = workflow_continuity.resume(project, conn, project_id, done)
+        assert view["stage"] == "COMPLETE"
+        assert view["handoff"]["id"] == "recorded-note"
+        assert view["repository"]["since_handoff"] == "matches-observation"
+        assert view["checks_to_resolve"] == []
