@@ -1,7 +1,7 @@
 """Model-free evidence assessment; never a dispatch authorization."""
 
-from dataclasses import dataclass
 import re
+from dataclasses import dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
