@@ -6,7 +6,12 @@ from dataclasses import replace
 from pathlib import Path
 
 from aek.eval_native_lifecycle import AppServerStop, protected_fingerprint
-from aek.eval_offline_admission import Attempt, LifecycleObservation, ReviewObservation, assess_fixture
+from aek.eval_offline_admission import (
+    Attempt,
+    LifecycleObservation,
+    ReviewObservation,
+    assess_fixture,
+)
 from aek.eval_pilot_git import setup
 from aek.eval_pilot_worktree import identity
 from aek.intelligence_source import digest
@@ -56,9 +61,9 @@ class OfflineAdmission(unittest.TestCase):
                                        env=env, stderr=subprocess.PIPE)
 
     def assess(self, **overrides):
-        kwargs = dict(expected=self.expected, lifecycle=self.lifecycle, review=self.review,
-                      stopped_checkout=self.root,
-                      trusted_starter_repo=self.source, patch=self.patch, commit=self.commit)
+        kwargs = {"expected": self.expected, "lifecycle": self.lifecycle, "review": self.review,
+                      "stopped_checkout": self.root,
+                      "trusted_starter_repo": self.source, "patch": self.patch, "commit": self.commit}
         return assess_fixture(**(kwargs | overrides))
 
     def pinned(self, expected, **inputs):
@@ -90,8 +95,8 @@ class OfflineAdmission(unittest.TestCase):
         self.assertFalse(self.assess(review=replace(self.review, actor="writer")).fixture_consistent)
 
     def test_late_review_cannot_promote_cancelled_or_unclean_attempt(self):
-        for change in (dict(terminal="cancelled"), dict(scope_empty=False), dict(scope_empty=1),
-                       dict(stop=AppServerStop("kill", 0)), dict(stop=AppServerStop("eof", 1))):
+        for change in ({"terminal": "cancelled"}, {"scope_empty": False}, {"scope_empty": 1},
+                       {"stop": AppServerStop("kill", 0)}, {"stop": AppServerStop("eof", 1)}):
             with self.subTest(change=change):
                 self.assertFalse(self.assess(lifecycle=replace(self.lifecycle, **change)).fixture_consistent)
 
