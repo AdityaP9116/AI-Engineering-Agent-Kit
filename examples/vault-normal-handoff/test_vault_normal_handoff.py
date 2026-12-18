@@ -1,9 +1,9 @@
 import copy
 import io
 import json
+import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from unittest.mock import patch
-import unittest
 
 from vault_normal_handoff import NOTE_LIMIT, Refused, binding, main, parse_note
 
