@@ -7,6 +7,7 @@ import re
 import subprocess
 from pathlib import Path
 
+from aek import checks
 from aek import workflow_modules as modular
 from aek.core import (
     Error,
@@ -217,6 +218,7 @@ def advance(conn, root: Path, key: str, event: str, evidence: dict) -> dict:
         details = {
             "summary": line(evidence.get("summary"), "Implementation summary"),
             "artifacts": strings(evidence.get("artifacts", []), "Artifacts"),
+            **checks.submitted(root, conn, task),
         }
         if contract:
             details["outputs"] = modular.submitted_artifacts(root, conn, contract, evidence)
@@ -239,7 +241,7 @@ def advance(conn, root: Path, key: str, event: str, evidence: dict) -> dict:
                 raise Error(f"Verification result for {criterion} needs a boolean passed field")
             line(result.get("evidence"), "Verification evidence")
             passed &= result["passed"]
-        details = {"results": results}
+        details = {"results": results, "proof": checks.proof(root, conn, task, results)}
         if passed:
             stage = "REVIEW"
         else:
@@ -250,6 +252,8 @@ def advance(conn, root: Path, key: str, event: str, evidence: dict) -> dict:
         disposition = evidence.get("disposition")
         if disposition not in ("accepted", "changes-required"):
             raise Error("Review disposition must be accepted or changes-required")
+        if disposition == "accepted":
+            checks.require_verified(root, conn, task)
         findings = strings(evidence.get("findings", []), "Findings")
         if disposition == "changes-required" and not findings:
             raise Error("Record findings before returning to diagnosis")
@@ -267,6 +271,7 @@ def advance(conn, root: Path, key: str, event: str, evidence: dict) -> dict:
         handoff = required(conn, "handoff", identifier(evidence.get("handoff")))
         if handoff.get("task_id") != key:
             raise Error("Handoff must reference this workflow")
+        checks.require_verified(root, conn, task)
         details = {"handoff": handoff["id"], "summary": line(evidence.get("summary"), "Record summary")}
         stage = "COMPLETE"
         if contract:
@@ -289,7 +294,7 @@ def advance(conn, root: Path, key: str, event: str, evidence: dict) -> dict:
         task["failures"], task["attempt"] = {}, 0
         stage = "UNDERSTAND"
     elif event == "rediagnose" and (stage in {"PLAN", "EXECUTE"} or (
-        contract and stage in {"VERIFY", "REVIEW", "RECORD"}
+        (contract or checks.gate(conn, task)) and stage in {"VERIFY", "REVIEW", "RECORD"}
     )):
         details = {"reason": line(evidence.get("reason"), "Rediagnosis reason")}
         stage = "DIAGNOSE_OR_RESEARCH"

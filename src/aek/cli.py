@@ -149,6 +149,10 @@ def parser() -> argparse.ArgumentParser:
     check = spec.add_parser("check")
     check.add_argument("change")
 
+    from aek import checks
+
+    checks.add_parsers(commands, _data)
+
     context = _commands(commands.add_parser("context"))
     brief = context.add_parser("brief")
     brief.add_argument("query", nargs="?", default="")
@@ -518,6 +522,10 @@ def run(args):
 
         return codebase_understanding.run(root, args)
     cfg = settings(root)
+    if name == "check":
+        from aek import checks
+
+        return checks.command(root, cfg["project"]["id"], args, document(root, getattr(args, "data", None)))
     if name == "context":
         from aek import context_cli
 

@@ -18,7 +18,7 @@ Run `aek workflow step task-id EVENT --data INPUT.json`. Inputs are project-rela
 | block / resume | BLOCKED / prior stage | Blocker reason and resolution |
 | rediagnose | DIAGNOSE_OR_RESEARCH | Reason to revise a plan accepted for implementation |
 
-Failed verification reopens diagnosis. Repeating the same hypothesis requires new evidence and a new diagnostic experiment or result. After two unsuccessful attempts under a normalized hypothesis, a different evidence-backed hypothesis is required. Evidence validity and reviewer identity depend on the people and tools recording them. The workflow does not run arbitrary user commands.
+Failed verification reopens diagnosis. Repeating the same hypothesis requires new evidence and a new diagnostic experiment or result. After two unsuccessful attempts under a normalized hypothesis, a different evidence-backed hypothesis is required. Evidence validity and reviewer identity depend on the people and tools recording them. Every verification result carries a proof level. Typed evidence is `self-reported`. If you approve a test for the task, AEK runs it on a clean copy of the commit and refuses a pass that its own run does not support. The workflow runs no other command. [Approved tests and proof levels](checks.md)
 
 ## Standalone modules and recipes
 

@@ -2,8 +2,8 @@
 
 import hashlib
 
+from aek import checks, knowledge, research
 from aek import intelligence_source as git
-from aek import knowledge, research
 from aek import workflow_modules as modules
 from aek.core import Error, get, identifier, redact, required
 from aek.scientific_evidence import EvidenceReview
@@ -38,8 +38,10 @@ def verification(task, module):
         if entry.get("module") != module:
             continue
         if entry["event"] == "verify":
+            # Records from before proof levels hold typed evidence only.
+            reported = {name: {"level": checks.SELF_REPORTED} for name in entry["evidence"]["results"]}
             return {"at": entry["at"], "state": "passed" if entry["to"] == "REVIEW" else "failed",
-                    **entry["evidence"]}
+                    "proof": reported, **entry["evidence"]}
         if entry["event"] in {"submit", "execute"}:
             break
     return {"state": "pending"}
@@ -213,6 +215,7 @@ def resume(root, conn, project, task):
     module = modules.current(contract)
     current_verification = verification(task, module)
     approval = _approval(root, conn, task, contract)
+    approved_test = checks.summary(root, conn, task)
     blockers = []
     if handoff_state == "stale-capture":
         blockers.append(
@@ -254,6 +257,8 @@ def resume(root, conn, project, task):
         blockers.append("Resolve plan applicability before implementation")
     if current_verification["state"] == "failed":
         blockers.append("Diagnose the failed criteria")
+    if approved_test and approved_test["problem"] and task["stage"] in {"VERIFY", "REVIEW", "RECORD"}:
+        blockers.append(approved_test["problem"])
     if task["stage"] == "BLOCKED":
         blocker = next(entry for entry in reversed(task["history"]) if entry["event"] == "block")
         blockers.append(blocker["evidence"]["reason"])
@@ -274,7 +279,7 @@ def resume(root, conn, project, task):
         "handoff": handoff, "handoff_state": handoff_state,
         "new_workflow_events": len(task["history"]) - saved["event_count"] if saved else None,
         "repository": repo | {"since_handoff": comparison}, "dependencies": dependencies,
-        "approval": approval, "plan": task.get("plan"), "verification": current_verification, "artifacts": pins,
+        "approval": approval, "approved_test": approved_test, "plan": task.get("plan"), "verification": current_verification, "artifacts": pins,
         "checks_to_resolve": blockers, "next_action": next_action,
         "reviewed_documentation_snapshot": reviewed_documentation,
         "focused_context": f"aek context retrieve --workflow {task['id']} --intent history --level 2",

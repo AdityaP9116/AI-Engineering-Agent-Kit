@@ -26,7 +26,7 @@ The intent router chooses scoped native search, a verified Graphify artifact, a 
 
 ## Boundaries
 
-The CLI never executes commands taken from evidence, and generated skills inherit host permissions. The Notion REST client uses explicit authorization and a fixed endpoint. Hosted Notion MCP is a separate OAuth connection for the agent. A pending remote create is a reconciliation state after any ambiguous failure. AEK never treats successful local initialization as a successful remote write.
+The CLI never executes commands taken from evidence, and generated skills inherit host permissions. `aek check run` executes one command: the test approved for that task, without a shell, on a clean copy of one commit. It is not a sandbox. [Approved tests](checks.md) The Notion REST client uses explicit authorization and a fixed endpoint. Hosted Notion MCP is a separate OAuth connection for the agent. A pending remote create is a reconciliation state after any ambiguous failure. AEK never treats successful local initialization as a successful remote write.
 
 ## Skill management
 

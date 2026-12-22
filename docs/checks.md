@@ -1,0 +1,83 @@
+# Approved tests and proof levels
+
+An agent can type "tests passed" about code that fails. `aek check` closes that gap for tasks where you approve a test. AEK runs the test itself on a clean copy of one exact commit, stores the result, and refuses a pass that its own run does not support.
+
+It works from any terminal, so Claude Code and Codex use the same commands and the same project record. See it refuse a planted broken change in a temporary project:
+
+~~~sh
+python examples/check_runner.py
+~~~
+
+## Use it on a task
+
+1. Describe the test in a JSON file, or pass it on standard input.
+
+   ~~~json
+   {
+     "command": ["uv", "run", "--locked", "pytest", "-q"],
+     "criteria": ["Minutes are read correctly"],
+     "timeout_seconds": 600,
+     "locked": ["tests/test_duration.py"]
+   }
+   ~~~
+
+2. Preview it, then approve the exact digest from the preview.
+
+   ~~~sh
+   aek check set TASK --data test.json
+   aek check set TASK --data test.json --approve DIGEST --approved-by NAME
+   ~~~
+
+3. Commit the change, submit it with `aek workflow step TASK execute`, and run the test.
+
+   ~~~sh
+   aek check run TASK
+   aek check show TASK
+   ~~~
+
+4. Record `verify` as usual. For each criterion the test covers, AEK accepts `"passed": true` only if its newest result for this commit and plan passed.
+
+| Field | Meaning |
+| --- | --- |
+| `command` | The program and its arguments, as a list. There is no shell. Put several steps in a script in the repository and name it, for example `["./check.sh"]` |
+| `criteria` | The task criteria this test covers. Default: all of them. The others stay self-reported |
+| `timeout_seconds` | 1 to 7200. Default: 600 |
+| `env` | Extra environment variables. `{copy}` stands for the clean copy's path |
+| `locked` | Files or folders that must stay exactly as they are in the current commit. If a later commit changes one, the test does not run until you approve it again |
+
+`aek check run` tests `HEAD` unless you pass `--commit`. It exits with 0 for a pass, 1 for any other outcome and 2 if the test could not be run. Some host tools end long commands, so run a long test in the background. An interrupted run stores nothing.
+
+## Proof levels
+
+| Level | What it means |
+| --- | --- |
+| `self-reported` | Somebody typed it. Every record from before this feature reads this way |
+| `re-run-by-aek` | AEK's own run on this exact commit agrees with the claim. The entry names the check and the commit, and counts earlier failed runs on the same commit |
+| Independently checked | Not available yet. It needs a separate verifier, so AEK never awards it |
+
+AEK sets the level. A result that brings its own `proof` field is refused. A review is still typed evidence.
+
+## When a result stops counting
+
+A result counts for one plan, one attempt, one approved test and one commit. If any of them changes, `aek check show` says which, and the task needs a new run. Uncommitted changes also stop it, because no check covers them. The old result stays in the record.
+
+Accepting a review and recording the task need the same commit that verification covered. If the code changed after that, use `aek workflow step TASK rediagnose`.
+
+In a recipe, the test applies from the implementation module onward. A task without an approved test works as it did before.
+
+## What the clean copy is
+
+AEK makes a temporary Git repository that shares the project's stored objects, checks out the commit there, confirms that it matches, and deletes it afterwards. Your checkout, branches and worktree list are not touched. Uncommitted, untracked and ignored files are not in the copy, so dependencies must come from the command (as with `uv run`) or from an environment you name by its full path. Git LFS files are left as pointers, and submodules are empty.
+
+The test receives a short list of environment variables and no credentials. Programs inside a checkout are left off its `PATH`. If a Python environment would load your project from a checkout, for example through an editable install, AEK refuses to run, because the test would not see the commit. `uv run` avoids this. So does setting `PYTHONPATH`, for example `"env": {"PYTHONPATH": "{copy}/src"}`.
+
+AEK stores the outcome, exit code, time, commit, plan, output size and hash, and the last 4,000 bytes of output with recognized credentials removed.
+
+## Limits
+
+- **Not a sandbox.** The test runs with your permissions, network and files. Approve only commands you would run yourself.
+- **Names are typed.** AEK cannot prove who approved a test. An agent with shell access could approve a weaker one or edit the local database. `aek check show` lists the approver, the stage it was approved in and every test it replaced.
+- **A test proves what it tests.** Without `locked`, a change can also edit its own tests. A reviewer still has to read it.
+- **One command on one commit.** There are no build steps, matrices, caches or remote machines.
+- **Delegated assignments** (`aek delegate`) still take typed evidence.
+- **A separate worktree** has no project record yet. Commit there, then run the check from the main checkout with `--commit`. Verification still needs that commit checked out in the main checkout.
