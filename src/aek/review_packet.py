@@ -7,11 +7,16 @@ from aek.core import Error, get, identifier, required, settings
 from aek.intelligence_source import digest as source_digest
 
 
-def binding(root, conn, entry):
+def binding(root, conn, entry, *, allow_record=False):
     coordination._assignment_location(root, entry)
     parent = required(conn, "workflow", entry["task_id"])
-    if parent.get("plan") != entry["parent_plan"] or parent["stage"] not in {"EXECUTE", "VERIFY", "REVIEW"}:
+    allowed = {"EXECUTE", "VERIFY", "REVIEW"}
+    if allow_record:
+        allowed.add("RECORD")
+    if parent.get("plan") != entry["parent_plan"] or parent["stage"] not in allowed:
         raise Error("Reviewer packet requires the approved parent workflow plan")
+    if parent.get("contract"):
+        workflow_modules.check_inputs(root, conn, parent["contract"])
     if parent["change"]:
         workflow_modules.check_plan_binding(root, conn, parent)
     checkout = env.repository(root, entry["project"])
@@ -20,11 +25,16 @@ def binding(root, conn, entry):
             or checkout["git_common"] != target["git_common"]):
         raise Error("Reviewer packet requires the approved checkout and source revision")
     plan_event = next(row for row in reversed(parent["history"]) if row["event"] == "plan")
-    return {
+    binding = {
         "task": parent["id"], "assignment": entry["id"], "approval": entry["approval"],
         "revision": entry["base"], "checkout": checkout["path"],
         "plan_event": plan_event["at"], "attempt": parent["attempt"] + (parent["stage"] == "EXECUTE"),
     }
+    if retry := entry.get(coordination.REVIEW_RETRY):
+        binding["review_generation"] = retry["generation"]
+        if retry["binding"] != binding:
+            raise Error("Reviewer retry no longer matches its approved binding")
+    return binding
 
 
 def prepare(root, cfg, conn, entry, data):
@@ -71,11 +81,11 @@ def prepare(root, cfg, conn, entry, data):
     return packet, estimate
 
 
-def reconcile(root, conn, entry, *, packet=None, digest=None):
+def reconcile(root, conn, entry, *, packet=None, digest=None, allow_record=False):
     supplied = entry.get("review_packet")
     if not supplied:
         raise Error("Assignment has no supplied reviewer packet")
-    if supplied["binding"] != binding(root, conn, entry):
+    if supplied["binding"] != binding(root, conn, entry, allow_record=allow_record):
         raise Error("Reviewer packet no longer matches the task, assignment or review attempt")
     if supplied["scope"] != selection.scope(root, settings(root)):
         raise Error("Reviewer packet checkout scope changed")
@@ -85,12 +95,12 @@ def reconcile(root, conn, entry, *, packet=None, digest=None):
     return candidate
 
 
-def workflow_evidence(root, conn, task, data):
+def workflow_evidence(root, conn, task, data, *, allow_record=False):
     key = identifier(data.get("review_assignment"))
     entry = required(conn, coordination.KIND, key)
     if entry["task_id"] != task["id"] or entry["state"] not in {"verified", "integration-approved"}:
         raise Error("Workflow review requires a verified reviewer assignment for this task")
-    digest = reconcile(root, conn, entry, digest=data.get("packet_digest"))
+    digest = reconcile(root, conn, entry, digest=data.get("packet_digest"), allow_record=allow_record)
     if entry["review_result"].get("packet_digest") != digest:
         raise Error("Review verification did not cover this packet")
     return {"assignment": key, "packet_digest": digest}

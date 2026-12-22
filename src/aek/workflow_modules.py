@@ -14,8 +14,8 @@ MODULES = {
     "research": ("Reviewed synthesis", "phase", "research-orchestrator", "Literature Analyst", ("notion-rest",)),
     "feasibility": ("Reviewed feasibility assessment", "knowledge", "technical-investigation", "Technical Analyst", ()),
     "architecture": ("Reviewed design", "knowledge", "codebase-intelligence", "Engineering Specialist", ("graphify", "serena", "openspec")),
-    "planning": ("Reviewed implementation plan", "knowledge", "engineering-workflow", "Engineering Specialist", ("openspec", "superpowers")),
-    "implementation": ("Scoped change and review", "knowledge", "engineering-workflow", "Engineering Specialist", ("openspec", "serena", "superpowers")),
+    "planning": ("Reviewed implementation plan", "knowledge", "engineering-workflow", "Engineering Specialist", ("openspec",)),
+    "implementation": ("Scoped change and review", "knowledge", "engineering-workflow", "Engineering Specialist", ("openspec", "serena")),
     "debugging": ("Reviewed diagnosis", "knowledge", "systematic-debugging", "Technical Analyst", ("serena",)),
     "verification": ("Review findings and disposition", "knowledge", "systematic-debugging", "Critical Reviewer", ("serena",)),
     "optimization": ("Measured assessment", "knowledge", "numerical-correctness", "Engineering Specialist", ("graphify",)),
@@ -49,6 +49,8 @@ _CONTEXT = {
 
 
 def catalog():
+    from aek import development_lane
+
     return {
         "modules": {key: {
             "stop": stop, "output": output, "skill": f"aek-{skill}", "role": role,
@@ -58,6 +60,7 @@ def catalog():
             "context": "Task contract first, then related artifact references and scoped source",
             "verification": "Evidence for each criterion, reviewed disposition and task-bound handoff",
             "fallback": "Use local records and native source context; record unavailable required evidence as a blocker",
+            **({"execution_discipline": development_lane.policy()} if key == "implementation" else {}),
         } for key, (stop, output, skill, role, tools) in MODULES.items()},
         "recipes": RECIPES, "preferences": PREFERENCES,
         "session-resumption": "Inspect current state and handoff, then explicitly select a module or recipe",
@@ -136,7 +139,7 @@ def _paths(root, values):
 def create_contract(root, conn, project, module, recipe, data):
     if not isinstance(data, dict) or set(data) - {
         *PREFERENCES, "files", "constraints", "non_goals", "deliverables", "verification",
-        "dependencies", "inputs", "integrations", "planned_files",
+        "dependencies", "inputs", "integrations", "planned_files", "patch_only",
     }:
         raise Error("Unknown modular task contract fields")
     preferences = {key: data.get(key, choices[0]) for key, choices in PREFERENCES.items()}
@@ -152,7 +155,16 @@ def create_contract(root, conn, project, module, recipe, data):
     planned = _paths(root, data.get("planned_files", []))
     if planned and "planning" not in chain:
         raise Error("Only planning can propose files for a later implementation task")
-    if bool(paths) != ("implementation" in chain):
+    patch_policy = None
+    if "patch_only" in data:
+        from aek import patch_handoff
+
+        spec = data["patch_only"]
+        if (paths or "implementation" not in chain or not isinstance(spec, dict)
+                or set(spec) != {"attempt", "output_files"}):
+            raise Error("Patch-only work needs an implementation module and no writable scope")
+        patch_policy = patch_handoff.create(root, spec["attempt"], _paths(root, spec["output_files"]))
+    if bool(paths or patch_policy) != ("implementation" in chain):
         raise Error("Only a workflow with implementation may declare an exact writable file scope")
     head = None
     if paths:
@@ -167,12 +179,19 @@ def create_contract(root, conn, project, module, recipe, data):
         raise Error("Use at most 32 entries per task contract field")
     for dependency in fields["dependencies"]:
         required(conn, "workflow", identifier(dependency))
-    return {
+    contract = {
         "project": project, "recipe": recipe, "modules": list(chain), "index": 0, "completed": [],
         "preferences": preferences, "integrations": integrations, "files": paths, "base": head,
         "planned_files": planned,
         **fields, "inputs": [artifact(root, conn, ref) for ref in fields["inputs"]],
     }
+    if patch_policy:
+        contract["patch_only"] = patch_policy
+    if paths or patch_policy:
+        from aek import development_lane
+
+        contract["execution_discipline_policy"] = development_lane.POLICY
+    return contract
 
 
 def current(contract):
@@ -252,7 +271,8 @@ def check_plan_binding(root, conn, task, *, replan=False):
         previous_contract = previous.get("contract", {})
         if previous_contract.get("project") == contract["project"] and (
             previous["objective"] == task["objective"] and previous["criteria"] == task["criteria"]
-            and set(contract["files"]) <= set(previous_contract.get("planned_files", []))
+            and set(contract.get("patch_only", {}).get("output_files", contract["files"]))
+                <= set(previous_contract.get("planned_files", []))
             and all(set(previous_contract.get(field, [])) <= set(contract[field])
                     for field in ("constraints", "non_goals", "verification"))
             and any(row["module"] == "planning" for row in previous_contract.get("completed", []))
@@ -291,7 +311,7 @@ def task_context(root, cfg, conn, task):
             pins.append(pin | {"state": "unavailable-or-stale", "reason": str(exc)})
         else:
             pins.append(pin | {"state": state})
-    return {
+    result = {
         "project": contract["project"], "task": task["id"], "objective": task["objective"],
         "criteria": task["criteria"], "module": module, "stage": task["stage"],
         "contract": contract, "policy": policy, "artifacts": pins,
@@ -299,3 +319,11 @@ def task_context(root, cfg, conn, task):
         "integrations": readiness, "resource_enforcement": "advisory-only",
         "source_fallback": "Use aek intelligence query TERM --backend native for scoped source",
     }
+    if module == "implementation":
+        from aek import development_lane
+
+        result["software_execution_discipline"] = development_lane.readiness(root, cfg, conn)
+        result["software_execution_discipline"]["required_for_task"] = bool(
+            contract.get("execution_discipline_policy")
+        )
+    return result

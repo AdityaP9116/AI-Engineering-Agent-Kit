@@ -57,6 +57,10 @@ PHASE2_SKILLS = {
 }
 PRIOR_WORKFLOW_SKILL = "6a675af9a235a7eef80ee0b08da88443efa1f37a8e451da52d23875f299bea43"
 RELEASE_WORKFLOW_SKILL = "6b477f6e662506d4d554fe09a7c3627582d56ba8d83cdd46fc3115c1b8cead37"
+V1_1_DISCIPLINE_UPGRADES = {
+    "aek-engineering-workflow": "c3101aa63176b3f997064f915d7b59a84bcd44a74398e84e46c5f9e3530a2a73",
+    "aek-systematic-debugging": "fc5bfd6e342605fb946eb90713946ae240714035044af287a926fa67047d8ee9",
+}
 
 
 def recognized_skill_hashes(key):
@@ -64,6 +68,7 @@ def recognized_skill_hashes(key):
         LEGACY_SKILLS.get(key), PHASE2_SKILLS.get(key),
         PRIOR_WORKFLOW_SKILL if key == "aek-engineering-workflow" else None,
         RELEASE_WORKFLOW_SKILL if key == "aek-engineering-workflow" else None,
+        V1_1_DISCIPLINE_UPGRADES.get(key),
     ) if item}
 
 
@@ -203,8 +208,28 @@ def publish_bytes(path, content, *, replace=False, verify=None):
         Path(temporary).unlink(missing_ok=True)
 
 
-def apply_files(root: Path, paths: dict[str, str], dry_run: bool) -> dict[str, str]:
+def _agents_append(raw: bytes, template: str, limit: int) -> bytes:
+    try:
+        raw.decode("utf-8")
+    except UnicodeError:
+        raise Error("AGENTS.md is not UTF-8. Review and merge the instructions manually") from None
+    # Preserve every original byte and follow an existing, unambiguous CRLF convention.
+    newline = b"\r\n" if b"\r\n" in raw and b"\n" not in raw.replace(b"\r\n", b"") else b"\n"
+    separator = b""
+    if raw and not raw.endswith(newline * 2):
+        separator = newline if raw.endswith(newline) else newline * 2
+    merged = raw + separator + template.encode("utf-8").replace(b"\n", newline)
+    if len(merged) > limit:
+        raise Error("Appended AGENTS.md would exceed the adapter size limit. Merge manually")
+    return merged
+
+
+def apply_files(
+    root: Path, paths: dict[str, str], dry_run: bool, *, agents_append: tuple[bytes, bytes] | None = None,
+) -> dict[str, str]:
     results = status(root, paths)
+    if agents_append is not None:
+        results["AGENTS.md"] = "append"
     conflicts = [name for name, result in results.items() if result == "conflict"]
     if dry_run:
         return results
@@ -213,7 +238,20 @@ def apply_files(root: Path, paths: dict[str, str], dry_run: bool) -> dict[str, s
             "Existing files differ: " + ", ".join(conflicts)
             + ". Run aek init --dry-run to review conflicts and aek init --show-file PATH "
             "to view the proposed content. Preserve custom instructions and merge manually."
+            + (" For a reviewed append, use aek init --adopt-agents --dry-run."
+               if "AGENTS.md" in conflicts else "")
         )
+    if agents_append is not None:
+        from aek import project_upgrade
+
+        before, after = agents_append
+
+        def verify_agents():
+            if project_upgrade.bytes_at(root, "AGENTS.md") != before:
+                raise Error("AGENTS.md changed since preview. Review a fresh preview")
+
+        publish_bytes(project_path(root, "AGENTS.md"), after, replace=True, verify=verify_agents)
+        results["AGENTS.md"] = "appended"
     # A new checkout advertises its project settings only after adapter publication.
     for name in sorted(results, key=lambda path: path == CONFIG):
         result = results[name]
@@ -267,12 +305,16 @@ def git_info(root: Path) -> dict:
 def init(
     root: Path, *, key=None, name=None, profile=None, mode=None, providers=None,
     notion_mcp=None, github_url=None, owner=None, dry_run=False, show_file=None,
-    preferences=None, snapshot=None, focused=None, approved=None,
+    preferences=None, snapshot=None, focused=None, approved=None, adopt_agents=False,
 ) -> dict:
     from aek import project_upgrade, user_config
 
     if not root.is_dir():
         raise Error("Target directory must exist")
+    if adopt_agents and show_file is not None:
+        raise Error("Preview the generated file and the append in separate commands")
+    if adopt_agents and not dry_run and approved is None:
+        raise Error("Appending to AGENTS.md requires the reviewed --approve-init digest")
     git = git_info(root)
     if github_url:
         web_url(github_url, {"github.com"})
@@ -333,13 +375,28 @@ def init(
         if project_upgrade.managed_name(path):
             project_upgrade.target(root, path)
     observed = status(root, paths)
+    agents_append = None
+    if adopt_agents and observed["AGENTS.md"] == "conflict":
+        before = project_upgrade.bytes_at(root, "AGENTS.md")
+        if before is None:
+            raise Error("AGENTS.md changed since inspection. Review a fresh preview")
+        if _matches("AGENTS.md", before.replace(b"\r\n", b"\n"), paths["AGENTS.md"]):
+            raise Error("AGENTS.md changed since inspection. Review a fresh preview")
+        after = _agents_append(before, paths["AGENTS.md"], project_upgrade.MAX_FILE)
+        agents_append = before, after
+        observed["AGENTS.md"] = "append"
     plan = {"operation": "init", "root": str(root), "project": project, "git": git,
             "file_states": observed, "assets": {name: hashlib.sha256(text.encode()).hexdigest()
                                                 for name, text in paths.items()},
             "existing_config": hashlib.sha256(config.read_bytes()).hexdigest() if config.is_file() else None,
             "registration_metadata": {"github_url": github_url, "owner": owner}}
+    if adopt_agents:
+        plan["agents_adoption"] = None if agents_append is None else {
+            "before_sha256": project_upgrade.checksum(before),
+            "after_sha256": project_upgrade.checksum(after),
+        }
     token = user_config.approval(plan, approved)
-    results = observed if dry_run else apply_files(root, paths, False)
+    results = observed if dry_run else apply_files(root, paths, False, agents_append=agents_append)
     if not dry_run:
         settings(root)
         store = Store(root, create=True)
@@ -356,8 +413,11 @@ def init(
             }
             put(conn, "project", project["id"], updated, replace=True)
             project_upgrade.record_install(root, conn, results, paths)
-    return {"project": project, "git": git, "dry_run": dry_run, "files": results, "digest": token,
-            "asset_hashes": plan["assets"]}
+    response = {"project": project, "git": git, "dry_run": dry_run, "files": results, "digest": token,
+                "asset_hashes": plan["assets"]}
+    if adopt_agents:
+        response["agents_adoption"] = plan["agents_adoption"]
+    return response
 
 
 def validate(root: Path) -> dict:

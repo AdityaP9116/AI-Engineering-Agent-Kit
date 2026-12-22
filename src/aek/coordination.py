@@ -10,6 +10,7 @@ from aek import knowledge, routing, workspace
 from aek.core import MODES, Error, Store, get, identifier, now, project_path, put, records, required
 
 KIND = "agent-assignment"
+REVIEW_RETRY = "review_retry"
 ACTIVE = {"approved", "workspace-prepared", "handoff-supplied", "execution-confirmed", "results-returned"}
 STEPS = {
     "confirm": ("handoff-supplied", "execution-confirmed"),
@@ -50,8 +51,8 @@ def _resource_claims(conn):
     return _allocations(conn) + [row for row in records(conn, env.RESERVATION) if row["state"] == "reserved"]
 
 
-def _guard_concurrency(conn, spec, cfg):
-    active = _allocations(conn)
+def _guard_concurrency(conn, spec, cfg, *, replacing=None):
+    active = [row for row in _allocations(conn) if row["id"] != replacing]
     for dependency in spec["dependencies"]:
         if required(conn, KIND, dependency)["state"] not in {"verified", "integration-approved"}:
             raise Error(f"Dependency {dependency} still needs verification")
@@ -167,7 +168,7 @@ def propose(root, cfg, conn, key, data, approval=None):
 def export_assignment(conn, key):
     record = required(conn, KIND, identifier(key))
     state_keys = {"state", "approval", "updated_at", "workspace", "handoff", "execution", "result", "review_result",
-                  "integration", "cancelled", "received", "handoff_metrics", "revisions", "review_packet"}
+                  "integration", "cancelled", "received", "handoff_metrics", "revisions", "review_packet", REVIEW_RETRY}
     contract = {name: value for name, value in record.items() if name not in state_keys}
     if workspace.digest(contract) != record["approval"]:
         raise Error("Assignment no longer matches its approved contract")
@@ -265,6 +266,8 @@ def handoff(root, cfg, conn, key, supplied=None, *, review_data=None, approval=N
             entry["review_packet"] = {"digest": digest, "binding": packet["binding"], "scope": scope(root, cfg)}
         return _supply(conn, key, entry, result, supplied)
 
+    if REVIEW_RETRY in entry:
+        raise Error("Supply a fresh reviewer packet for this retry")
     packet = _packet(entry)
     remaining = entry["context_budget"] - knowledge.estimated_tokens(packet)
     if "orchestration" in entry:
@@ -294,7 +297,9 @@ def _supply(conn, key, entry, result, supplied):
     if supplied is not None:
         parent = get(conn, "workflow", entry["task_id"])
         note = _text(supplied, "handoff receipt")
-        record = knowledge.handoff(conn, key, {
+        retry = entry.get(REVIEW_RETRY)
+        handoff_key = f"review-{retry['digest'][:56]}" if retry else key
+        record = knowledge.handoff(conn, handoff_key, {
             "task_id": parent["id"] if parent else None,
             "objective": entry["objective"], "next_action": "Work in the approved checkout and return verification evidence.",
             "sources": entry["sources"], "findings": [note], "questions": entry["blockers"],
@@ -400,6 +405,8 @@ def report(conn, key):
 
 def receive(root, conn, key, data, approval):
     entry = required(conn, KIND, identifier(key))
+    if REVIEW_RETRY in entry:
+        raise Error("A local reviewer retry cannot receive a transferred result")
     if entry["state"] != "approved":
         raise Error("Only an approved assignment awaiting its target can receive a transferred result")
     packet = data.get("report")
@@ -431,6 +438,54 @@ def receive(root, conn, key, data, approval):
     return put(conn, KIND, key, entry, replace=True)
 
 
+def retry_review(root, cfg, conn, key, data, approval):
+    """Replace only one failed or cancelled required review attempt in the same plan."""
+    from aek import review_packet
+
+    entry = required(conn, KIND, key)
+    if set(data) != {"reason"}:
+        raise Error("Reviewer retry requires a reason")
+    reason = _text(data["reason"], "reviewer retry reason")
+    parent = required(conn, "workflow", entry["task_id"])
+    if (entry["role"] != "specialist" or entry["requirements"]["write"]
+            or "orchestration" in entry or "received" in entry
+            or key not in (parent.get("plan") or {}).get("required_review_assignments", [])):
+        raise Error("Retry requires a local read-only specialist named in the parent review plan")
+    failed = entry["state"] == "results-returned" and any(
+        not value["passed"] for value in entry["result"]["criteria"].values()
+    )
+    if not failed and entry["state"] != "cancelled":
+        raise Error("Retry only a failed or cancelled reviewer attempt")
+    contract = export_assignment(conn, key)["contract"]
+    binding = review_packet.binding(root, conn, entry)
+    packet = entry.get("review_packet")
+    previous = entry.get(REVIEW_RETRY)
+    recorded_binding = (packet or previous or {}).get("binding")
+    if recorded_binding != binding:
+        raise Error("Retry requires a bound reviewer attempt under the current plan, base and inputs")
+    if packet is not None:
+        review_packet.reconcile(root, conn, entry, digest=packet["digest"])
+    _guard_concurrency(conn, contract, cfg, replacing=key)
+    generation = (previous or {}).get("generation", 1) + 1
+    preview = {
+        "state": "review-retry-preview", "assignment": key, "reason": reason,
+        "generation": generation, "previous_state": entry["state"],
+        "previous_packet_digest": packet["digest"] if packet else None,
+    }
+    digest = workspace.digest({
+        "preview": preview, "binding": binding, "outcome": workspace.digest(entry),
+    })
+    if approval is None:
+        return preview | {"digest": digest}
+    if approval != digest:
+        raise Error("Reviewer retry approval must match the current preview digest")
+    # Keep the contract immutable and the handoffs separate; do not reset sibling reviews.
+    retry = (preview | {"digest": digest, "binding": binding | {"review_generation": generation}})
+    updated = contract | {"state": "approved", "approval": entry["approval"], "updated_at": now(),
+                          REVIEW_RETRY: retry}
+    return put(conn, KIND, key, updated, replace=True)
+
+
 def step(root, conn, key, event, data):
     entry = required(conn, KIND, identifier(key))
     if event == "cancel":
@@ -443,6 +498,10 @@ def step(root, conn, key, event, data):
             raise Error(f"Cannot {event} an assignment in state {entry['state']}")
         entry["state"] = after
         if event in {"confirm", "revise"}:
+            if event == "revise" and entry.get("review_packet"):
+                parent = required(conn, "workflow", entry["task_id"])
+                if key in (parent.get("plan") or {}).get("required_review_assignments", []):
+                    raise Error("Use delegate retry-review to issue a new required reviewer attempt")
             if event == "revise" and entry.get("received"):
                 raise Error("Revise a transferred result in its original target environment")
             entry["execution"] = _text(data.get("evidence"), "execution evidence", 500)
@@ -533,6 +592,7 @@ def add_parsers(commands):
 
     assignments = group("delegate", "Preview and track manual native-agent handoffs")
     item(assignments, "plan", key=True, data=True, approve=True)
+    item(assignments, "retry-review", key=True, data=True, approve=True)
     item(assignments, "status", key=True)
     item(assignments, "export", key=True)
     item(assignments, "adopt", key=True, data=True, approve=True)
@@ -608,6 +668,8 @@ def run(root, cfg, args, data):
             return receipt if receipt["state"] == "removed" else workspace.inspect(root, receipt)
         if action == "plan":
             return propose(root, cfg, conn, key, data, args.approve)
+        if action == "retry-review":
+            return retry_review(root, cfg, conn, key, data, args.approve)
         if action == "status":
             return required(conn, KIND, key)
         if action == "export":

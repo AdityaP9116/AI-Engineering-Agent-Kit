@@ -41,6 +41,8 @@ def add_parsers(commands, doctor, init):
     init.add_argument("--focused", type=int)
     init.add_argument("--register", action="store_true", help="Register this checkout in the AEK home")
     init.add_argument("--approve-init", help="Exact digest from an init dry run")
+    init.add_argument("--adopt-agents", action="store_true",
+                      help="Append AEK instructions to a custom AGENTS.md by approved preview")
     config = commands.add_parser("config", help="Inspect or approve user preferences").add_subparsers(
         dest="action", required=True,
     )
@@ -106,7 +108,8 @@ def initialize(args, root, options):
         if central.is_relative_to(root) or root.is_relative_to(central):
             raise Error("Choose separate locations for the AEK home and project root")
         prefs, _ = user_config.read(central)
-    options = options | {"preferences": prefs, "snapshot": args.snapshot, "focused": args.focused}
+    options = options | {"preferences": prefs, "snapshot": args.snapshot, "focused": args.focused,
+                         "adopt_agents": args.adopt_agents}
     if not args.register:
         return installation.init(root, **options, approved=args.approve_init)
     if args.show_file:
@@ -187,7 +190,8 @@ def projects(args):
 
 CATALOG = {
     "openspec": ("https://github.com/Fission-AI/OpenSpec", "2.x", "MIT", "openspec", "Validate change specifications"),
-    "superpowers": ("https://github.com/obra/superpowers", "host plugin", "MIT", None, "Host engineering skills"),
+    "superpowers": ("https://github.com/obra/superpowers", "host plugin", "MIT", None,
+                    "Default execution discipline for scoped software development"),
     "graphify": ("https://github.com/Graphify-Labs/graphify", "0.9.114", "Apache-2.0", "graphify", "Scoped codebase graph"),
     "serena": ("https://github.com/oraios/serena", "2.1.0", "MIT", "serena", "Read-only semantic navigation"),
     "notion-rest": ("https://developers.notion.com/", "2026-03-11", None, None, "Scoped portfolio API"),
@@ -220,10 +224,11 @@ def _readiness(name, executable, configured, local_root):
 
 
 def integration_status(root=None, environment=None):
-    from aek import skill_registry
+    from aek import development_lane, skill_registry
 
     cfg = None
     observations, installed = [], []
+    discipline = development_lane.policy() | {"default": "not-inspected", "hosts": []}
     if root is not None:
         from aek.skill_install import Availability
 
@@ -249,6 +254,7 @@ def integration_status(root=None, environment=None):
                                   "revision": row["revision"], "state": row["state"],
                                   "current_host": current_host, "availability": availability})
             notion_present = get(conn, "notion", cfg["project"]["id"]) is not None
+            discipline = development_lane.readiness(root, cfg, conn, environment)
     else:
         notion_present = False
     entries = []
@@ -280,7 +286,7 @@ def integration_status(root=None, environment=None):
                         "target_providers": list(env.AGENTS)})
     return {"framework": project_upgrade.framework(), "integrations": entries,
             "canonical_skills": list(skill_registry.canonical()), "project_skill_receipts": installed,
-            "environments": observations}
+            "environments": observations, "software_execution_discipline": discipline}
 
 
 def run(args):

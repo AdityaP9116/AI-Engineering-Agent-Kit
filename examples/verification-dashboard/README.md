@@ -102,3 +102,7 @@ distributions and TypeScript declarations for the shared hook and root APIs.
 
 Use the [E3 runbook](delivery/README.md) for a fresh socket-only fixture, the
 locked Chromium suite, Ubuntu CI replay, and the native backup and restore drill.
+
+## Read-only orchestration view
+
+The static application also includes `/monitor.html`, a separate local report reader exported by `aek monitor report`. It has no server endpoint, no identity selector, no write action and no provider traffic. The existing verification queue is unchanged. See [offline monitoring](../../docs/offline-monitoring.md) for exact distinctions and a monitor-only build.

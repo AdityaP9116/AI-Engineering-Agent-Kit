@@ -89,6 +89,11 @@ def checksum(raw):
 
 
 def from_legacy(name, raw):
+    if name == "AGENTS.md":
+        # Only the exact generated release template, never an appended/custom file.
+        return hash_bytes(raw.replace(b"\r\n", b"\n")) == (
+            "5ad74c5d9eab45f423c182f853daf0f1910038b339c21c0b5ebd1a35ede673f5"
+        )
     if not name.endswith("/SKILL.md"):
         return False
     key = name.split("/")[-2]

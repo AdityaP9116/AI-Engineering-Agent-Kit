@@ -41,6 +41,7 @@ def add_parsers(commands):
         cmd.add_argument("--level", type=int, choices=(0, 1, 2), default=2)
         if action == "retrieve":
             cmd.add_argument("--review-evidence", action="store_true", help="Bind full local evidence to a task receipt")
+            cmd.add_argument("--review-retry", metavar="ASSIGNMENT", help="Collect approved sources for a pending reviewer retry")
             cmd.add_argument("--representation", choices=("full", "compact"), default="full")
         cmd.add_argument("--limit", type=int, default=8)
         cmd.add_argument("--backend-limit", type=int, default=12)
@@ -126,6 +127,8 @@ def collect(root, cfg, store, args, budget, attempted, reserve):
     backend = result["backend"]
     detail = {key: result[key] for key in ("backend", "reason", "operation", "mode", "truncated", "limitation", "freshness")
               if key in result}
+    if args.intent == "source" and backend == "native" and result.get("files_skipped"):
+        detail["files_skipped"] = result["files_skipped"]
     if backend == "serena" and result.get("mode") == "host-action":
         # Preview the host action and return native evidence without requiring a host round trip.
         plan.backend = "native"
@@ -171,12 +174,24 @@ def retrieve(root, cfg, args):
     review_task = None
     compact = getattr(args, "representation", "full") == "compact"
     with store.transaction(write=False) as conn:
+        retry_name = getattr(args, "review_retry", None)
+        if retry_name is not None and not getattr(args, "review_evidence", False):
+            raise Error("--review-retry requires --review-evidence")
         if getattr(args, "review_evidence", False):
             if not (args.workflow and args.receipt and args.level == 2 and args.backend == "native"
                     and args.intent == "source" and not compact):
                 raise Error("Review evidence requires full level-2 native source retrieval with --workflow and --receipt")
             review_task = required(conn, "workflow", identifier(args.workflow))
-            if review_task["stage"] not in {"EXECUTE", "VERIFY"}:
+            if retry_name is not None:
+                from aek import coordination, review_packet
+
+                entry = required(conn, coordination.KIND, identifier(retry_name))
+                if (entry["task_id"] != review_task["id"] or entry["state"] != "approved"
+                        or coordination.REVIEW_RETRY not in entry
+                        or f"git:{args.path}" not in entry["sources"]):
+                    raise Error("Review retry evidence requires a pending retry and an approved source path")
+                review_packet.binding(root, conn, entry)
+            elif review_task["stage"] not in {"EXECUTE", "VERIFY"}:
                 raise Error("Review evidence requires a workflow in EXECUTE or VERIFY")
         if args.receipt:
             key = identifier(args.receipt)
@@ -224,6 +239,15 @@ def retrieve(root, cfg, args):
             already = tracked["focused"] if args.level == 2 else tracked["items"]
         chosen, omitted = selection.selection(candidates, args.query, args.path, project, current, args.level, available,
                                                args.limit, already)
+        if (args.intent == "source" and args.level > 0 and not args.path
+                and args.backend in {None, "native"} and detail.get("backend") == "native"
+                and not candidates and not detail.get("truncated") and not detail.get("files_skipped")
+                and not detail.get("optional_attempts")):
+            detail["local_source"] = "no-local-match"
+            detail["fallback"] = (
+                "Retry with --path and a known tracked project-relative file, or use "
+                "--intent symbol --backend native with an exact symbol name from the project."
+            )
         chosen_cost = knowledge.estimated_tokens(chosen) if chosen else 0
         used = orientation_cost + chosen_cost
         upstream_omitted = detail.get("historical_matches_omitted", 0)

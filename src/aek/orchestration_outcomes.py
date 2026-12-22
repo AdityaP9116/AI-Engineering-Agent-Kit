@@ -6,7 +6,7 @@ from collections import Counter
 from aek import coordination, knowledge, routing, workspace
 from aek import environment_registry as env
 from aek.core import Error, get, identifier, now, put, records, required
-from aek.orchestration import RECOMMENDATION
+from aek.orchestration import RECOMMENDATION, plan_event_fingerprint
 from aek.orchestration_models import fields
 
 OUTCOME = "orchestration-outcome"
@@ -30,20 +30,66 @@ def _receipt(conn, entry, assignment):
     return receipt
 
 
+def _reviewed_chain(task):
+    """Use the final same-module transitions; never scan for earlier positive evidence."""
+    from aek import workflow_modules
+
+    module = workflow_modules.current(task["contract"]) if task.get("contract") else None
+    history = iter(reversed(task["history"]))
+    state = task["stage"]
+
+    def next_row():
+        row = next(history, None)
+        if row is None or row.get("module") != module:
+            raise Error("Cannot record orchestration outcome without the current execution and review")
+        return row
+
+    chain = []
+    steps = [
+        ({"review"}, "REVIEW", "RECORD"),
+        ({"verify"}, "VERIFY", "REVIEW"),
+        ({"submit"} if module and module != "implementation" else {"execute"}, "EXECUTE", "VERIFY"),
+    ]
+    if state == "COMPLETE":
+        steps.insert(0, ({"record"}, "RECORD", "COMPLETE"))
+    for events, origin, target in steps:
+        row = next_row()
+        while row.get("event") == "resume":
+            pause = next_row()
+            if (row.get("from"), row.get("to"), pause.get("event"), pause.get("from"), pause.get("to"),
+                    pause.get("evidence", {}).get("resume_to")) != (
+                "BLOCKED", state, "block", state, "BLOCKED", state,
+            ):
+                raise Error("Cannot record orchestration outcome across an unpaired block or resume")
+            row = next_row()
+        if state != target or row.get("event") not in events or (row.get("from"), row.get("to")) != (origin, target):
+            raise Error("Cannot record orchestration outcome without the current execution and review")
+        state = origin
+        chain.append(row)
+    review, verify, _ = chain[-3:]
+    results = verify.get("evidence", {}).get("results")
+    if (review.get("evidence", {}).get("disposition") != "accepted" or not isinstance(results, dict)
+            or set(results) != set(task["criteria"])
+            or not all(isinstance(row, dict) and row.get("passed") is True for row in results.values())):
+        raise Error("Cannot record orchestration outcome without an accepted review and passing criteria")
+    return review, verify
+
+
 def _workflow_check(conn, entry):
     selected = entry["decision"]
     if not selected["parent"]:
         raise Error("Record the recommendation against an existing workflow before verification")
     task = required(conn, "workflow", selected["parent"])
-    if workspace.digest(task.get("plan")) != selected["parent_plan_fingerprint"]:
-        raise Error("Workflow no longer matches the recorded plan")
+    plan_event = plan_event_fingerprint(task)
+    if (workspace.digest(task.get("plan")) != selected["parent_plan_fingerprint"] or not plan_event
+            or selected.get("parent_plan_event_fingerprint") != plan_event):
+        raise Error("Workflow no longer matches the recorded plan attempt; record a new recommendation")
     if task["stage"] not in {"RECORD", "COMPLETE"}:
         raise Error("Finish workflow verification and review before recording an outcome")
     if task["attempt"] < 1:
         raise Error("Workflow has no reviewed execution")
-    review = task["history"][-2 if task["stage"] == "COMPLETE" else -1]
-    verify = task["history"][-3 if task["stage"] == "COMPLETE" else -2]
-    if review["event"] != "review" or verify["event"] != "verify" or verify["at"] <= entry["at"]:
+    review, verify = _reviewed_chain(task)
+    if verify["at"] <= entry["at"]:
         raise Error("Record the recommendation before the workflow verification it describes")
     return {"kind": "reviewed-workflow", "reference": task["id"], "review": review["evidence"],
             "criteria": verify["evidence"]["results"], "revision_count": task["attempt"] - 1}
@@ -148,6 +194,66 @@ def report(conn, key=None):
             "usage_report": "aek usage report"}
 
 
+NATIVE_COUNTERS = ("input_tokens", "output_tokens", "cached_input_tokens", "total_tokens", "tool_calls")
+
+
+def _native_evidence(root, cfg, conn, task, assignments, usage):
+    from aek import task_utilization, usage_observations
+
+    # Inspect all task receipts, not just the report's most recent display page.
+    scope = task_utilization.scope(root, cfg)
+    evidence = {
+        key: {"matching_receipts": 0, "mismatched_receipts": 0, "incomplete_receipts": 0,
+              "counters_present": set()}
+        for key in assignments
+    }
+    for row in records(conn, usage_observations.KIND):
+        meta = row["measurement"]
+        if (row["scope"] != scope or meta["task"] != task or meta["origin"] != "native-reported"
+                or meta["assignment"] not in evidence):
+            continue
+        key = meta["assignment"]
+        assignment = assignments[key]
+        check = evidence[key]
+        provider = routing.PROVIDERS.get(assignment["approved_host"])
+        model = assignment["approved_model"]
+        if ((provider and row["provider"] != provider)
+                or (model and meta["model"] and model != meta["model"])):
+            check["mismatched_receipts"] += 1
+        elif not provider or not meta["session"] or (model and not meta["model"]):
+            check["incomplete_receipts"] += 1
+        else:
+            check["matching_receipts"] += 1
+            check["counters_present"].update(set(NATIVE_COUNTERS) & row["metrics"].keys())
+
+    native = usage["by_origin"].get("native-reported", {})
+    totals = native.get("known_totals", {})
+    return {
+        "native_identity_verification": "unavailable",
+        "qualification": ("Receipt metadata is explicitly imported and not authenticated. Matching an approved "
+                          "provider and model does not verify who ran the task. Repository review checks repository "
+                          "evidence, not native session identity. Task counters include all selected native-report "
+                          "observations, including those without a matching assignment. Assignment counter coverage "
+                          "describes field presence in matching receipts before usage aggregation."),
+        "reported_task_counters": {key: totals.get(key) for key in NATIVE_COUNTERS},
+        "observations_per_metric": native.get("observations_per_metric", {}),
+        "coverage": {
+            "assignments": len(assignments),
+            "operator_attested": sum(row["execution"] == "operator-attested" for row in assignments.values()),
+            "reviewed": sum(row["reviewed"] for row in assignments.values()),
+            "recorded_repository_verification": sum(row["repository_verification"] == "recorded"
+                                                   for row in assignments.values()),
+            "with_matching_receipts": sum(bool(row["matching_receipts"]) for row in evidence.values()),
+            "with_mismatched_receipts": sum(bool(row["mismatched_receipts"]) for row in evidence.values()),
+            "with_incomplete_receipts": sum(bool(row["incomplete_receipts"]) for row in evidence.values()),
+            "with_reported_counters": {key: sum(key in row["counters_present"] for row in evidence.values())
+                                       for key in NATIVE_COUNTERS},
+        },
+        "assignments": {key: row | {"counters_present": sorted(row["counters_present"])}
+                        for key, row in evidence.items()},
+    }
+
+
 def task_activity(root, cfg, conn, task):
     from aek import task_utilization, usage_observations
 
@@ -176,10 +282,12 @@ def task_activity(root, cfg, conn, task):
             "contribution": review.get("contribution") if verified else None,
             "native_session": None,
         })
+    usage = usage_observations.report(conn, root, cfg, task=task)
     return {
         "project": cfg["project"]["id"], "task": task, "stage": parent["stage"],
         "recommendations": sorted(recommendations), "assignments": assignments,
         "outcomes": [{"id": row["id"], "assessment": row["assessment"]} for row in outcomes],
         "utilization": task_utilization.report(root, cfg, conn, task),
-        "usage": usage_observations.report(conn, root, cfg, task=task),
+        "usage": usage,
+        "native_evidence": _native_evidence(root, cfg, conn, task, {row["id"]: row for row in assignments}, usage),
     }

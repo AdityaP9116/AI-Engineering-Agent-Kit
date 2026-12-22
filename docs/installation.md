@@ -61,7 +61,21 @@ Profiles give project-level guidance. A module selects one activity and a recipe
 
 ## Adopt a repository with custom instructions
 
-Use the same preview with the intended settings. A conflicting preview exits 1 and reports `conflict` for that path in `files`. Applying with the conflict exits 2 before writing adapters or project state. Get the proposed file, for example with `aek init --id my-project --no-notion-mcp --show-file AGENTS.md`. It returns JSON with a `content` field. Merge the proposal into the existing instructions after review, retaining local policy. AEK recognizes the complete generated policy inside a custom file. Preview again and apply when it reports no conflicts. An interrupted additive initialization may already have published individual complete files. New project settings are published after the managed adapters. Local project records are created after the settings are written. Preview remaining files and rerun using the same settings.
+A normal preview refuses to overwrite custom instructions: it exits 1 and reports `conflict` for the path in `files`. Applying with that conflict exits 2 before writing adapters or project state. Review the proposed policy in the JSON `content` field from `aek init --show-file AGENTS.md`. If it conflicts with local instructions, merge manually after review. AEK recognizes the complete generated policy inside a custom file.
+
+If the two policies are compatible as written, save a byte-for-byte copy of the original outside the checkout and use the explicit append path. Keep the same project options for the preview and apply:
+
+~~~sh
+aek init --id my-project --no-central --adopt-agents --dry-run
+aek init --id my-project --no-central --adopt-agents --approve-init DIGEST
+aek validate
+~~~
+
+The append preview reports `files.AGENTS.md = "append"`, the original and proposed SHA-256 hashes under `agents_adoption`, and a digest that binds both hashes to the project and selected options. The apply preserves every original byte, appends the generated instructions once, and does not take ownership of the custom file. Changed originals or other adapter conflicts block the apply. Review a fresh preview after editing settings or after an interruption. The old append approval should not be replayed once the file has changed.
+
+To undo only the instruction append, restore the saved original only if the current file still matches the recorded proposed hash; otherwise merge away the addition manually so newer edits are not lost. This restores the instructions, not other installed adapters or project records. A fresh default preview reports the original instructions conflict again.
+
+An interrupted initialization may have published individual complete files. New project settings are published after the managed adapters. Local project records are created after the settings are written. Preview remaining files and rerun with the same settings.
 
 For an approved optional Notion host entry, preview `.codex/config.toml` or `.mcp.json` with the same settings and preserve other server entries. Choose only reviewed integrations. See [Notion V2](notion-v2.md) and [compatibility](compatibility.md).
 

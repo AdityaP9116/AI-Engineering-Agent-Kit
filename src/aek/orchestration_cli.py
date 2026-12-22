@@ -20,7 +20,7 @@ def add_parsers(commands, data_arg):
     data_arg(actions.add_parser("outcome"), required=True).add_argument("key")
     report = actions.add_parser("report")
     report.add_argument("key", nargs="?")
-    report.add_argument("--workflow", help="Show observed activity and reviewed assignments for this task")
+    report.add_argument("--workflow", help="Show task activity, reviewed assignments, and imported native receipt coverage")
 
 
 def run(root, cfg, args, data):

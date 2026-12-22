@@ -64,3 +64,19 @@ aek usage purge-observations
 ```
 
 Back up private state using the existing project recovery procedure. Restoration is supported in the same checkout. A restored backup can include records purged since its creation, so apply the corresponding retention to older backup copies. Read-only reports do not change the store. An interrupted optional observation write rolls back its local changes and leaves a successful receipt intact when the surrounding transaction can still commit.
+
+## Evidence coverage in orchestration reports
+
+The task-scoped orchestration report includes a `native_evidence` section.
+It counts recorded operator attestations, reviewed assignments, recorded
+repository verification, and matching, incomplete, or mismatched imported
+receipts separately. Receipt matching compares available attribution metadata;
+it does not authenticate the identity of the worker. Repository verification
+is not proof of native execution.
+
+Reported task counters are `null` when no qualifying measurement is available;
+a reported zero stays zero. Task counters may include eligible native reports
+without an assignment match. Per-assignment counter coverage indicates which
+fields are present on matching receipts; it is not itself an aggregated usage
+total. Use the separately normalized usage report for time and token analysis
+and retain its overlap and missingness qualifications.

@@ -201,7 +201,11 @@ def orientation(root, conn, cfg, args, limit, git_state):
     selected, task_selection = _select_task(root, conn, project["id"], args)
     plan = get(conn, "plan", selected["change"]) if selected and selected.get("change") else None
     contract = selected.get("contract", {}) if selected else {}
-    handoff = knowledge.latest_handoff(conn, selected["id"]) if selected and args.level >= 1 else None
+    handoff_status = None
+    if contract and args.workflow and args.intent == "handoff":
+        handoff, handoff_status = _operational_handoff(root, conn, project["id"], selected)
+    else:
+        handoff = knowledge.latest_handoff(conn, selected["id"]) if selected and args.level >= 1 else None
     state = task_selection["state"]
     guidance = {
         "approval-required": "Review the missing or stale approval before advancing the task.",
@@ -216,6 +220,8 @@ def orientation(root, conn, cfg, args, limit, git_state):
         "unlinked": "Inspect the selected phase independently of workflow state.",
         "no-actionable-task": "Use workflow list to inspect waiting and completed work.",
     }.get(state, "Inspect the task contract and approvals before the next transition.")
+    if handoff_status == "stale-capture":
+        guidance = "The older handoff is historical. Capture a fresh handoff before relying on its next action."
     omitted = []
     for name, value in (
         ("phase", args.phase), ("task_selection", task_selection),
@@ -230,6 +236,7 @@ def orientation(root, conn, cfg, args, limit, git_state):
         ("next_action", guidance),
         ("approved_plan", plan["id"] if plan and state in {"ready", "in-progress"} else None),
         ("dependencies", contract.get("dependencies")),
+        ("handoff_state", handoff_status),
         ("handoff", {"id": handoff["id"], "next_action": handoff["next_action"]} if handoff else None),
         ("constraints", base.get("constraints")), ("snapshot", base), ("checkout", str(root)),
     ):
@@ -241,6 +248,17 @@ def orientation(root, conn, cfg, args, limit, git_state):
         else:
             omitted.append(name)
     return result, omitted
+
+
+def _operational_handoff(root, conn, project, task):
+    from aek.workflow_continuity import select_handoff
+
+    handoff, status = select_handoff(root, conn, project, task)
+    if status == "stale-capture" or (
+        status == "legacy" and task["stage"] not in {"MODULE_COMPLETE", "COMPLETE"}
+    ):
+        return None, status
+    return handoff, status
 
 
 def local_candidates(root, cfg, conn, args, budget):
@@ -257,6 +275,19 @@ def local_candidates(root, cfg, conn, args, budget):
             "historical_matches_omitted": result["historical_matches_omitted"],
         }
     hits, details = [], {}
+    if args.intent == "handoff" and args.workflow and args.backend in {None, "knowledge"}:
+        task = required(conn, "workflow", identifier(args.workflow))
+        if task.get("contract"):
+            project = cfg["project"]["id"]
+            handoff, state = _operational_handoff(root, conn, project, task)
+            if not handoff:
+                return [], {
+                    "handoff_state": state, "local_knowledge": "historical-only" if state != "missing" else "no-local-match",
+                    "fallback": "Inspect workflow resume and capture current evidence; do not reuse historical guidance.",
+                }
+            item = {key: handoff[key] for key in ("id", "kind", "title", "summary", "sources", "updated_at")}
+            item.update(project=project, status="captured" if state == "captured" else "legacy-recorded")
+            return [("knowledge", item)], {"handoff_state": state, "local_knowledge": "matched"}
     if args.backend in {None, "knowledge"}:
         brief = knowledge.brief(cfg, conn, args.query, budget=budget, task=args.workflow,
                                 include_unmatched_handoff=args.intent != "history")

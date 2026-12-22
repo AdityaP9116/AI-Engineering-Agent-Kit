@@ -1,0 +1,57 @@
+{
+  "JSONRPCNotification.json": {
+    "sha": "2ddd61a8ca7b59008f9bb94b53094ae37179e26e",
+    "size": 303,
+    "url": "https://github.com/openai/codex/blob/rust-v0.114.0/codex-rs/app-server-protocol/schema/json/JSONRPCNotification.json"
+  },
+  "JSONRPCRequest.json": {
+    "sha": "e4ea7c206b070b5d2bead96a4a9ee5430dc17567",
+    "size": 1093,
+    "url": "https://github.com/openai/codex/blob/rust-v0.114.0/codex-rs/app-server-protocol/schema/json/JSONRPCRequest.json"
+  },
+  "JSONRPCResponse.json": {
+    "sha": "9f1ec2954852de4787547f1c96ebb532a911a149",
+    "size": 520,
+    "url": "https://github.com/openai/codex/blob/rust-v0.114.0/codex-rs/app-server-protocol/schema/json/JSONRPCResponse.json"
+  },
+  "v2/AgentMessageDeltaNotification.json": {
+    "sha": "09510d95cf52e6421b383b3591a7d9ce311ad189",
+    "size": 406,
+    "url": "https://github.com/openai/codex/blob/rust-v0.114.0/codex-rs/app-server-protocol/schema/json/v2/AgentMessageDeltaNotification.json"
+  },
+  "v2/ItemCompletedNotification.json": {
+    "sha": "8f5fcc3674da8c6290dbbf00ad97bceb1bda9092",
+    "size": 29144,
+    "url": "https://github.com/openai/codex/blob/rust-v0.114.0/codex-rs/app-server-protocol/schema/json/v2/ItemCompletedNotification.json"
+  },
+  "v2/ItemStartedNotification.json": {
+    "sha": "0108ff5d7c6af943d40cef0eba440a288b37c2c5",
+    "size": 29142,
+    "url": "https://github.com/openai/codex/blob/rust-v0.114.0/codex-rs/app-server-protocol/schema/json/v2/ItemStartedNotification.json"
+  },
+  "v2/ThreadTokenUsageUpdatedNotification.json": {
+    "sha": "111de85c62f762647d8e45444f3dc854af19f679",
+    "size": 1600,
+    "url": "https://github.com/openai/codex/blob/rust-v0.114.0/codex-rs/app-server-protocol/schema/json/v2/ThreadTokenUsageUpdatedNotification.json"
+  },
+  "v2/TurnCompletedNotification.json": {
+    "sha": "89a9e580de8ef697318a5fad6a45b8f3ee6e6742",
+    "size": 34148,
+    "url": "https://github.com/openai/codex/blob/rust-v0.114.0/codex-rs/app-server-protocol/schema/json/v2/TurnCompletedNotification.json"
+  },
+  "v2/TurnStartParams.json": {
+    "sha": "404a00209a49ef0488a1f5770a4f07c55de288ee",
+    "size": 14285,
+    "url": "https://github.com/openai/codex/blob/rust-v0.114.0/codex-rs/app-server-protocol/schema/json/v2/TurnStartParams.json"
+  },
+  "v2/TurnStartResponse.json": {
+    "sha": "dbe082c3b01aa5ab1731e60fa2ecc820a7108491",
+    "size": 34076,
+    "url": "https://github.com/openai/codex/blob/rust-v0.114.0/codex-rs/app-server-protocol/schema/json/v2/TurnStartResponse.json"
+  },
+  "v2/TurnStartedNotification.json": {
+    "sha": "07323f2026757e69bf896e7d5a8b198d6ebf8682",
+    "size": 34146,
+    "url": "https://github.com/openai/codex/blob/rust-v0.114.0/codex-rs/app-server-protocol/schema/json/v2/TurnStartedNotification.json"
+  }
+}

@@ -1,0 +1,29 @@
+# Offline calibration cohort (Phase 7A)
+
+This is a calibration of assignment, receipts and independent grading, not an assistant benchmark. No model, actual assistant, provider network, tool plugin, native account, real project checkout, or live usage enters the run. The existing package-owned software evaluator (eval_trial, eval_tasks, eval_oracles, eval_results) and any M6 results/fixtures are unchanged.
+
+The sequential plan has 36 controls and 12 complete case/seed blocks: two ordinary software fixtures (window-index, retry-policy), six fixed order permutations per case, and three protocol labels. Plain sequential represents a plain Codex envelope; common sequential declares Superpowers and OpenSpec; AEK sequential declares the same two common tools plus its orchestration envelope. These labels are **not actual assistants or plugin activations**. Every row deliberately uses the exact same reviewed fixed candidate in its matched block, running the existing trusted Git/Python worker in a fresh temporary starter with identical permissions, same host requirement, mode, time, operation and artifact limits. These controls cannot pick a winner.
+
+Pinned rows include actual Git starter, source/input digests, case/evaluator code hashes and equal budget. Read-only auditing matches a named outer seal and replay-checks exact recorded output against the existing independent oracle; it does not rerun an arm. A trusted seal hash should be retained independently of its write-once scratch ledger. Local repeat attempts on the same directory fail; independent scratch cohorts remain explicitly separate and are never automatically combined or rescored. Raw artifacts are all package-owned synthetic fixture outputs and entries in the detached .aek/state.sqlite3, not project records. The retained worker can read the package code, so **the fixture is not a proof of blind gold isolation** for arbitrary participant execution.
+
+Results keep explicit solved, unsolved and invalid controls; unpaired or incomplete blocks are not wins. Fixture tool commands, Git operations, elapsed duration, known zero fixture rework/recovery and model calls, and unavailable provider tokens/agent tool counts are separate. There is no billing or native efficacy inference. A separately pre-registered concurrency-control lane runs two unrelated fixed fixtures per block and reports observed peak overlapping fixture-worker windows; it never enters the sequential report.
+
+## Commands
+
+Choose **new absolute directories below the host temp directory**, outside all repositories and project state. Saving a plan, report or receipt outside self-contained scratch is optional and remains a separate operator choice.
+
+    aek eval calibration plan --lane sequential > plan.json
+    aek eval calibration run /tmp/new-scratch-cohort --sha256 PLAN_SHA --data - < plan.json
+    aek eval calibration verify /tmp/new-scratch-cohort --sha256 RETURNED_SEAL_SHA
+    aek eval calibration faults /tmp/new-fault-calibration
+
+Repeat plan --lane concurrency-control with a distinct fresh scratch directory to validate the optional fixture overlap.
+
+The run directory contains PLAN.json, REPORT.json, SEAL.json and .aek/state.sqlite3. The outer seal has mode, plan_sha256, report_sha256 and ledger_sha256. The audit also requires exactly one nested trial in every registered evaluation batch, compares the legacy batch ID, counts and pass flag, checks internal preregistered budget/provenance, and recomputes the exact recorded criterion results. An extra nested trial cannot disappear from aggregation even if an outer digest is recomputed. The immutable stored row (calibration-row) links predeclared case/arm/attempt/budget and synthetic provenance to the exact legacy evaluation-batch ID. Fault calibration retains separate raw known-correct and known-bad fixture artifacts and a FAULTS.json, never under a cohort ID. Negative controls exercise incorrect golden output, claimed-success falsification, altered reference/Git/artifact evidence, a deterministic rerun with injected divergence detection, unequal budgets, missing native metrics, mixing non-synthetic provenance, incomplete groups, leaked gold in the declared participant surface and repeated score recording. These are benign test controls, not real compromise examples.
+
+## Future canonical SWE-Bench admission (not executed)
+
+- Independently approve an exact official benchmark version, dataset split, repository/tree pins, and compatible official evaluator/container digests before fetching any dataset or launching a participant. Select ordinary software bug-fix tasks only and exclude offensive/security task material, grader leakage, contamination candidates and unsafe dependencies before enrollment.
+- Freeze the eligible task set, initial snapshots, safe no-egress workspace, allowed read/write/tool scope, exact effort/model/runtime, turn/token/time budgets, planned repetitions, independent grading rules, no paid overages/reset, and counterbalanced order. Hold common treatment config fixed; any parallelism belongs to its own preregistered lane. Record unmet eligibility instead of substituting a different runtime.
+- Keep test gold/reference patches and grader separated from all participant mounts, caches, prompts and tool contexts, including code histories that disclose solutions. Independently replay exact retained patches on clean pinned environments and record invalid/timeout/unsolved separately. Report paired sample size and uncertainty; missing counters stay unavailable, and do not infer billing, general improvement or a winner from synthetic calibration.
+- Require verified matched native execution, genuine provenance, privacy and effective process/tool containment first. A Lite evaluator dry run or this offline corpus does not qualify native SWE-Bench efficacy or a leaderboard score.

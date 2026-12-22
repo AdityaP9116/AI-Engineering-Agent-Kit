@@ -244,10 +244,20 @@ def parser() -> argparse.ArgumentParser:
     from aek import eval_cli
 
     eval_cli.add_parsers(_commands(commands.add_parser("eval")), _data)
-    from aek import memory_cli, orchestration_cli, skills
+    from aek import (
+        memory_cli,
+        monitoring_cli,
+        native_readonly_cli,
+        orchestration_cli,
+        scheduler_cli,
+        skills,
+    )
     from aek.coordination import add_parsers
 
     orchestration_cli.add_parsers(commands, _data)
+    scheduler_cli.add_parsers(commands, _data)
+    native_readonly_cli.add_parsers(commands, _data)
+    monitoring_cli.add_parsers(commands)
     add_parsers(commands)
     skills.add_parsers(commands)
     memory_cli.add_parsers(commands, _data)
@@ -544,6 +554,18 @@ def run(args):
         from aek import coordination
 
         return coordination.run(root, cfg, args, document(root, getattr(args, "data", None)))
+    if name == "monitor":
+        from aek import monitoring_cli
+
+        return monitoring_cli.run(root, cfg, args)
+    if name == "native-readonly":
+        from aek import native_readonly_cli
+
+        return native_readonly_cli.run(root, cfg, args, document(root, getattr(args, "data", None)))
+    if name == "scheduler":
+        from aek import scheduler_cli
+
+        return scheduler_cli.run(root, cfg, args, document(root, getattr(args, "data", None)))
     if name == "orchestration":
         from aek import orchestration_cli
 

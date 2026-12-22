@@ -360,3 +360,78 @@ def test_actual_primary_outcome_requires_reviewed_parent_execution(project, caps
     assert recorded["actual"] == "focused-local-evidence"
     assert recorded["authority"]["kind"] == "reviewed-workflow"
     assert not any(number is not None for number in recorded["reported_usage"].values())
+
+
+@pytest.mark.parametrize("tamper", ["none", "mismatched-pause", "foreign-module"])
+def test_phase01_primary_outcome_accepts_only_exact_current_review_chain(project, capsys, tamper):
+    data = request()
+    data.pop("specialist")
+    call(project, capsys, "orchestration", "recommend", "--record", "wrapped-outcome", data=data)
+    with Store(project).transaction() as conn:
+        workflow.advance(conn, project, "parent", "execute", {"summary": "Read pinned fixture"})
+        workflow.advance(conn, project, "parent", "verify", {"results": {
+            "fixture correctness": {"passed": True, "evidence": "Read committed bytes"},
+        }})
+        if tamper != "foreign-module":
+            workflow.advance(conn, project, "parent", "block", {"reason": "Pause before review"})
+            workflow.advance(conn, project, "parent", "resume", {"resolution": "Preserved verification"})
+        task = workflow.advance(conn, project, "parent", "review", {
+            "reviewer": "Fixture reviewer", "disposition": "accepted", "evidence": "Confirmed bytes",
+        })
+        if tamper != "foreign-module":
+            workflow.advance(conn, project, "parent", "block", {"reason": "Pause at record"})
+            task = workflow.advance(conn, project, "parent", "resume", {"resolution": "Preserved review"})
+        if tamper != "none":
+            if tamper == "mismatched-pause":
+                task["history"][-2]["evidence"]["resume_to"] = "VERIFY"
+            else:
+                next(row for row in reversed(task["history"]) if row["event"] == "verify")["module"] = "other"
+            put(conn, "workflow", "parent", task, replace=True)
+    if tamper != "none":
+        error = "orchestration outcome"
+    else:
+        error = None
+    actual = {"strategy": "focused-local-evidence", "host": "codex", "rationale": "Scope-bound result"}
+    result = call(project, capsys, "orchestration", "outcome", "wrapped-outcome", data=actual, error=error)
+    if tamper == "none":
+        assert result["authority"]["review"]["reviewer"] == "Fixture reviewer"
+
+
+def test_phase01_outcome_cannot_reuse_identical_plan_body_across_modules(project, capsys):
+    flow = "recipe"
+
+    def step(event, evidence):
+        return call(project, capsys, "workflow", "step", flow, event, data=evidence)
+
+    def plan():
+        step("understand", {"scope": "Local fixture"})
+        step("diagnose", {"observation": "Fixture", "hypothesis": "Current section", "experiment": "Read source",
+                          "result": "Known", "evidence": "Pinned file"})
+        step("plan", {"steps": ["Read source"]})
+
+    def review(key):
+        call(project, capsys, "knowledge", "add", key, data={
+            "kind": "knowledge", "title": "Artifact", "summary": "Reviewed input",
+        })
+        step("submit", {"summary": "Fixture proof", "outputs": [f"knowledge:{key}"]})
+        step("verify", {"results": {"correct": {"passed": True, "evidence": "Matched fixture"}}})
+        step("review", {"reviewer": "Fixture", "disposition": "accepted", "evidence": "Matched source"})
+
+    call(project, capsys, "workflow", "start", flow, "--recipe", "project-planning",
+         "--objective", "Review two artifact modules", "--criterion", "correct")
+    plan()
+    call(project, capsys, "orchestration", "recommend", "--record", "first-plan", data={"task_id": flow})
+    review("architecture")
+    call(project, capsys, "handoff", "create", "close-one", data={
+        "task_id": flow, "objective": "Record first module", "next_action": "Plan second module",
+    })
+    step("record", {"handoff": "close-one", "summary": "Current first module"})
+    step("next", {})
+    plan()
+    call(project, capsys, "orchestration", "recommend", "--record", "second-plan", data={"task_id": flow})
+    review("planning")
+    actual = {"strategy": "deterministic", "rationale": "Read-only verification"}
+    call(project, capsys, "orchestration", "outcome", "first-plan", data=actual, error="recorded plan attempt")
+    assert call(project, capsys, "orchestration", "outcome", "second-plan", data=actual)["authority"]["kind"] == (
+        "reviewed-workflow"
+    )

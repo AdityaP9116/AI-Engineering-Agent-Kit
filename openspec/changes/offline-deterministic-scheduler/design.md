@@ -1,0 +1,3 @@
+# Design
+
+Use the existing SQLite records table and transaction boundaries for graph state and a per-workflow-module pointer. A native dispatch latency or provider identity cannot be inferred from fake state. The approval fingerprint binds the reviewed graph and exact plan event, approved OpenSpec evidence when applicable, and observable clean originating source. Deterministic ordering, independently declared expected artifact hashes, explicit fake receipts, monotonic logical clock, and bounded retries make the offline scheduler exactly replayable with synthetic fixtures. ADVANCE state stays authoritative in the normal AEK workflow; scheduler fan-in only removes an additional opt-in submit guard.

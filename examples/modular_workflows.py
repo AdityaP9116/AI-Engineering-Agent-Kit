@@ -72,7 +72,10 @@ def walkthrough(root):
             "observation": label, "hypothesis": "Use the requested fixture",
             "experiment": "Review the current fixture", "result": "Evidence available", "evidence": "git:fixture.py",
         })
-        step(key, "plan", {"steps": ["Follow the selected module contract"]})
+        plan = {"steps": ["Follow the selected module contract"]}
+        if aek("workflow", "context", key)["module"] == "implementation":
+            plan["execution_discipline"] = {"lane": "degraded-offline", "reason": "Offline workflow demo"}
+        step(key, "plan", plan)
 
     def output(key):
         aek("knowledge", "add", key, data={
@@ -82,7 +85,10 @@ def walkthrough(root):
         return f"knowledge:{key}"
 
     def finish(key, marker, ref, *, event="submit"):
-        step(key, event, {"summary": "Fixture reviewed", "outputs": [ref]})
+        submission = {"summary": "Fixture reviewed", "outputs": [ref]}
+        if event == "execute":
+            submission["discipline_evidence"] = "Reviewed pinned baseline and synthetic acceptance fixture"
+        step(key, event, submission)
         step(key, "verify", {"results": {"evidence reviewed": {"passed": True, "evidence": ref}}})
         step(key, "review", {"disposition": "accepted", "reviewer": "fixture", "evidence": ref})
         aek("handoff", "create", marker, data={

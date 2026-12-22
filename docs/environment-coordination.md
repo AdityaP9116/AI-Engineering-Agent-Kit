@@ -78,7 +78,7 @@ For cleanup, close any process using the worktree before approving the current p
 
 AEK generates the same canonical environment skill for Codex and Claude Code. Claude Code's project instructions import shared `AGENTS.md` via `CLAUDE.md`. Its skill and Serena configuration adapters are tested offline. Host discovery, app server tool calls and model-driven activation are measured separately. See the [four-host validation audit](audits/environment-coordination-validation.md).
 
-Superpowers is an optional companion for brainstorming, planning, debugging and review inside the approved AEK lifecycle. In Codex, find it through the app's Plugins panel or the CLI's `/plugins`. Claude Code exposes `/plugin install superpowers@claude-plugins-official` or the upstream marketplace. Review host installation and hook permissions before activation. Keep one engineering plan and one review record for the task. [Official Superpowers installation](https://github.com/obra/superpowers#installation)
+Superpowers is the default software execution discipline inside the approved AEK lifecycle. Verify native discovery for the exact provider and checkout environment, or explicitly use the bundled degraded-offline lane. AEK does not install or activate plugins. Keep one approved engineering plan and one review record for the task. [Software workflow](skill-management.md#superpowers-and-the-software-workflow)
 
 Worktrunk offers native Git worktree conveniences, branch commands, and optional hooks and agent launch. Upstream documents Homebrew for Linux/macOS, Cargo, and Winget on Windows, where `git-wt` avoids the Windows Terminal alias. Its shell integration and command hooks deserve separate review. Its merge workflow can commit and clean up, including deleting the branch. AEK keeps its narrower Git operations independent and leaves Worktrunk optional. The repository lists MIT and Apache-2.0 licenses. [Official Worktrunk repository](https://github.com/max-sixty/worktrunk)
 
@@ -107,3 +107,62 @@ Use project-relative files or stdin. In `packet-input.json`, set `receipt` to th
 Add that exact `packet` object to the normal assignment result. Add `packet_digest` to assignment verification. To reconcile it at the parent review gate, add `review_assignment` and `packet_digest` to the normal disposition after the parent reaches REVIEW. The verified assignment and packet must match the current plan attempt, checkout and base. Keep the packet files local and private.
 
 This lane bounds the supplied context. The operator attests reviewer independence, delivery and execution. Filesystem isolation, native session correlation and provider usage are outside its evidence. Linked orchestration and cross-checkout report transfer use their existing interfaces.
+
+### Require several reviewers before closing a parent task
+
+A task can opt in to a multi-reviewer close-out gate by listing
+`required_review_assignments` in its workflow plan. Use distinct local,
+read-only specialist assignments for that task and use the normal approval,
+packet, return, and verification steps for each one. Select an execution mode
+that supports the intended concurrency. Balanced permits one active specialist;
+Deep Research permits two. The gate does not change those limits.
+
+An accepted workflow review for an opted-in task must supply exactly the
+reviewer assignments in the current plan, mapped to their verified digests:
+
+```json
+{
+  "disposition": "accepted",
+  "reviewer": "Sandbox lead",
+  "evidence": "Reviewed both returned packets against the pinned acceptance checks.",
+  "review_packets": {
+    "identity-specialist": "<verified packet digest for identity-specialist>",
+    "checksum-specialist": "<verified packet digest for checksum-specialist>"
+  }
+}
+```
+
+Assignments can finish in either order. Missing, unverified, cancelled,
+mismatched, and stale-plan returns cannot satisfy the gate. The record step
+rechecks the accepted binding against the pinned Git revision before closing.
+After a replan, verify fresh results for the current attempt. Existing tasks
+that do not opt in continue to support the original single-reviewer flow.
+
+This gate checks local assignment, review packet, and repository evidence.
+It does not launch agents, authenticate a native session, or authorize Git
+integration. Delivery and execution can remain operator-attested.
+
+
+### Retry one failed or cancelled reviewer
+
+If a required reviewer fails acceptance or is cancelled after its local packet
+was supplied, keep the current parent plan and retry only that assignment. A
+verified sibling stays verified. Preview and explicitly approve the retry with
+a JSON reason (for example, `{"reason": "Recover the failed fixture review"}`):
+
+```sh
+aek delegate retry-review ASSIGNMENT --data reason.json
+aek delegate retry-review ASSIGNMENT --data reason.json --approve DIGEST
+aek context retrieve "review question" --intent source --backend native --path path/to/file \
+  --workflow TASK --receipt NEW-RECEIPT --review-evidence --review-retry ASSIGNMENT
+```
+
+Run the normal reviewer packet preview, approval, manual delivery, confirm,
+return and verify steps again. Use the new packet digest alongside the
+unchanged verified sibling digests. A new CLI invocation can resume the
+retry from the saved local state. An old result, duplicate approval or
+another verified sibling cannot take the retry slot. Do not use `revise` for a
+required review with a supplied packet; it would reuse the old attempt.
+If the approved plan, base or pinned inputs changed, the old reviewer
+receipts do not satisfy the gate. Replan and name fresh reviewer assignments
+if necessary. A retry does not launch a worker or contact any service.

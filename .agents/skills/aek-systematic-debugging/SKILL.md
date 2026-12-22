@@ -15,7 +15,7 @@ Actual symptom, expected result, environment and smallest available reproduction
 
 ## Procedure
 
-Use Superpowers systematic-debugging if installed. Trace the first failing boundary, write one falsifiable hypothesis and run the smallest discriminating test. Record the observation and result in aek workflow step diagnose.
+For a software change, follow the engineering workflow's execution discipline. Use native Superpowers systematic-debugging in the authorized, currently discoverable host; otherwise record degraded-offline and use the following bundled procedure. Trace the first failing boundary, write one falsifiable hypothesis and run the smallest discriminating test. Record the observation and result in aek workflow step diagnose. Read-only diagnosis does not require a plugin.
 
 ## Output
 

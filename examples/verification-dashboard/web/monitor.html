@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'; connect-src 'none'">
+    <title>AEK orchestration evidence</title>
+    <link rel="stylesheet" href="/assets/style.css">
+    <script type="module" src="/assets/monitor.mjs"></script>
+  </head>
+  <body>
+    <main class="shell monitor">
+      <header class="page-intro">
+        <p class="monitor-kicker">AI Engineering Agent Kit</p>
+        <h1>Orchestration evidence</h1>
+        <p>Review a local, read-only report. Synthetic results and imported attestations are not proof of a live provider run.</p>
+      </header>
+      <section class="panel monitor-load" aria-labelledby="local-report-title">
+        <h2 id="local-report-title">Open a local report</h2>
+        <p>Generate it with <code>aek monitor report --graph GRAPH &gt; report.json</code>.</p>
+        <label for="report-file">Monitoring report JSON</label>
+        <input id="report-file" type="file" accept="application/json,.json">
+        <p id="report-feedback" role="status">No report loaded.</p>
+      </section>
+      <div id="report-content" aria-live="polite"></div>
+    </main>
+  </body>
+</html>

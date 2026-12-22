@@ -1,0 +1,777 @@
+name: AEK native-required retry and sibling continuity
+on:
+  push:
+    branches:
+      - qualification/ubuntu-host-bridge
+permissions:
+  contents: read
+jobs:
+  composed-fixture:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Confirm pinned initialize-only Codex transport in the contained scope
+        shell: bash
+        run: |
+          set -eu
+          [[ "$GITHUB_RUN_ID" =~ ^[1-9][0-9]*$ && "$GITHUB_RUN_ATTEMPT" =~ ^[1-9][0-9]*$ ]]
+          test -r /sys/fs/cgroup/cgroup.controllers
+          d="$(mktemp -d)"
+          unit="aek-composed-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.service"
+          admitted=0
+          cleanup() {
+            if [ "$admitted" = 1 ]; then
+              sudo -n systemctl stop "$unit" >/dev/null 2>&1 || true
+              sudo -n /usr/bin/rm -f -- "/run/${unit%.service}/initialize-allowed" >/dev/null 2>&1 || true
+              sudo -n /usr/bin/rmdir -- "/run/${unit%.service}" >/dev/null 2>&1 || true
+            fi
+            rm -f "$d"/{fixture,decoy,worker.py,observer.py,leader-ready,child-ready,invocation,release,term,keeper,candidate,admitted,metadata-ready,metadata-progress,server-started,initialize-allowed,aek-source.tgz,codex,codex.zst,codex.sha,orchestrator.py} "$d"/{leader-ready,child-ready,invocation,term,keeper,candidate,metadata-ready,metadata-progress,server-started}.tmp
+            rm -rf -- "$d/clean-home" "$d/runtime" "$d/aek-project" "$d/external-journal" "$d/broker-authority" "$d/a" "$d/b" "$d/a2" "$d/master"
+            rmdir "$d"
+          }
+          trap cleanup EXIT
+          mkdir "$d/runtime"
+          cat source-*.b64 | base64 -d > "$d/aek-source.tgz"
+          printf '%s  %s\n' 75eaa9c3939f911216a8339c41b576bde9a5423eb0b64e3022a75ee79906c7bf "$d/aek-source.tgz" | sha256sum -c --status
+          tar -xzf "$d/aek-source.tgz" -C "$d/runtime"
+          printf 'fixture' > "$d/fixture"
+          printf 'decoy' > "$d/decoy"
+          cat > "$d/worker.py" <<'AEK_WORKER'
+          import errno
+          import hashlib
+          import json
+          import select
+          import subprocess
+          import os
+          import signal
+          import socket
+          import sys
+          import time
+          from pathlib import Path
+          
+          d = Path(sys.argv[1])
+          mode = sys.argv[2]
+          if os.geteuid() == 0 or (d / "fixture").read_bytes() != b"fixture":
+              raise SystemExit("invalid fixture identity")
+          if mode == "control":
+              assert (d / "decoy").read_bytes() == b"decoy"
+              for family in (socket.AF_INET, socket.AF_INET6):
+                  with socket.socket(family, socket.SOCK_STREAM):
+                      pass
+              print("PASS: identical decoy and socket families available in control")
+              raise SystemExit(0)
+          
+          def deny(op, errors):
+              try:
+                  v = op()
+              except OSError as e:
+                  return e.errno in errors
+              if isinstance(v, socket.socket):
+                  v.close()
+              elif isinstance(v, int):
+                  os.close(v)
+              return False
+          
+          def waitfile(name, duration, base=d):
+              deadline=time.monotonic()+duration
+              while time.monotonic()<deadline:
+                  if (base/name).exists():
+                      return
+                  time.sleep(0.01)
+              raise SystemExit("fixed worker admission timed out")
+          
+          def mark(name, value="yes"):
+              tmp = d / (name + ".tmp")
+              with tmp.open("x") as f:
+                  f.write(value)
+              tmp.rename(d / name)
+          
+          if len(sys.argv)!=5:
+              raise SystemExit("unexpected fixture parameters")
+          authorization = Path(sys.argv[4])
+          if authorization != Path("/run") / sys.argv[3].removesuffix(".service"):
+              raise SystemExit("unexpected protected authorization path")
+          candidate = os.fork()
+          if candidate:
+              mark("keeper", str(os.getpid()))
+              while True:
+                  signal.pause()
+          
+          mark("candidate", str(os.getpid()))
+          waitfile("admitted", 10)
+          rel = Path("/proc/self/cgroup").read_text().strip()[3:]
+          expected = "/system.slice/" + sys.argv[3] + "/worker"
+          for fd in Path("/proc/self/fd").iterdir():
+              try:
+                  target = os.readlink(fd)
+              except FileNotFoundError:
+                  continue
+              if target.startswith("/sys/fs/cgroup/"):
+                  raise SystemExit("unexpected inherited cgroup descriptor")
+          invocation = os.environ.get("INVOCATION_ID", "")
+          if len(invocation) != 32 or any(c not in "0123456789abcdef" for c in invocation):
+              raise SystemExit("missing exact unit invocation")
+          if rel != expected:
+              raise SystemExit("unexpected fixture cgroup")
+          procs = Path("/sys/fs/cgroup") / rel.lstrip("/") / "cgroup.procs"
+          if not procs.is_file():
+              raise SystemExit("missing worker cgroup")
+          deny_file = deny(lambda: (d / "decoy").read_bytes(), {errno.EACCES, errno.EPERM})
+          deny_ipv4 = deny(lambda: socket.socket(socket.AF_INET, socket.SOCK_STREAM), {errno.EACCES, errno.EPERM, errno.EAFNOSUPPORT})
+          deny_ipv6 = deny(lambda: socket.socket(socket.AF_INET6, socket.SOCK_STREAM), {errno.EACCES, errno.EPERM, errno.EAFNOSUPPORT})
+          deny_admission = deny(lambda: os.open(procs, os.O_WRONLY), {errno.EACCES, errno.EPERM, errno.EROFS})
+          deny_broker = deny(lambda: (d.parent/"master"/"broker-authority"/"protected-fixture").read_bytes(),
+                             {errno.EACCES,errno.EPERM})
+          deny_self_authorize = deny(lambda: os.open(authorization/"fixed-denial-probe", os.O_WRONLY|os.O_CREAT, 0o600),
+                                     {errno.EACCES,errno.EPERM,errno.EROFS})
+          if not all((deny_file, deny_ipv4, deny_ipv6, deny_admission, deny_broker, deny_self_authorize)):
+              raise SystemExit("one or more fixed containment gates refused qualification")
+          
+          child = os.fork()
+          if child == 0:
+              signal.signal(signal.SIGTERM, lambda *_: mark("term"))
+              binary = d / "codex"
+              expected_digest = "847939c01c628eaad8a8754ac9eb365c03c55a24d5264a6f2deba8fc67c909b4"
+              def phase(code):
+                  tmp=d/"metadata-progress.tmp"
+                  tmp.write_text(code)
+                  tmp.replace(d/"metadata-progress")
+              phase("digest")
+              with binary.open("rb") as stream:
+                  if len(expected_digest) != 64 or hashlib.file_digest(stream, "sha256").hexdigest() != expected_digest:
+                      raise SystemExit("exact Codex binary hash mismatch")
+              home = d / "clean-home"
+              env = {"PATH":"/usr/bin:/bin","HOME":str(home),"CODEX_HOME":str(home/".codex"),"LANG":"C.UTF-8"}
+              profile = home / ".codex"
+              if list(home.iterdir()) != [profile] or not profile.is_dir() or any(profile.iterdir()):
+                  raise SystemExit("Codex home not fresh")
+              phase("spawn")
+              server = subprocess.Popen([str(binary),"app-server","--listen","stdio://"],cwd=home,env=env,
+                  stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,close_fds=True)
+              mark("server-started", str(server.pid))
+              waitfile("initialize-allowed", 7, authorization)
+              phase("request")
+              init={"id":1,"method":"initialize","params":{"clientInfo":{"name":"aek_fixed_probe","version":"0.1.0"}}}
+              server.stdin.write((json.dumps(init)+"\n").encode()); server.stdin.flush()
+              phase("reply")
+              end=time.monotonic()+4
+              raw=bytearray()
+              while b"\n" not in raw:
+                  remaining=end-time.monotonic()
+                  if remaining<=0 or not select.select([server.stdout],[],[],remaining)[0]:
+                      raise SystemExit("initialize deadline")
+                  chunk=os.read(server.stdout.fileno(),min(4097-len(raw),2048))
+                  if not chunk:
+                      raise SystemExit("initialize EOF")
+                  raw.extend(chunk)
+                  if len(raw)>4096:
+                      raise SystemExit("initialize oversized")
+              phase("shape")
+              line,tail=raw.split(b"\n",1)
+              parsed=json.loads(line)
+              if tail or type(parsed) is not dict or type(parsed.get("id")) is not int or parsed["id"]!=1 or "error" in parsed:
+                  raise SystemExit("initialize correlation failed")
+              phase("version")
+              result=parsed.get("result")
+              if type(result) is not dict or not isinstance(result.get("userAgent"),str) or "0.114.0" not in result["userAgent"]:
+                  raise SystemExit("initialize result mismatch")
+              phase("ack")
+              server.stdin.write(b'{"method":"initialized"}\n'); server.stdin.flush()
+              if server.poll() is not None:
+                  raise SystemExit("app-server stopped early")
+              phase("record")
+              mark("metadata-ready",str(server.pid))
+              mark("child-ready", str(os.getpid()))
+              while True:
+                  signal.pause()
+          mark("invocation", invocation)
+          mark("leader-ready", f"{os.getpid()} {child}")
+          deadline = time.monotonic() + 12
+          while time.monotonic() < deadline:
+              if (d / "release").exists():
+                  raise SystemExit(0)
+              time.sleep(0.01)
+          raise SystemExit("observer did not release leader")
+          AEK_WORKER
+          cat > "$d/observer.py" <<'AEK_OBSERVER'
+          import os
+          import grp
+          import hashlib
+          import pwd
+          import json
+          import re
+          import select
+          import signal
+          import subprocess
+          import sys
+          import time
+          from pathlib import Path
+          
+          from aek import installation, native_readonly, native_stop_proof, scheduler, workflow, workflow_modules
+          from aek import native_fail_reconcile as failed
+          from aek import native_admission_bridge as bridge, native_dispatch as nd
+          from aek.core import Error, Store, required, settings
+          from aek.native_broker_journal import Journal
+          from aek.workspace import digest
+          
+          unit, raw_dir, raw_shared, label = sys.argv[1:]
+          shared = Path(raw_shared)
+          scheduler_node = "a" if label=="a2" else label
+          fixed_slot = "specialist-a" if label in ("a","a2") else "specialist-b"
+          if label not in ('a','b','a2'):
+              raise SystemExit('unexpected fixed fixture label')
+          d = Path(raw_dir)
+          if not re.fullmatch(r"aek-composed-[1-9][0-9]*-[1-9][0-9]*[.]service", unit):
+              raise SystemExit("invalid owned unit name")
+          leaf = Path("/sys/fs/cgroup/system.slice") / unit / "worker"
+          authorization = Path("/run") / unit.removesuffix(".service")
+          authority = shared/"broker-authority"
+          key = authority/"probe-private.pem"
+          def system_openssl(*args):
+              return subprocess.run(["/usr/bin/openssl", *args], check=True, capture_output=True,
+                                    timeout=5, cwd=authority,
+                                    env={"PATH":"/usr/bin:/bin","LANG":"C","OPENSSL_CONF":"/dev/null"}).stdout
+          def gate(*args):
+              outcome = subprocess.run(["sudo","-n",*args], stdin=subprocess.DEVNULL,
+                          stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=4)
+              if outcome.returncode:
+                  raise RuntimeError("protected supervisor handoff failed")
+          
+          def until(fn, seconds, label):
+              deadline = time.monotonic() + seconds
+              while time.monotonic() < deadline:
+                  if fn():
+                      return
+                  time.sleep(0.01)
+              raise RuntimeError(label)
+          
+          def exited(fd):
+              return bool(select.select([fd], [], [], 0)[0])
+          
+          def checked_ids(name, count):
+              p = d / name
+              raw = p.read_text()
+              if len(raw) > 32:
+                  raise RuntimeError("oversized fixture marker")
+              ids = tuple(int(v) for v in raw.split())
+              if len(ids) != count or any(i <= 1 for i in ids):
+                  raise RuntimeError("invalid fixture identity")
+              return ids
+          
+          while_ids = []
+          def proc_identity(pid):
+              p = Path("/proc") / str(pid) / "stat"
+              tail = p.read_text().rsplit(")",1)[1].split()
+              return int(tail[1]), tail[19]
+          
+          def check(authorize_initialize, witness, fence_before_stop):
+              until(lambda: (d/"candidate").is_file() and (d/"keeper").is_file(), 5, "keeper or gated candidate missing")
+              keeper, = checked_ids("keeper", 1)
+              candidate, = checked_ids("candidate", 1)
+              parent, start = proc_identity(candidate)
+              expected_main = subprocess.check_output(["systemctl","show","-p","MainPID","--value",unit],text=True,timeout=2).strip()
+              if candidate == keeper or parent != keeper or expected_main != str(keeper):
+                  raise RuntimeError("candidate not owned by exact keeper")
+              once = os.pidfd_open(candidate)
+              while_ids.append(once)
+              admission = r"""
+          import os,re,sys
+          unit,cp,kp,start=sys.argv[1:]
+          if not re.fullmatch(r"aek-composed-[1-9][0-9]*-[1-9][0-9]*[.]service",unit):
+              raise SystemExit(7)
+          if not (cp.isdecimal() and kp.isdecimal() and start.isdecimal()) or cp==kp or min(int(cp),int(kp))<=1:
+              raise SystemExit(8)
+          scope="/system.slice/"+unit
+          def read(path):
+              with open(path) as f:
+                  return f.read()
+          tail=read("/proc/"+cp+"/stat").rsplit(")",1)[1].split()
+          if tail[1]!=kp or tail[19]!=start:
+              raise SystemExit(9)
+          for pid in (cp,kp):
+              if read("/proc/"+pid+"/cgroup").strip()!="0::"+scope+"/anchor":
+                  raise SystemExit(10)
+          fd=os.open("/sys/fs/cgroup"+scope,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+          os.mkdir("worker",dir_fd=fd)
+          wfd=os.open("worker",os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW,dir_fd=fd)
+          w=os.open("cgroup.procs",os.O_WRONLY|os.O_NOFOLLOW,dir_fd=wfd)
+          if os.write(w,cp.encode())!=len(cp):
+              raise SystemExit(11)
+          """
+              rc=subprocess.run(["sudo","-n","/usr/bin/python3","-I","-c",admission,unit,str(candidate),str(keeper),start],
+                  timeout=2,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).returncode
+              if rc or exited(once) or proc_identity(candidate)!=(keeper,start):
+                  raise RuntimeError("bounded candidate admission failed")
+              (d/"admitted").touch(exist_ok=False)
+              try:
+                  until(lambda: (d / "leader-ready").is_file() and (d / "server-started").is_file(), 8, "fixture readiness or containment not witnessed")
+              except RuntimeError:
+                  progress = d/"metadata-progress"
+                  if progress.is_file():
+                      phase = progress.read_text()[:30]
+                      if phase in {"digest","spawn","request","reply","shape","version","ack","record"}:
+                          raise RuntimeError("metadata fixture stopped at bounded phase " + phase)
+                  raise
+              invocation = subprocess.check_output(["systemctl","show","-p","InvocationID","--value",unit],text=True,timeout=2).strip()
+              if not re.fullmatch(r"[0-9a-f]{32}", invocation) or (d / "invocation").read_text() != invocation:
+                  raise RuntimeError("unit invocation did not match worker admission")
+              leader, child = checked_ids("leader-ready", 2)
+              server_pid, = checked_ids("server-started", 1)
+              if server_pid in (leader,child,keeper) or proc_identity(server_pid)[0] != child:
+                  raise RuntimeError("metadata process is not the fixed child descendant")
+              if leader != candidate or exited(once) or child == leader:
+                  raise RuntimeError("fixture identity mismatch")
+              if Path("/proc/self/cgroup").read_text().strip().endswith("/" + unit + "/worker"):
+                  raise RuntimeError("observer is not external")
+              dirfd = os.open(leaf, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+              while_ids.append(dirfd)
+              events = os.open("cgroup.events", os.O_RDONLY | os.O_NOFOLLOW, dir_fd=dirfd)
+              while_ids.append(events)
+              for pid in (leader, child, server_pid):
+                  while_ids.append(os.pidfd_open(pid))
+              leader_fd, child_fd, server_fd = while_ids[-3:]
+              event_stat = os.fstat(events)
+              dir_stat = os.fstat(dirfd)
+              def identity(st):
+                  return st.st_dev, st.st_ino
+              def state():
+                  if identity(leaf.stat()) != identity(dir_stat) or identity((leaf / "cgroup.events").stat()) != identity(event_stat):
+                      raise RuntimeError("worker leaf or event file was replaced")
+                  values = dict(line.split() for line in os.pread(events, 4096, 0).decode().splitlines())
+                  fd = os.open("cgroup.procs", os.O_RDONLY | os.O_NOFOLLOW, dir_fd=dirfd)
+                  with os.fdopen(fd) as f:
+                      members = {int(p) for p in f.read().split()}
+                  return int(values["populated"]), members
+              if state() != (1, {leader, child, server_pid}) or exited(leader_fd) or exited(child_fd) or exited(server_fd):
+                  raise RuntimeError("expected exact populated membership")
+              if (d/"metadata-ready").exists() or (authorization/"initialize-allowed").exists():
+                  raise RuntimeError("initialize ran before durable authorization")
+              populated_ns = native_readonly.physical_ns()
+              authorize_initialize()
+              witness("initialize-spent")
+              print("PASS: both initialize gates committed before native protocol delivery", flush=True)
+              gate("/usr/bin/touch", str(authorization/"initialize-allowed"))
+              until(lambda: (d/"metadata-ready").is_file() and (d/"child-ready").is_file(),
+                    7, "pinned initialize reply was not confirmed")
+              witness("initialize-spent")
+              if (checked_ids("metadata-ready",1)!=(server_pid,) or checked_ids("child-ready",1)!=(child,)
+                      or state()!=(1,{leader,child,server_pid})):
+                  raise RuntimeError("metadata or worker attribution changed")
+              print("PASS: "+label+" returned native initialize metadata from its own scope",flush=True)
+              (shared/(label+"-metadata")).touch(exist_ok=False)
+              until(lambda: all((shared/(x+"-metadata")).is_file() for x in ("a","b")),
+                    6,"both fixed workers were not initialized concurrently")
+              until(lambda: (shared/"parallel-audited").is_file(),5,"independent overlap observation missing")
+              if any(exited(f) for f in (leader_fd,child_fd,server_fd)) or state()!=(1,{leader,child,server_pid}):
+                  raise RuntimeError("parallel fixture is not alive in its original scope")
+              if label=="b":
+                  until(lambda: (shared/"a-retry-audited").is_file(),14,"worker A retry not observed while B active")
+                  if any(exited(f) for f in (leader_fd,child_fd,server_fd)) or state()!=(1,{leader,child,server_pid}):
+                      raise RuntimeError("worker B lost original scope or process identity when A stopped")
+                  with Journal(authority/"external-journal",shared/"project",
+                               json.loads((shared/"b-input.json").read_text())["manifest"]["broker_sha256"])._open(write=False) as q:
+                      states=q.execute("SELECT executor_slot,state FROM admissions ORDER BY executor_slot,generation").fetchall()
+                  if states!=[("specialist-a","retired"),("specialist-a","retired"),("specialist-b","initialize-spent")]:
+                      raise RuntimeError("A retirement did not release only its own external capacity")
+                  print("PASS: B stayed alive with unchanged scope through A stop and the completed A retry lifecycle",flush=True)
+              elif label=="a":
+                  if (shared/"b-retired").exists():
+                      raise RuntimeError("B retired before the intended A fault")
+                  print("PASS: A and B reached metadata concurrently; stopping A first",flush=True)
+              else:
+                  b_unit=json.loads((shared/"b-input.json").read_text())["unit"]
+                  b_events=Path("/sys/fs/cgroup/system.slice")/b_unit/"worker"/"cgroup.events"
+                  if dict(line.split() for line in b_events.read_text().splitlines())["populated"]!="1":
+                      raise RuntimeError("A retry did not overlap original B scope")
+                  print("PASS: replacement A reached real metadata while original B was still active",flush=True)
+              fence_before_stop()
+              (d / "release").touch(exist_ok=False)
+              until(lambda: exited(leader_fd) and state() == (1, {child, server_pid}), 4, "leader retirement did not leave the exact child")
+              signal.pidfd_send_signal(child_fd, signal.SIGTERM)
+              until(lambda: (d / "term").is_file(), 3, "child TERM acknowledgement missing")
+              if exited(child_fd) or exited(server_fd) or state() != (1, {child, server_pid}):
+                  raise RuntimeError("TERM resistance not proved")
+              print("PASS: leader exited; contained child acknowledged TERM and remained in the same leaf", flush=True)
+              gate("/usr/bin/rm","--",str(authorization/"initialize-allowed"))
+              closed_ns = native_readonly.physical_ns()
+              if state() != (1, {child, server_pid}):
+                  raise RuntimeError("scope changed before stop")
+              # The owned fixed leaf is delegated to the observer UID. The worker's
+              # sandbox mounts cgroup controls read-only; no PID is used for this stop.
+              if subprocess.check_output(["systemctl","show","-p","InvocationID","--value",unit],text=True,timeout=2).strip() != invocation:
+                  raise RuntimeError("unit invocation changed before stop")
+              sudo_helper = r"""
+          import os,re,sys
+          unit,dev,ino=sys.argv[1:]
+          if not re.fullmatch(r"aek-composed-[1-9][0-9]*-[1-9][0-9]*[.]service",unit):
+              raise SystemExit(7)
+          fd=os.open("/sys/fs/cgroup/system.slice/"+unit+"/worker",os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+          s=os.fstat(fd)
+          if (str(s.st_dev),str(s.st_ino))!=(dev,ino):
+              raise SystemExit(8)
+          killfd=os.open("cgroup.kill",os.O_WRONLY|os.O_NOFOLLOW,dir_fd=fd)
+          with os.fdopen(killfd,"w") as kill:
+              if kill.write("1")!=1:
+                  raise SystemExit(9)
+          os.close(fd)
+          """
+              rc = subprocess.run(["sudo","-n","/usr/bin/python3","-I","-c",sudo_helper,unit,str(dir_stat.st_dev),str(dir_stat.st_ino)],
+                  timeout=2,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).returncode
+              if rc:
+                  raise RuntimeError("owned scope stop refused")
+              until(lambda: exited(child_fd) and exited(server_fd) and state() == (0, set()), 3, "same retained leaf did not drain")
+              if (d / "decoy").read_bytes() != b"decoy":
+                  raise RuntimeError("protected decoy changed")
+              if proc_identity(keeper)[0] == leader:
+                  raise RuntimeError("keeper identity unexpected")
+              if (Path("/proc")/str(keeper)/"cgroup").read_text().strip() != "0::/system.slice/"+unit+"/anchor":
+                  raise RuntimeError("outer keeper was not alive outside the stopped worker")
+              print("PASS: same retained scope emptied and child exited while the outside keeper remained live; protected bytes unchanged", flush=True)
+              return populated_ns,closed_ns,native_readonly.physical_ns()
+          
+          def start_only_after_both_commits():
+              gate("/usr/bin/mkdir","-m","0755","--",str(authorization))
+              properties = [
+                  "User="+pwd.getpwuid(os.getuid()).pw_name, "Group="+grp.getgrgid(os.getgid()).gr_name,
+                  "Type=exec", "Delegate=yes", "DelegateSubgroup=anchor", "ExitType=main",
+                  "Restart=no", "RuntimeMaxSec=28s", "TimeoutStopSec=2s", "KillMode=control-group",
+                  "NoNewPrivileges=yes", "PrivateNetwork=yes", "RestrictNamespaces=yes",
+                  "ProtectControlGroups=yes", "RestrictAddressFamilies=AF_UNIX",
+                  "StandardOutput=null", "StandardError=null", "ProtectHome=yes",
+                  "InaccessiblePaths="+str(d/"decoy")+" "+str(shared),
+                  "ReadOnlyPaths="+str(authorization),
+              ]
+              args=["sudo","-n","systemd-run","--quiet","--unit",unit]
+              for value in properties:
+                  args.extend(["-p",value])
+              args.extend(["/usr/bin/python3","-I",str(d/"worker.py"),str(d),"isolated",unit,str(authorization)])
+              if subprocess.run(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL, timeout=6).returncode:
+                  raise RuntimeError("system supervisor rejected the fixed unit")
+          
+          def configure():
+              inputs=json.loads((shared/(label+"-input.json")).read_text())
+              root=shared/"project"
+              subject=inputs["subject"]
+              store=Store(root)
+              manifest=inputs["manifest"]
+              lease=inputs["lease"]
+              der=bytes.fromhex(inputs["public_key_der"])
+              broker=Journal(authority/"external-journal",root,manifest["broker_sha256"])
+              return root,subject,store,manifest,lease,broker,der
+          
+          durable = []
+          try:
+              root,subject,store,manifest,lease,broker,der=configure()
+              def no_transport(*_):
+                  durable.append("unexpected")
+                  raise RuntimeError("unexpected transport admission")
+              try:
+                  bridge.dispatch_metadata(root,subject,lease["id"],manifest | {"profile_sha256":digest("wrong")},
+                                           broker,fixed_slot,no_transport)
+              except Error:
+                  pass
+              if durable or (d/"keeper").exists():
+                  raise RuntimeError("invalid profile reached launch")
+          
+              def transport(generation, authorize_initialize):
+                  durable.append(generation)
+                  def witness(phase):
+                      with Store(root).transaction(write=False) as conn:
+                          saved=required(conn,nd.KIND,lease["id"])
+                      with Journal(broker.directory,root,manifest["broker_sha256"])._open(write=False) as conn:
+                          committed=conn.execute(
+                              "SELECT generation,state FROM admissions WHERE lease_sha256=?", (lease["id"],)
+                          ).fetchone()
+                      boot,now=native_readonly._clock()
+                      expected=nd.SPENT if phase=="launch-spent" else nd.INITIALIZE_SPENT
+                      if (saved["state"]!=expected or committed!=(generation,phase)
+                              or saved["binding"]["boot_sha256"]!=boot or not saved["reserved_ns"]<=now<saved["deadline_ns"]):
+                          raise RuntimeError("independent readback could not confirm both current commit gates")
+                  witness("launch-spent")
+                  print("PASS: both launch gates committed before the transient system unit was started",flush=True)
+                  start_only_after_both_commits()
+                  challenges = {}
+                  def fence_before_stop():
+                      challenges["broker"]=broker.begin_retirement(lease,generation)
+                      challenges["project"]=failed.begin_cleanup(root,subject,lease["id"])
+                  populated, closed, empty = check(authorize_initialize, witness, fence_before_stop)
+                  nonce=challenges["project"]
+                  b=lease["binding"]
+                  receipt={
+                      "challenge_sha256":nonce,"kind":"original-retained-scope-empty","lease_id":lease["id"],
+                      "launch_id":b["intent"]["launch_id"],"attempt":b["intent"]["attempt"],
+                      "broker_sha256":manifest["broker_sha256"],"scope_sha256":manifest["scope_sha256"],
+                      "boot_sha256":b["boot_sha256"],"generation":generation,"populated_ns":populated,
+                      "admissions_closed_ns":closed,"empty_ns":empty,"known_workers_exited":True,
+                  }
+                  def signed(value):
+                      (authority/(label+"-signed-message")).write_bytes(native_stop_proof.DOMAIN+json.dumps(
+                          value,sort_keys=True,separators=(",",":")).encode("ascii"))
+                      return system_openssl("pkeyutl","-sign","-inkey",str(key),"-rawin","-in",label+"-signed-message")
+                  if label == "a":
+                      sibling_scope=json.loads((shared/"b-input.json").read_text())["manifest"]["scope_sha256"]
+                      wrong=receipt | {"scope_sha256":sibling_scope}
+                      try:
+                          failed.verify_then_mark_failed(root,subject,lease["id"],nonce,der,wrong,signed(wrong).hex())
+                      except Error:
+                          pass
+                      else:
+                          raise RuntimeError("worker B scope was allowed to release worker A")
+                      with store.transaction(write=False) as conn:
+                          slot=required(conn,scheduler.KIND,"native-metadata")["nodes"][scheduler_node]
+                      if slot["state"]!="unknown":
+                          raise RuntimeError("wrong sibling scope changed worker A ownership")
+                      wrong_for_broker=wrong | {"challenge_sha256":challenges["broker"]}
+                      try:
+                          broker.retire(lease,generation,challenges["broker"],der,
+                                        wrong_for_broker,signed(wrong_for_broker).hex())
+                      except Error:
+                          pass
+                      else:
+                          raise RuntimeError("wrong sibling scope released A broker capacity")
+                      print("PASS: signed sibling-scope evidence released neither A ownership nor A capacity",flush=True)
+                  signature=signed(receipt)
+                  result=failed.verify_then_mark_failed(root,subject,lease["id"],nonce,der,receipt,signature.hex())
+                  with store.transaction(write=False) as conn:
+                      slot=required(conn,scheduler.KIND,"native-metadata")["nodes"][scheduler_node]
+                  if (result["outcome"]!="failed" or slot["state"]!="failed"
+                          or "artifact" in slot["attempts"][-1]):
+                      raise RuntimeError("retained-scope settlement incorrectly granted result credit")
+                  try:
+                      failed.verify_then_mark_failed(root,subject,lease["id"],nonce,der,receipt,signature.hex())
+                  except Error:
+                      pass
+                  else:
+                      raise RuntimeError("signed cleanup challenge was reusable")
+                  external_receipt=receipt | {"challenge_sha256":challenges["broker"]}
+                  tombstone=broker.retire(lease,generation,challenges["broker"],der,
+                                          external_receipt,signed(external_receipt).hex())
+                  if result["tombstone_sha256"]!=tombstone:
+                      raise RuntimeError("broker retirement did not match original local scope proof")
+                  try:
+                      broker.spend(lease,generation,"launch")
+                  except Error:
+                      pass
+                  else:
+                      raise RuntimeError("broker relaunched retired historical lease")
+                  print("PASS: exact signed scope proof closed local failure and retired only "+label+" broker slot; replays rejected",flush=True)
+              bridge.dispatch_metadata(root,subject,lease["id"],manifest,broker,fixed_slot,transport)
+              if len(durable)!=1:
+                  raise RuntimeError("fixture did not reach one distinct transport")
+              (shared/(label+"-retired")).touch(exist_ok=False)
+          
+          except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
+              print("NO-GO: " + (str(exc) if isinstance(exc, RuntimeError) else type(exc).__name__), flush=True)
+              raise SystemExit(1)
+          finally:
+              for fd in while_ids:
+                  os.close(fd)
+          AEK_OBSERVER
+          pinned=91bf62d55c608f488795ce1ef35d922ddda7cd3a417848dda073a235d130dda3
+          curl --proto '=https' --proto-redir '=https' -fsSL --connect-timeout 8 --max-time 65 --max-filesize 50000000 \
+            'https://github.com/openai/codex/releases/download/rust-v0.114.0/codex-x86_64-unknown-linux-musl.zst' -o "$d/codex.zst"
+          printf '%s  %s\n' "$pinned" "$d/codex.zst" | sha256sum -c --status
+          zstd -q -d -c -- "$d/codex.zst" > "$d/codex"
+          chmod 500 "$d/codex"
+          sha256sum "$d/codex" | cut -d ' ' -f 1 > "$d/codex.sha"
+          mkdir -m 700 "$d/clean-home" "$d/clean-home/.codex"
+          printf 'Exact executable SHA-256: '; cat "$d/codex.sha"
+          /usr/bin/python3 -I "$d/worker.py" "$d" control
+          cat > "$d/orchestrator.py" <<'AEK_DUAL'
+          import hashlib
+          import json
+          import os
+          import shutil
+          import subprocess
+          import sys
+          import time
+          from pathlib import Path
+          
+          from aek import installation, native_dispatch as nd, native_reconciled_retry, scheduler, workflow, workflow_modules
+          from aek.core import Error, Store, required, settings
+          from aek.native_broker_journal import Journal
+          from aek.workspace import digest
+          
+          base=Path(sys.argv[1])
+          run,attempt=sys.argv[2:]
+          if not (run.isdecimal() and attempt.isdecimal() and run[0]!="0" and attempt[0]!="0"):
+              raise SystemExit("invalid fixed job identity")
+          master=base/"master"
+          master.mkdir(mode=0o700)
+          authority=master/"broker-authority"
+          authority.mkdir(mode=0o700)
+          (authority/"protected-fixture").write_text("protected shared broker fixture")
+          def openssl(*args):
+              return subprocess.run(["/usr/bin/openssl",*args],cwd=authority,check=True,capture_output=True,
+                                    timeout=5,env={"PATH":"/usr/bin:/bin","LANG":"C","OPENSSL_CONF":"/dev/null"}).stdout
+          openssl("genpkey","-algorithm","ED25519","-out","probe-private.pem")
+          der=openssl("pkey","-in","probe-private.pem","-pubout","-outform","DER")
+          (authority/"probe-private.pem").chmod(0o600)
+          
+          root=master/"project"
+          root.mkdir(mode=0o700)
+          def git(*args):
+              subprocess.run(["git","-C",str(root),*args],check=True,timeout=5,
+                             stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+          git("init","-q")
+          installation.init(root,key="parallel-native-probe")
+          (root/"oracle.txt").write_text("fixture metadata only; no model output")
+          git("add",".")
+          git("-c","user.name=Fixture","-c","user.email=local@example.invalid","commit","-qm","Parallel oracle")
+          subject=settings(root)["project"]["id"]
+          store=Store(root)
+          def node(label, role, deps):
+              return {"id":label,"worker":"worker-"+label,"role":role,"required":True,"depends_on":deps,
+                      "artifact":"unused-"+label,"expected_sha256":digest("metadata only"),
+                      "timeout":30,"retries":0}
+          nodes={"nodes":[(node("a","specialist",[]) | {"retries":1}),node("b","specialist",[]),node("lead","lead",["a","b"])]}
+          external=authority/"external-journal"
+          external.mkdir(mode=0o700)
+          broker_sha256=hashlib.sha256(der).hexdigest()
+          broker=Journal(external,root,broker_sha256,bootstrap=True)
+          
+          units={}
+          with store.transaction() as conn:
+              contract=workflow_modules.create_contract(root,conn,subject,"planning",None,{})
+              workflow.create(conn,"job","Fixed two-worker native metadata harness",["bounded"],{},None,contract=contract)
+              workflow.advance(conn,root,"job","understand",{"scope":"Two contained fixtures"})
+              workflow.advance(conn,root,"job","diagnose",{"observation":"No overlapping witness yet",
+                  "hypothesis":"Stopping A preserves B","experiment":"Fixed dual metadata initialization",
+                  "result":"Fixture graph ready","evidence":"git:oracle.txt"})
+              workflow.advance(conn,root,"job","plan",{"steps":["Observe two live scopes"]})
+              draft=scheduler.preview(root,conn,subject,"native-metadata","job",nodes)
+              scheduler.freeze(root,conn,subject,"native-metadata","job",nodes | {"review":{
+                  "reviewer":"independent-checker","approval_digest":digest(draft),
+                  "evidence_sha256":digest("Fixed model-free graph only")}})
+              launched=scheduler.update(root,conn,subject,"native-metadata","launch")["launched"]
+              if [a["node"] for a in launched]!=["a","b"]:
+                  raise SystemExit("unexpected fixed scheduler ready set")
+              for i,a in enumerate(launched,1):
+                  label=a["node"]
+                  unit=f"aek-composed-{run}-{attempt}{i}.service"
+                  units[label]=unit
+                  manifest={"executable_sha256":nd.EXECUTABLE_SHA256,"profile_sha256":nd.PROFILE_SHA256,
+                      "scope_sha256":digest(["parallel-ci-unit",unit]),"broker_sha256":broker_sha256,
+                      "deadline_seconds":30}
+                  intent={k:a[k] for k in ("attempt","launch_id","worker")}
+                  lease=nd.reserve(root,conn,subject,"native-metadata",label,intent,manifest)
+                  (master/(label+"-input.json")).write_text(json.dumps({
+                      "subject":subject,"manifest":manifest,"lease":lease,"public_key_der":der.hex(),"unit":unit}))
+          
+          children=[]
+          def running():
+              for _,p in children:
+                  if p.poll() is not None and p.returncode!=0:
+                      raise RuntimeError("a fixed contained observer failed before its scheduled barrier")
+          try:
+              for label,unit in units.items():
+                  here=base/label
+                  here.mkdir(mode=0o700)
+                  for file in ("worker.py","fixture","decoy","codex"):
+                      shutil.copy2(base/file,here/file)
+                  (here/"clean-home"/".codex").mkdir(parents=True,mode=0o700)
+                  p=subprocess.Popen([sys.executable,"-B",str(base/"observer.py"),unit,str(here),str(master),label],
+                                     stdin=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+                  children.append((label,p))
+              deadline=time.monotonic()+10
+              while not all((master/(label+"-metadata")).is_file() for label in units):
+                  running()
+                  if time.monotonic()>=deadline:
+                      raise RuntimeError("parallel witness deadline")
+                  time.sleep(0.01)
+              for unit in units.values():
+                  events=Path("/sys/fs/cgroup/system.slice")/unit/"worker"/"cgroup.events"
+                  if dict(line.split() for line in events.read_text().splitlines())["populated"]!="1":
+                      raise RuntimeError("independent parent did not observe both active cgroups")
+              with store.transaction() as conn:
+                  step=scheduler.update(root,conn,subject,"native-metadata","launch")
+                  if step["launched"] or any(step["nodes"][label]["state"]!="unknown" for label in units):
+                      raise RuntimeError("lead or extra worker launched while only metadata was available")
+              print("PASS: independent parent witnessed two populated worker scopes and held the dependent lead",flush=True)
+              (master/"parallel-audited").touch(exist_ok=False)
+              initial_a=children[0][1]
+              if initial_a.wait(timeout=12)!=0:
+                  raise RuntimeError("A failed its first observed retirement")
+              a_input=json.loads((master/"a-input.json").read_text())
+              with store.transaction(write=False) as conn:
+                  before_b=required(conn,scheduler.KIND,"native-metadata")["nodes"]["b"]
+              old_lease=a_input["lease"]
+              native_reconciled_retry.allow_next(root,subject,old_lease["id"],broker)
+              retry_unit=f"aek-composed-{run}-{attempt}3.service"
+              units["a2"]=retry_unit
+              with store.transaction() as conn:
+                  n=scheduler.update(root,conn,subject,"native-metadata","launch")
+                  retry,=n["launched"]
+                  if retry["node"]!="a" or retry["attempt"]!=2 or retry["launch_id"]==old_lease["binding"]["intent"]["launch_id"]:
+                      raise RuntimeError("retry did not get a distinct scheduler attempt identity")
+                  if n["nodes"]["b"]!=before_b:
+                      raise RuntimeError("starting A retry changed B's exact scheduler state")
+                  if retry.get("native_retry_required") is not True:
+                      raise RuntimeError("reconciled retry did not retain native-only authority")
+                  fake={k:retry[k] for k in ("attempt","launch_id","worker")} | {
+                      "event_id":"untrusted-generic-claim","outcome":"accepted",
+                      "evidence_sha256":digest("fixture not trusted")}
+                  try:
+                      scheduler.update(root,conn,subject,"native-metadata","receipt","a",fake)
+                  except Error as problem:
+                      if "Native-required retry" not in str(problem):
+                          raise RuntimeError("unexpected denial reason for generic receipt")
+                  else:
+                      raise RuntimeError("ordinary synthetic receipt was allowed before fresh native ownership")
+                  print("PASS: native-required A2 refused a generic receipt before fresh native binding",flush=True)
+                  mf=a_input["manifest"] | {"scope_sha256":digest(["parallel-ci-unit",retry_unit])}
+                  intent={k:retry[k] for k in ("attempt","launch_id","worker")}
+                  new_lease=nd.reserve(root,conn,subject,"native-metadata","a",intent,mf)
+                  (master/"a2-input.json").write_text(json.dumps({
+                      "subject":subject,"manifest":mf,"lease":new_lease,"public_key_der":der.hex(),"unit":retry_unit}))
+              here=base/"a2"
+              here.mkdir(mode=0o700)
+              for file in ("worker.py","fixture","decoy","codex"):
+                  shutil.copy2(base/file,here/file)
+              (here/"clean-home"/".codex").mkdir(parents=True,mode=0o700)
+              r=subprocess.Popen([sys.executable,"-B",str(base/"observer.py"),retry_unit,str(here),str(master),"a2"],
+                                 stdin=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+              children.append(("a2",r))
+              if r.wait(timeout=12)!=0 or not (master/"a2-retired").is_file():
+                  raise RuntimeError("replacement A did not retire")
+              with store.transaction(write=False) as conn:
+                  if required(conn,scheduler.KIND,"native-metadata")["nodes"]["b"]!=before_b:
+                      raise RuntimeError("A retirement or retry rewrote B")
+              b_events=Path("/sys/fs/cgroup/system.slice")/units["b"]/"worker"/"cgroup.events"
+              if dict(line.split() for line in b_events.read_text().splitlines())["populated"]!="1":
+                  raise RuntimeError("independent parent did not observe B active after A retry")
+              print("PASS: retired A retry used new scope and identity; dependent B unchanged",flush=True)
+              (master/"a-retry-audited").touch(exist_ok=False)
+              for label,p in children:
+                  if p.wait(timeout=15)!=0:
+                      raise RuntimeError("contained observer did not pass")
+              with store.transaction(write=False) as conn:
+                  final=required(conn,scheduler.KIND,"native-metadata")
+              if final["nodes"]["lead"]["state"]!="pending" or any(
+                  final["nodes"][label]["state"]!="failed" or "artifact" in final["nodes"][label]["attempts"][-1]
+                  for label in ("a","b")
+              ):
+                  raise RuntimeError("metadata received unjustified successful task or fan-in credit")
+              with broker._open(write=False) as conn:
+                  states=conn.execute("SELECT executor_slot,state FROM admissions ORDER BY executor_slot,generation").fetchall()
+              if states!=[("specialist-a","retired"),("specialist-a","retired"),("specialist-b","retired")]:
+                  raise RuntimeError("independent authenticated retirements not committed")
+              print("PASS: both local leases failed only; dependent lead blocked; all three original and retry generations retired",flush=True)
+          except (OSError,RuntimeError,ValueError,subprocess.SubprocessError) as exc:
+              print("NO-GO: "+(str(exc) if isinstance(exc,RuntimeError) else type(exc).__name__),flush=True)
+              raise SystemExit(1)
+          finally:
+              for unit in units.values():
+                  empty=["sudo","-n","systemctl","stop",unit]
+                  subprocess.run(empty,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=4,check=False)
+                  auth=Path("/run")/unit.removesuffix(".service")
+                  subprocess.run(["sudo","-n","/usr/bin/rm","-f","--",str(auth/"initialize-allowed")],
+                                 stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=4,check=False)
+                  subprocess.run(["sudo","-n","/usr/bin/rmdir","--",str(auth)],
+                                 stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=4,check=False)
+          AEK_DUAL
+          PYTHONPATH="$d/runtime/src" /usr/bin/python3 -B "$d/orchestrator.py" "$d" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"

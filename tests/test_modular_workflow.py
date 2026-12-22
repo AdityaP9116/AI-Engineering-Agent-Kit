@@ -1,3 +1,5 @@
+import json
+import shutil
 import subprocess
 
 import pytest
@@ -33,7 +35,10 @@ def prepare(conn, root, key):
         "observation": "Baseline", "hypothesis": "Fixture", "experiment": "Read evidence",
         "result": "Observed", "evidence": "git:code.py",
     })
-    return workflow.advance(conn, root, key, "plan", {"steps": ["Check fixture"]})
+    data = {"steps": ["Check fixture"]}
+    if modules.current(required(conn, "workflow", key)["contract"]) == "implementation":
+        data["execution_discipline"] = {"lane": "degraded-offline", "reason": "No native fixture host"}
+    return workflow.advance(conn, root, key, "plan", data)
 
 
 @pytest.mark.parametrize("module", ["research", "planning", "verification"])
@@ -179,7 +184,7 @@ def test_reviewed_plan_cannot_authorize_implementation_after_evidence_changes(pr
         })
         knowledge.handoff(conn, "planning-handoff", {
             "task_id": "planning", "objective": "Reviewed plan", "next_action": "Implement plan",
-        })
+        }, root=project, project=settings(project)["project"]["id"])
         workflow.advance(conn, project, "planning", "record", {"handoff": "planning-handoff", "summary": "Ready"})
         new(conn, project, "implementation", "implementation", {
             "files": ["code.py"], "inputs": ["workflow:planning"],
@@ -267,3 +272,124 @@ def test_retracted_source_leaves_historical_findings_without_applicable_artifact
         }]
         with pytest.raises(Error, match="historical-only evidence"):
             prepare(conn, project, "plan")
+
+
+@pytest.mark.parametrize("variant", ["early", "unobserved", "valid", "drift", "paused", "replan", "copied"])
+def test_phase01_modular_record_requires_exact_capture_and_resume_uses_record(project, variant):
+    project_id = settings(project)["project"]["id"]
+    with Store(project).transaction() as conn:
+        new(conn, project, "plan", "planning")
+        details = {"task_id": "plan", "objective": "Recorded checkpoint", "next_action": "Review locally"}
+        captured = {"root": project, "project": project_id}
+        if variant == "early":
+            knowledge.handoff(conn, "candidate", details, **captured)
+        knowledge.knowledge(conn, "result", {"kind": "knowledge", "title": "Accepted plan", "summary": "Fixture"})
+        prepare(conn, project, "plan")
+        workflow.advance(conn, project, "plan", "submit", {"summary": "Known result", "outputs": ["knowledge:result"]})
+        workflow.advance(conn, project, "plan", "verify", {"results": {
+            "correct": {"passed": True, "evidence": "Matches recorded planning output"},
+        }})
+        workflow.advance(conn, project, "plan", "review", {
+            "disposition": "accepted", "reviewer": "Fixture reviewer", "evidence": "Independent read",
+        })
+        if variant != "early":
+            knowledge.handoff(conn, "candidate", details, **(captured if variant != "unobserved" else {}))
+        if variant == "drift":
+            (project / "code.py").write_text("value = 2\n")
+        if variant == "paused":
+            workflow.advance(conn, project, "plan", "block", {"reason": "Paused after capture"})
+            workflow.advance(conn, project, "plan", "resume", {"resolution": "Resume at RECORD"})
+        if variant == "replan":
+            workflow.advance(conn, project, "plan", "rediagnose", {"reason": "Review new evidence"})
+            workflow.advance(conn, project, "plan", "diagnose", {
+                "observation": "Changed", "hypothesis": "New evidence", "experiment": "Read new source",
+                "result": "Improved", "evidence": "Second observation",
+            })
+            workflow.advance(conn, project, "plan", "plan", {
+                "steps": ["Review latest result"], "revision_reason": "Changed assumptions",
+            })
+            workflow.advance(conn, project, "plan", "submit", {
+                "summary": "Updated result", "outputs": ["knowledge:result"],
+            })
+            workflow.advance(conn, project, "plan", "verify", {"results": {
+                "correct": {"passed": True, "evidence": "Independent confirmation"},
+            }})
+            workflow.advance(conn, project, "plan", "review", {
+                "disposition": "accepted", "reviewer": "Reviewer", "evidence": "New attempt confirmed",
+            })
+        if variant == "copied":
+            copied = project.with_name(project.name + "-copy")
+            shutil.copytree(project, copied)
+            assert workflow_continuity._repository(project)["fingerprint"] == (
+                workflow_continuity._repository(copied)["fingerprint"]
+            )
+            clone_state = workflow_continuity.resume(copied, conn, project_id, required(conn, "workflow", "plan"))
+            assert clone_state["handoff_state"] == "stale-capture"
+            with pytest.raises(Error, match="fresh handoff"):
+                workflow.advance(conn, copied, "plan", "record", {"handoff": "candidate", "summary": "Finish"})
+            return
+        if variant in {"paused", "drift", "replan"}:
+            current = required(conn, "workflow", "plan")
+            resume = workflow_continuity.resume(project, conn, project_id, current)
+            assert resume["handoff_state"] == "stale-capture"
+            assert "Resolve" in resume["next_action"]
+            assert "Review locally" not in json.dumps(resume)
+            assert resume["handoff"]["id"] == "candidate"
+        record = {"handoff": "candidate", "summary": "Finish"}
+        if variant != "valid":
+            with pytest.raises(Error, match="fresh handoff"):
+                workflow.advance(conn, project, "plan", "record", record)
+            assert required(conn, "workflow", "plan")["stage"] == "RECORD"
+            return
+        task = workflow.advance(conn, project, "plan", "record", record)
+        assert task["stage"] == "COMPLETE"
+        knowledge.handoff(conn, "z-later-draft", details | {"next_action": "Unreviewed later note"}, **captured)
+        result = workflow_continuity.resume(project, conn, project_id, task)
+        assert result["handoff"]["id"] == "candidate"
+        assert result["handoff"]["next_action"] == "Review locally"
+        assert result["next_action"] == "Select the next authorized task"
+
+
+@pytest.mark.parametrize("level", ["1", "2"])
+@pytest.mark.parametrize("variant", ["current", "stale", "recorded", "previous-stage", "unobserved"])
+def test_phase01_task_bound_context_uses_operational_handoff(project, capsys, level, variant):
+    project_id = settings(project)["project"]["id"]
+    with Store(project).transaction() as conn:
+        new(conn, project, "plan", "planning")
+        knowledge.knowledge(conn, "result", {"kind": "knowledge", "title": "Accepted plan", "summary": "Fixture"})
+        details = {"task_id": "plan", "objective": "Accepted chapter", "next_action": "CANONICAL-OPERATIONAL"}
+        captured = {"root": project, "project": project_id}
+        if variant == "previous-stage":
+            knowledge.handoff(conn, "canonical", details, **captured)
+        prepare(conn, project, "plan")
+        workflow.advance(conn, project, "plan", "submit", {"summary": "Known result", "outputs": ["knowledge:result"]})
+        workflow.advance(conn, project, "plan", "verify", {"results": {
+            "correct": {"passed": True, "evidence": "Current planning output"},
+        }})
+        workflow.advance(conn, project, "plan", "review", {
+            "disposition": "accepted", "reviewer": "Fixture reviewer", "evidence": "Independent read",
+        })
+        if variant != "previous-stage":
+            knowledge.handoff(conn, "canonical", details, **(captured if variant != "unobserved" else {}))
+        if variant == "recorded":
+            workflow.advance(conn, project, "plan", "record", {"handoff": "canonical", "summary": "Complete"})
+            knowledge.handoff(conn, "z-unused", details | {"next_action": "UNUSED-DRAFT"}, **captured)
+        if variant == "stale":
+            workflow.advance(conn, project, "plan", "block", {"reason": "Interrupted"})
+            workflow.advance(conn, project, "plan", "resume", {"resolution": "Resume at RECORD"})
+    assert cli.main(["--root", str(project), "context", "retrieve", "--workflow", "plan",
+                     "--intent", "handoff", "--level", level]) == 0
+    output = capsys.readouterr().out
+    result = json.loads(output)
+    orientation = result["orientation"]
+    assert "UNUSED-DRAFT" not in output
+    if variant in {"stale", "previous-stage", "unobserved"}:
+        assert orientation["handoff_state"] == ("legacy" if variant == "unobserved" else "stale-capture")
+        assert "handoff" not in orientation
+        assert "CANONICAL-OPERATIONAL" not in output
+        assert result["items"] == []
+    else:
+        assert orientation["handoff_state"] == "captured"
+        assert orientation["handoff"]["id"] == "canonical"
+        if level == "2":
+            assert result["items"] and any(item["source"] == "canonical" for item in result["items"])

@@ -37,6 +37,12 @@ ROLES = {
 PURPOSES = {"independent-review", "separate-deliverable", "specialized-environment"}
 
 
+def plan_event_fingerprint(parent):
+    """An equal plan body in another module or attempt is not the same plan."""
+    event = next((row for row in reversed(parent["history"]) if row["event"] == "plan"), None)
+    return workspace.digest(event) if event is not None else None
+
+
 def normalized_objective(text):
     return " ".join(text.casefold().split()).rstrip(".!?").strip()
 
@@ -279,6 +285,7 @@ def decide(root, cfg, conn, data):
     return {
         "strategy": chosen, "task": analysis, "parent": parent_id,
         "parent_plan_fingerprint": workspace.digest(parent["plan"]) if parent and parent.get("plan") else None,
+        "parent_plan_event_fingerprint": plan_event_fingerprint(parent) if parent and parent.get("plan") else None,
         "model": model, "current": current, "environment": {"selected": target, "repository": identity,
                        "placement": placement, "prerequisite": problem},
         "primary": {"strategy": strategy, "reason": primary_guidance,
