@@ -92,7 +92,7 @@ def approve_plan(conn, root: Path, change: str, approver: str) -> dict:
     return put(conn, "plan", change, payload, replace=True)
 
 
-def create(conn, key: str, objective: str, criteria: list[str], task: dict, change=None, *, contract=None) -> dict:
+def create(conn, key: str, objective: str, criteria: list[str], task: dict, change=None, *, contract=None, project=None) -> dict:
     normalized = task_profile(task)
     criteria = strings(criteria, "Acceptance criteria")
     if not criteria or len(set(criteria)) != len(criteria):
@@ -111,6 +111,8 @@ def create(conn, key: str, objective: str, criteria: list[str], task: dict, chan
     }
     if contract is not None:
         value["contract"] = contract
+    elif project is not None:
+        value["project"] = project
     return put(conn, "workflow", key, value)
 
 

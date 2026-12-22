@@ -17,6 +17,16 @@ def contract_for(project, task):
     return contract
 
 
+def _binding(project, task):
+    """Use the task contract, or an empty one for a plain task recorded in this project."""
+    if task.get("contract"):
+        return contract_for(project, task)
+    if task.get("project", project) != project:
+        raise Error("Select a task belonging to this project")
+    return {"recipe": None, "modules": [None], "index": 0, "completed": [],
+            "inputs": [], "dependencies": [], "base": None}
+
+
 def pins_for(contract):
     pins = modules.inputs(contract) + contract.get("submission", {}).get("outputs", [])
     pins += [pin for row in contract["completed"] for pin in row.get("outputs", [])]
@@ -66,7 +76,7 @@ def documentation_snapshot(root):
 
 
 def capture(root, project, task, *, repository=None):
-    contract = contract_for(project, task)
+    contract = _binding(project, task)
     module = modules.current(contract)
     result = {
         "project": project, "stage": task["stage"], "module": module,
@@ -93,8 +103,7 @@ def require_record_capture(root, project, task, handoff):
         raise Error("Capture a fresh handoff in RECORD from the current workflow and repository")
 
 
-def _approval(root, conn, task):
-    contract = task["contract"]
+def _approval(root, conn, task, contract):
     if not task["change"] and modules.current(contract) != "implementation":
         from aek.workflow import requires_formal_plan
 
@@ -158,17 +167,20 @@ def artifact(root, conn, project, reference, task_id=None):
 
 def select_handoff(root, conn, project, task, *, repository=None):
     """Select the canonical completed handoff, or classify a task-bound draft."""
-    contract = contract_for(project, task)
-    completed = contract["completed"]
-    recorded = task["stage"] in {"MODULE_COMPLETE", "COMPLETE"} and bool(completed)
+    completed = _binding(project, task)["completed"]
+    recorded = None
+    if task["stage"] in {"MODULE_COMPLETE", "COMPLETE"}:
+        recorded = completed[-1]["handoff"] if completed else next(
+            (entry["evidence"]["handoff"] for entry in reversed(task["history"])
+             if entry["event"] == "record"), None)
     if recorded:
-        handoff = get(conn, "handoff", completed[-1]["handoff"])
+        handoff = get(conn, "handoff", recorded)
     else:
         handoff = knowledge.latest_handoff(conn, task["id"])
     if not handoff:
         return None, "missing"
     if handoff.get("task_id") != task["id"]:
-        raise Error("Recorded module handoff belongs to a different task")
+        raise Error("Recorded handoff belongs to a different task")
     saved = handoff.get("continuity")
     if not saved:
         return handoff, "legacy"
@@ -176,11 +188,14 @@ def select_handoff(root, conn, project, task, *, repository=None):
         raise Error("Handoff belongs to a different project")
     if not recorded and saved != capture(root, project, task, repository=repository):
         return handoff, "stale-capture"
+    # Modular tasks check this when recording. A plain task can record an earlier handoff.
+    if recorded and not completed and saved["event_count"] != len(task["history"]) - 1:
+        return handoff, "stale-capture"
     return handoff, "captured"
 
 
 def resume(root, conn, project, task):
-    contract = contract_for(project, task)
+    contract = _binding(project, task)
     repo = _repository(root)
     handoff, handoff_state = select_handoff(root, conn, project, task, repository=repo)
     saved = handoff.get("continuity") if handoff else None
@@ -197,10 +212,13 @@ def resume(root, conn, project, task):
                     for key in contract["dependencies"]]
     module = modules.current(contract)
     current_verification = verification(task, module)
-    approval = _approval(root, conn, task)
+    approval = _approval(root, conn, task, contract)
     blockers = []
     if handoff_state == "stale-capture":
-        blockers.append("The draft handoff is stale; capture a fresh handoff for the current workflow")
+        blockers.append(
+            "The recorded handoff predates later workflow steps; review the task history"
+            if task["stage"] == "COMPLETE" else
+            "The draft handoff is stale; capture a fresh handoff for the current workflow")
     accepted_code = next((row["code"] for row in reversed(contract["completed"]) if row.get("code")), None)
     if task["stage"] in {"MODULE_COMPLETE", "COMPLETE"} and accepted_code:
         try:
@@ -224,8 +242,10 @@ def resume(root, conn, project, task):
         blockers.append("Repository state could not be verified")
     if handoff is None:
         blockers.append("No task-bound handoff is available")
-    elif saved is None:
+    elif saved is None or (not task.get("contract") and saved["repository"]["state"] != "observed"):
         blockers.append("This handoff has no recorded repository observation")
+    if saved is None and not task.get("contract") and "project" not in task:
+        blockers.append("This earlier task has no recorded project; confirm it belongs here")
     if any(pin["state"] != "current" for pin in pins):
         blockers.append("Review changed or unavailable artifacts")
     if any(dependency["stage"] != "COMPLETE" for dependency in dependencies):
@@ -242,7 +262,8 @@ def resume(root, conn, project, task):
         "Review the handoff and use workflow step next to continue" if task["stage"] == "MODULE_COMPLETE" else
         handoff["next_action"] if handoff else "Review the task contract and create a task-bound handoff"
     )
-    scope = {name: contract[name] for name in ("files", "constraints", "non_goals", "deliverables", "verification")}
+    scope = {name: contract[name] for name in ("files", "constraints", "non_goals", "deliverables", "verification")
+             if name in contract}
     if handoff and handoff_state == "stale-capture":
         handoff = {name: value for name, value in handoff.items() if name not in {"next_action", "summary"}}
     return {

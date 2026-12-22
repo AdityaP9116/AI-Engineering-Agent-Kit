@@ -8,6 +8,7 @@
 - Digest-bound manual reviewer packets and research chronology. Reviewer handoffs do not constitute automatic host dispatch or review approval.
 - Native Git-aware codebase understanding and a local full-stack profile and team board.
 - Opt-in synthetic dashboard example with typed API contract, browser checks and PostgreSQL recovery rehearsal. Example test identities are not production authentication. Example dependencies are not required by the AEK CLI.
+- `aek workflow context TASK --resume` also reopens tasks started without a module or recipe. Their new handoffs record the project and Git state, and a task or handoff from another project is refused.
 
 ## Upgrade safely
 
