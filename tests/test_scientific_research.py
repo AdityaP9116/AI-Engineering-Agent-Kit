@@ -357,6 +357,7 @@ def test_phase_experiment_and_engineering_handoff(root, capsys):
                    "reviewed_by": "Fixture owner"}
     work = apply(root, capsys, "implement", PHASE, "integer-scan", data=engineering)
     assert work["research"]["hypothesis"] == "contiguous" and work["stage"] == "UNDERSTAND"
+    assert work["project"] == settings(root)["project"]["id"]
 
     run(root, capsys, "advance", PHASE, data={"next_action": "Record observed result"})
     artifact = root / "result.json"

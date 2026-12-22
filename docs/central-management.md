@@ -4,10 +4,10 @@ Install the AEK executable once per native environment. Manage preferences and c
 
 ## Install or replace the executable
 
-From a reviewed checkout, build the release and install its wheel offline.
+Download the wheel from the [v1.0.1 release](https://github.com/AdityaP9116/AI-Engineering-Agent-Kit/releases/tag/v1.0.1) and install it offline.
 
 ```console
-uv tool install --offline --python 3.12 --force dist/ai_engineering_agent_kit-1.0.0-py3-none-any.whl
+uv tool install --offline --python 3.12 --force /path/to/ai_engineering_agent_kit-1.0.1-py3-none-any.whl
 aek --version
 ```
 

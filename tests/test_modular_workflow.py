@@ -1,3 +1,5 @@
+import io
+import json
 import subprocess
 
 import pytest
@@ -351,3 +353,161 @@ def test_completed_resume_refuses_drift_in_reviewed_untracked_bytes(project):
         assert stale["repository"]["since_handoff"] == "matches-observation"
         assert "Reviewed implementation snapshot changed or could not be verified" in stale["checks_to_resolve"]
         assert stale["next_action"] == "Resolve the recorded checks before continuing"
+
+
+def plain_task_at_record(conn, root, **identity):
+    workflow.create(conn, "plain", "Fixture", ["correct"], {}, **identity)
+    prepare(conn, root, "plain")
+    workflow.advance(conn, root, "plain", "execute", {"summary": "Changed value"})
+    workflow.advance(conn, root, "plain", "verify", {
+        "results": {"correct": {"passed": True, "evidence": "Verified fixture"}},
+    })
+    return workflow.advance(conn, root, "plain", "review", {
+        "disposition": "accepted", "reviewer": "reviewer", "evidence": "Reviewed fixture",
+    })
+
+
+PLAIN_NOTE = {"task_id": "plain", "objective": "Fixture", "next_action": "Read evidence"}
+
+
+def test_plain_task_resumes_from_the_cli_before_and_after_completion(project, capsys, monkeypatch):
+    def aek(*args, data=None):
+        monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(json.dumps(data or {}).encode())))
+        assert cli.main(["--root", str(project), *args]) == 0, capsys.readouterr().err
+        return json.loads(capsys.readouterr().out)
+
+    def resume():
+        return aek("workflow", "context", "plain", "--resume")
+
+    aek("workflow", "start", "plain", "--objective", "Fixture", "--criterion", "correct")
+    started = resume()
+    assert (started["stage"], started["module"], started["scope"]) == ("UNDERSTAND", None, {})
+    assert started["checks_to_resolve"] == ["No task-bound handoff is available"]
+
+    aek("handoff", "create", "early", "--data", "-", data=PLAIN_NOTE)
+    fresh = resume()
+    assert fresh["handoff_state"] == "captured" and fresh["checks_to_resolve"] == []
+    assert fresh["next_action"] == "Read evidence"
+
+    steps = [
+        ("understand", {"scope": "Fixture"}),
+        ("diagnose", {key: "Fixture" for key in ("observation", "hypothesis", "experiment", "result", "evidence")}),
+        ("plan", {"steps": ["Check fixture"]}),
+        ("execute", {"summary": "Changed value"}),
+        ("verify", {"results": {"correct": {"passed": True, "evidence": "Verified fixture"}}}),
+        ("review", {"disposition": "accepted", "reviewer": "reviewer", "evidence": "Reviewed fixture"}),
+    ]
+    for event, evidence in steps:
+        aek("workflow", "step", "plain", event, "--data", "-", data=evidence)
+    stale = resume()
+    assert stale["handoff_state"] == "stale-capture" and "next_action" not in stale["handoff"]
+    assert stale["next_action"] == "Resolve the recorded checks before continuing"
+
+    aek("handoff", "create", "recorded", "--data", "-", data=PLAIN_NOTE)
+    aek("workflow", "step", "plain", "record", "--data", "-", data={"handoff": "recorded", "summary": "Done"})
+    aek("handoff", "create", "z-later", "--data", "-", data=PLAIN_NOTE)
+    done = resume()
+    assert done["stage"] == "COMPLETE" and done["handoff"]["id"] == "recorded"
+    assert done["verification"]["state"] == "passed" and done["checks_to_resolve"] == []
+    assert done["next_action"] == "Select the next authorized task"
+
+    (project / "code.py").write_bytes(b"value = 3\n")
+    drifted = resume()
+    assert drifted["repository"]["since_handoff"] == "changed"
+    assert "Inspect Git changes since the handoff" in drifted["checks_to_resolve"]
+
+
+def test_plain_task_from_another_project_is_refused(project):
+    project_id = settings(project)["project"]["id"]
+    with Store(project).transaction() as conn:
+        task = plain_task_at_record(conn, project, project=project_id)
+        with pytest.raises(Error, match="belonging to this project"):
+            workflow_continuity.resume(project, conn, "other-project", task)
+        with pytest.raises(Error, match="belonging to this project"):
+            knowledge.handoff(conn, "foreign", PLAIN_NOTE, root=project, project="other-project")
+
+        # Without a recorded project the handoff observation still identifies the owner.
+        knowledge.handoff(conn, "saved", PLAIN_NOTE, root=project, project=project_id)
+        unlabeled = {key: value for key, value in task.items() if key != "project"}
+        assert workflow_continuity.resume(project, conn, project_id, unlabeled)["checks_to_resolve"] == []
+        with pytest.raises(Error, match="different project"):
+            workflow_continuity.resume(project, conn, "other-project", unlabeled)
+        put(conn, "workflow", "plain", unlabeled, replace=True)
+        knowledge.handoff(conn, "unobserved", PLAIN_NOTE)
+        with pytest.raises(Error, match="different project"):
+            knowledge.handoff(conn, "rebound", PLAIN_NOTE, root=project, project="other-project")
+
+
+def test_plain_task_completed_with_an_earlier_handoff_is_flagged(project):
+    project_id = settings(project)["project"]["id"]
+    with Store(project).transaction() as conn:
+        workflow.create(conn, "plain", "Fixture", ["correct"], {}, project=project_id)
+        knowledge.handoff(conn, "early", PLAIN_NOTE, root=project, project=project_id)
+        prepare(conn, project, "plain")
+        workflow.advance(conn, project, "plain", "execute", {"summary": "Changed value"})
+        workflow.advance(conn, project, "plain", "verify", {
+            "results": {"correct": {"passed": True, "evidence": "Verified fixture"}},
+        })
+        workflow.advance(conn, project, "plain", "review", {
+            "disposition": "accepted", "reviewer": "reviewer", "evidence": "Reviewed fixture",
+        })
+        done = workflow.advance(conn, project, "plain", "record", {"handoff": "early", "summary": "Done"})
+        view = workflow_continuity.resume(project, conn, project_id, done)
+        assert view["handoff_state"] == "stale-capture" and "next_action" not in view["handoff"]
+        assert view["checks_to_resolve"] == [
+            "The recorded handoff predates later workflow steps; review the task history",
+        ]
+
+
+def test_plain_task_recorded_by_an_earlier_version_resumes_with_open_checks(project):
+    project_id = settings(project)["project"]["id"]
+    with Store(project).transaction() as conn:
+        plain_task_at_record(conn, project)
+        knowledge.handoff(conn, "old", PLAIN_NOTE)
+        done = workflow.advance(conn, project, "plain", "record", {"handoff": "old", "summary": "Done"})
+        view = workflow_continuity.resume(project, conn, project_id, done)
+        assert view["stage"] == "COMPLETE" and view["handoff_state"] == "legacy"
+        assert view["checks_to_resolve"] == [
+            "This handoff has no recorded repository observation",
+            "This earlier task has no recorded project; confirm it belongs here",
+        ]
+        assert view["next_action"] == "Resolve the recorded checks before continuing"
+
+        knowledge.handoff(conn, "swapped", PLAIN_NOTE)
+        swapped = required(conn, "handoff", "old") | {"task_id": "another"}
+        put(conn, "handoff", "old", swapped, replace=True)
+        with pytest.raises(Error, match="different task"):
+            workflow_continuity.resume(project, conn, project_id, done)
+
+
+def test_plain_task_handoff_saved_without_git_is_flagged(project, monkeypatch):
+    project_id = settings(project)["project"]["id"]
+    with Store(project).transaction() as conn:
+        task = workflow.create(conn, "plain", "Fixture", ["correct"], {}, project=project_id)
+        with monkeypatch.context() as patch:
+            patch.setattr(workflow_continuity, "_repository", lambda root: {"state": "unavailable"})
+            knowledge.handoff(conn, "blind", PLAIN_NOTE, root=project, project=project_id)
+        view = workflow_continuity.resume(project, conn, project_id, task)
+        assert "This handoff has no recorded repository observation" in view["checks_to_resolve"]
+        task["stage"] = "COMPLETE"
+        task["history"] = [{"event": "record", "evidence": {"handoff": "blind"}, "at": "", "to": "COMPLETE"}]
+        done = workflow_continuity.resume(project, conn, project_id, task)
+        assert done["handoff_state"] == "captured"
+        assert done["checks_to_resolve"] == ["This handoff has no recorded repository observation"]
+
+
+def test_plain_task_resume_keeps_the_openspec_approval_check(project):
+    folder = make_spec(project)
+    project_id = settings(project)["project"]["id"]
+    with Store(project).transaction() as conn:
+        workflow.create(conn, "major", "Large change", ["correct"], {"complexity": 3}, project=project_id)
+        unplanned = workflow_continuity.resume(project, conn, project_id, required(conn, "workflow", "major"))
+        assert unplanned["approval"]["state"] == "review-required"
+
+        workflow.approve_plan(conn, project, "example", "reviewer")
+        task = workflow.create(conn, "plain", "Fixture", ["correct"], {}, "example", project=project_id)
+        assert workflow_continuity.resume(project, conn, project_id, task)["approval"]["state"] == "applicable"
+        (folder / "design.md").write_text("Unreviewed edit\n", encoding="utf-8")
+        drifted = workflow_continuity.resume(project, conn, project_id, task)
+        assert "changed since approval" in drifted["approval"]["reason"]
+        assert "Resolve plan applicability before implementation" in drifted["checks_to_resolve"]

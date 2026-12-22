@@ -409,6 +409,7 @@ def _state_command(args, root, cfg):
                     )
                 return workflow.create(
                     conn, args.key, args.objective, args.criterion, data, args.change, contract=contract,
+                    project=project,
                 )
             if action == "list":
                 return [{key: row[key] for key in ("id", "objective", "stage", "change")} | {

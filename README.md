@@ -1,12 +1,12 @@
 # AI Engineering Agent Kit
 
-AEK organizes engineering tasks around reviewed plans, scoped changes, evidence and durable handoffs. The local CLI has zero runtime dependencies and works without a model account. It generates project-local Codex and Claude Code guidance. Native host permissions remain in effect, and third-party integrations are opt-in. [v1.0 release notes](docs/release-notes-v1.0.0.md) · [Compatibility](docs/compatibility.md)
+AEK organizes engineering tasks around reviewed plans, scoped changes, evidence and durable handoffs. The local CLI has zero runtime dependencies and works without a model account. It generates project-local Codex and Claude Code guidance. Native host permissions remain in effect, and third-party integrations are opt-in. [v1.0.1 release notes](docs/release-notes-v1.0.1.md) · [Compatibility](docs/compatibility.md)
 
 See the [engineering orchestration roadmap](ROADMAP.md) for current milestones and verification gates.
 
 ## Quick start
 
-Install the verified 1.0.0 wheel offline with Python 3.12. Follow the [Windows or Ubuntu installation guide](docs/installation.md) to check its SHA-256 and configure PATH.
+Download the wheel and `SHA256SUMS` from the [v1.0.1 release](https://github.com/AdityaP9116/AI-Engineering-Agent-Kit/releases/tag/v1.0.1), the latest published version, and install the wheel offline with Python 3.12. Follow the [Windows or Ubuntu installation guide](docs/installation.md) to check its SHA-256 and configure PATH. The main branch carries the unpublished [1.1.0 candidate](docs/release-notes-v1.1.0.md), so a build from it is not the published release.
 
 ```sh
 aek profile list
@@ -18,7 +18,7 @@ aek workflow catalog
 
 Run from an existing Git checkout with a starting commit. Review the preview and use its digest for the second invocation. The same preview reports conflicts in an adopted repository. [Installation and the first project](docs/installation.md) · [Workflow selection and resumption](docs/workflows.md)
 
-Choose a module or recipe with `aek workflow start`. After saving a task-bound handoff, reopen the checkout and run `aek workflow context TASK --resume`. [Practical owner setup](docs/owner-setup.md) · [Upgrade and recovery](docs/central-management.md#inventory-upgrade-and-rollback)
+Choose a module or recipe with `aek workflow start`. After saving a task-bound handoff, reopen the checkout and run `aek workflow context TASK --resume`. In 1.0.1 this works only for tasks started with a module or recipe. [Practical owner setup](docs/owner-setup.md) · [Upgrade and recovery](docs/central-management.md#inventory-upgrade-and-rollback)
 
 ## What works
 

@@ -4,12 +4,12 @@ Recommended setup uses the reviewed AEK wheel and uv on Windows PowerShell or Ub
 
 ## Install an exact version
 
-Obtain the 1.0.0 wheel and compare its SHA-256 with the supplied `SHA256SUMS`. From the reviewed Git source, use uv 0.12.6 and run `uv build --offline --python 3.12` to build a wheel and source distribution. Provision Python 3.12 before going offline if needed. The wheel has zero runtime dependencies. [Release notes](release-notes-v1.0.0.md)
+Download the 1.0.1 wheel and `SHA256SUMS` from the [v1.0.1 release](https://github.com/AdityaP9116/AI-Engineering-Agent-Kit/releases/tag/v1.0.1), the latest published version, and compare the wheel's SHA-256 with its line in that file. To build from source instead, check out the `v1.0.1` tag, use uv 0.12.6 and run `uv build --offline --python 3.12` to build a wheel and source distribution. `SHA256SUMS` covers the published files, and a local build can have a different hash. The main branch builds the unpublished [1.1.0 candidate](release-notes-v1.1.0.md). Provision Python 3.12 before going offline if needed. The wheel has zero runtime dependencies. [Release notes](release-notes-v1.0.1.md)
 
 ### Windows PowerShell
 
 ~~~powershell
-$wheel = 'C:/artifacts/ai_engineering_agent_kit-1.0.0-py3-none-any.whl'
+$wheel = 'C:/artifacts/ai_engineering_agent_kit-1.0.1-py3-none-any.whl'
 Get-FileHash -Algorithm SHA256 -LiteralPath $wheel
 uv tool install --offline --python 3.12 $wheel
 $env:Path = "$(uv tool dir --bin);$env:Path"
@@ -23,7 +23,7 @@ aek doctor --global
 Install the tools inside Ubuntu. Use a native Linux checkout and a separate Ubuntu AEK home.
 
 ~~~sh
-wheel=/path/to/ai_engineering_agent_kit-1.0.0-py3-none-any.whl
+wheel=/path/to/ai_engineering_agent_kit-1.0.1-py3-none-any.whl
 sha256sum "$wheel"
 uv tool install --offline --python 3.12 "$wheel"
 export PATH="$(uv tool dir --bin):$PATH"

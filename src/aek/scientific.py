@@ -235,7 +235,8 @@ def implement(root, cfg, conn, phase, experiment, data, approval):
     old = get(conn, "workflow", key)
     if old and old.get("research_approval") == approval:
         return old | {"reused": True}
-    task = workflow.create(conn, key, phase["objective"], criteria, {"category": "implementation"}, change)
+    task = workflow.create(conn, key, phase["objective"], criteria, {"category": "implementation"}, change,
+                           project=cfg["project"]["id"])
     return put(conn, "workflow", key, task | {"research": link, "research_approval": approval}, replace=True)
 
 

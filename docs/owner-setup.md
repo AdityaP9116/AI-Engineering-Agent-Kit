@@ -1,6 +1,6 @@
 # First project with AEK 1.0
 
-Install the verified 1.0.0 wheel once in Windows PowerShell and once inside Ubuntu if you use both. Use Python 3.12 for setup, an OS-local tool installation and AEK home, and a native Linux checkout when using WSL. Compare the wheel's SHA-256 with `SHA256SUMS` before installing. [Commands for Windows and Ubuntu](installation.md#install-an-exact-version)
+Install the verified wheel from the [v1.0.1 release](https://github.com/AdityaP9116/AI-Engineering-Agent-Kit/releases/tag/v1.0.1) once in Windows PowerShell and once inside Ubuntu if you use both. Use Python 3.12 for setup, an OS-local tool installation and AEK home, and a native Linux checkout when using WSL. Compare the wheel's SHA-256 with `SHA256SUMS` before installing. [Commands for Windows and Ubuntu](installation.md#install-an-exact-version)
 
 ## Set up one checkout
 

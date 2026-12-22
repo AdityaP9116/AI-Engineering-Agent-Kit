@@ -26,7 +26,7 @@ For existing work, start with `aek context retrieve --level 0` to inspect the pr
 
 Complexity 3 alone does not require an implementation specification for explicit research, planning or verification modules at risk 1–2 when no formal change is linked. Risk 3, explicit formal changes and the existing major-work rules for implementation, experimentation and legacy workflows keep their approval requirements. An operator must still follow project policy and the permissions for each external action.
 
-Use `aek workflow catalog` for the twelve contracts and reusable recipe sequences. A plain `workflow start` still uses the original lifecycle. Choose one `--module` or `--recipe` to use the modular path.
+Use `aek workflow catalog` for the twelve contracts and reusable recipe sequences. A plain `workflow start` still uses the original lifecycle, and `aek workflow context TASK --resume` reopens it as well. The scoped `workflow context TASK` view and the file-scope checks need a module or recipe. Choose one `--module` or `--recipe` to use the modular path.
 
 ~~~sh
 aek workflow start research-task --module research --objective "Evaluate candidate inputs" --criterion "Source-backed synthesis reviewed"

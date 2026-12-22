@@ -117,10 +117,15 @@ def handoff(conn, key: str, data: dict, *, root=None, project=None) -> dict:
     if data.get("task_id") is not None:
         task = required(conn, "workflow", identifier(data["task_id"]))
         value["task_id"] = task["id"]
-        if root is not None and task.get("contract"):
+        if root is not None:
             from aek.workflow_continuity import capture
 
             value["continuity"] = capture(root, project, task)
+            if conn.execute(
+                """SELECT 1 FROM records WHERE kind='handoff' AND json_extract(data, '$.task_id')=?
+                   AND json_extract(data, '$.continuity.project')<>? LIMIT 1""", (task["id"], project),
+            ).fetchone():
+                raise Error("Task handoffs belong to a different project")
     value["title"] = value["objective"]
     value["summary"] = " ".join((*value["completed"], *value["issues"], value["next_action"]))
     return put(conn, "handoff", key, value)
