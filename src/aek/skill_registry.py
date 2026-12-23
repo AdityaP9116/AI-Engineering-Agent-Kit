@@ -89,8 +89,9 @@ def _manifest(data):
 
 def canonical():
     defaults = set(installation.SHARED)
-    installed = {name for profile in PROFILES for name in installation.installed_skills({"profile": profile})}
+    installed = {profile: installation.installed_skills({"profile": profile}) for profile in PROFILES}
     for key in sorted(defaults | {name for group in PROFILES.values() for name in group}):
+        profiles = [profile for profile in PROFILES if key in installed[profile]]
         raw = installation.asset(f"skills/{key}/SKILL.md")
         meta, body = content.frontmatter(raw)
         yield {
@@ -103,7 +104,10 @@ def canonical():
                 list(PROFILES) if key in defaults else sorted(p for p in PROFILES if key in PROFILES[p])
             ),
             "activation": [], "tools": [], "integrations": [], "dependencies": [],
-            "installation_scope": "generated project" if key in installed else "on demand", "instruction_bytes": len(body.encode()),
+            "installation_scope": (
+                "generated project" if len(profiles) == len(PROFILES)
+                else f"generated project for {', '.join(profiles)}" if profiles else "on demand"
+            ), "instruction_bytes": len(body.encode()),
         }
 
 

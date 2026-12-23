@@ -169,7 +169,9 @@ def run(root, cfg, args, data):
         key = identifier(args.key)
         if action == "read":
             name, = installation.skill_names([key])
-            return {"id": f"aek-{name}", "installed": name in installation.installed_skills(cfg["project"]),
+            folders = [".claude"] * ("claude" in cfg["project"]["providers"]) + [".agents"] * ("codex" in cfg["project"]["providers"])
+            return {"id": f"aek-{name}",
+                    "installed": all((root / folder / f"skills/aek-{name}/SKILL.md").is_file() for folder in folders),
                     "text": installation.asset(f"skills/{name}/SKILL.md")}
         if action == "status":
             return _status(root, cfg, conn, key, provider=args.provider, environment=args.environment)

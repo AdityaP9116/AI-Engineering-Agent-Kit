@@ -25,7 +25,7 @@ aek skills read aek-model-routing
 
 To install more in a new project, repeat `--skill NAME` with `aek init`. In an existing project, add `skills = ["model-routing"]` under `[project]` in `.aek/project.toml` and run `aek init` again. AEK 1.0.1 and older refuse a project file with that line.
 
-Projects set up before this change keep every skill they have. `aek upgrade` lists the ones outside the default as `obsolete` and neither updates nor removes them. Delete their folders yourself, or list them under `skills` to keep them current.
+Projects set up before this change keep every skill they have. On the machine that installed them, `aek upgrade` lists the ones outside the default as `obsolete`. In a fresh clone it doesn't mention them, because that list comes from the local record. It never updates or removes them. Delete their folders yourself, or list them under `skills` to keep them current.
 
 ## Discover
 

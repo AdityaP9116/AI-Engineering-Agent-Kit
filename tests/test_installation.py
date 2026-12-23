@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from aek import core, installation, orchestration, workflow_modules
+from aek import core, installation, orchestration, skill_registry, workflow_modules
 from aek.cli import main
 from aek.core import PROFILES, Error, Store, required, settings, trusted_command
 
@@ -51,6 +51,12 @@ def test_optional_skills_are_read_on_demand_or_installed_by_choice(tmp_path, cap
         assert shown["text"] == installation.asset("skills/model-routing/SKILL.md")
     assert cli("skills", "read", "aek-project-context")["installed"] is True
     assert "No bundled skill" in cli("skills", "read", "missing", status=2)
+    (tmp_path / ".claude/skills/aek-project-context/SKILL.md").rename(tmp_path / "moved.md")
+    assert cli("skills", "read", "aek-project-context")["installed"] is False
+    (tmp_path / "moved.md").rename(tmp_path / ".claude/skills/aek-project-context/SKILL.md")
+    scopes = {row["id"]: row["installation_scope"] for row in skill_registry.canonical()}
+    assert scopes["aek-project-context"] == "generated project" and scopes["aek-model-routing"] == "on demand"
+    assert scopes["aek-literature-review"] == "generated project for ml-research"
 
     config = tmp_path / core.CONFIG
     original = config.read_text(encoding="utf-8")

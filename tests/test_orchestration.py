@@ -232,6 +232,19 @@ def test_specialist_requires_distinct_purpose_scope_approval_and_budget(project)
         assert (project / folder / "skills/aek-orchestration-planning/SKILL.md").is_file()
 
 
+def test_command_that_reads_the_skill_never_puts_an_approved_packet_over_budget():
+    names = ("project", "id", "task_id", "objective", "repository", "base", "workspace_plan", "specialty", "scope",
+             "constraints", "sources", "inputs", "acceptance", "verification", "deliverables", "blockers", "review")
+    entry = dict.fromkeys(names, "x") | {
+        "orchestration": {"skill": "aek-literature-review", "purpose": "Read", "pointers": []}, "context_budget": 9_999}
+    packet = coordination._packet(entry)
+    assert packet["context"].pop("read_skill") == "aek skills read aek-literature-review"
+    tight = entry | {"context_budget": knowledge.estimated_tokens(packet)}
+    assert coordination._packet(tight)["context"] == packet["context"]
+    with pytest.raises(Error, match="exceeds its budget"):
+        coordination._packet(entry | {"context_budget": 10})
+
+
 def approved(project, capsys, key, parent_key="parent"):
     call(project, capsys, "orchestration", "recommend", "--record", key, data=request(parent_key))
     data = handoff(project) | {"sources": ["aek:knowledge/fixture-proof"]}
