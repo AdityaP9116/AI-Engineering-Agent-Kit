@@ -963,7 +963,7 @@ def test_link_that_stands_in_is_refused(repo):
     except OSError:
         pytest.skip("This account cannot create links")
     _commit(root, {})
-    with pytest.raises(Error, match="tests/shop/sums.py stands in for"):
+    with pytest.raises(Error, match="tests/shop/.* stands in for"):
         _run(repo)
 
 
@@ -995,10 +995,9 @@ def test_new_file_that_replaces_part_of_python_from_a_package_folder_is_refused(
 def test_stand_in_for_a_module_that_only_an_older_install_has_is_refused(repo, tmp_path):
     root, _ = repo
     python, _ = _environment(tmp_path / "venv", BROKEN)
-    _commit(root, {"tests/__init__.py": "", "tests/check.py": LOOSE})
+    _commit(root, {"src/__init__.py": "", "tests/__init__.py": "", "tests/check.py": LOOSE})
     _ready(repo, BROKEN, command=[str(python), "tests/check.py"], locked=["tests/check.py"])
-    with pytest.raises(Error, match="outside the clean copy"):
-        _run(repo)
+    assert not _run(repo)["passed"]
     _commit(root, {"tests/calc.py": GOOD})
     with pytest.raises(Error, match="tests/calc.py replaces the installed calc"):
         _run(repo)
@@ -1022,6 +1021,71 @@ def test_new_module_that_hides_nothing_is_accepted(repo, added):
     _commit(root, added)
     result = _run(repo)
     assert result["passed"], result["output"]["tail"]
+
+
+# What a fresh reviewer found in the first version of these fixes
+
+SHOP = {"src/shop/__init__.py": "", "src/shop/sums.py": BROKEN, "tests/check.py": LOOSE.replace("calc", "shop.sums")}
+CHOICE = "try:\n    from ._fast import add\nexcept ImportError:\n    from ._slow import add\n"
+
+
+@pytest.mark.parametrize(("before", "after"), [
+    ({"tests/shop/sums.py": GOOD}, {"tests/shop/__init__.py": "", "src/__init__.py": ""}),
+    ({"tests/shop/sums.py": GOOD}, {"src/shop/__init__.py": None}),
+    ({"tests/__init__.py": "", "src/shop/__init__.py": CHOICE, "src/shop/_fast.py": BROKEN, "src/shop/_slow.py": GOOD,
+      "tests/check.py": LOOSE.replace("calc", "shop")},
+     {"tests/shop/__init__.py": CHOICE, "tests/shop/_slow.py": GOOD}),
+    ({"tests/check.py": "try:\n    from calc import add\nexcept ImportError:\n    import sys\n    sys.path.insert(0, 'src')\n"
+      "    from calc import add\nassert add(2, 3) == 5\nprint('ok')\n"}, {"tests/calc.py": GOOD, "src/__init__.py": ""}),
+    ({"tests/__init__.py": "", "tests/check.py": "try:\n    from calc import add\nexcept ImportError:\n    import sys\n"
+      "    sys.path.insert(0, 'src')\n    from calc import add\nassert add(2, 3) == 5\nprint('ok')\n"}, {"tests/calc.py": GOOD}),
+], ids=["marker-added", "marker-removed", "partial-copy", "late-path", "late-path-in-a-package"])
+def test_older_decoy_and_partial_copy_are_refused(repo, before, after):
+    root, _ = repo
+    _commit(root, SHOP | before)
+    _ready(repo, BROKEN, **HELPED | ({"env": {}} if "tests/calc.py" in after else {}))
+    assert not _run(repo)["passed"]
+    for name, text in after.items():
+        if text is None:
+            (root / name).unlink()
+    _commit(root, {name: text for name, text in after.items() if text is not None})
+    with pytest.raises(Error, match="stands in for"):
+        _run(repo)
+
+
+@pytest.mark.parametrize(("before", "after", "flags"), [
+    ({"tests/unit/helpers.py": "X = 1\n"},
+     {"tests/api/helpers.py": "X = 2\n", "tests/api/test_x.py": "from tests.api.helpers import X\ndef test_x(): assert X == 2\n"}, []),
+    ({"tests/unit/test_calc.py": "def test_x(): pass\n"}, {"tests/api/test_calc.py": "def test_x(): pass\n"},
+     ["--import-mode=importlib"]),
+    ({"examples/a/main.py": "X = 1\n"},
+     {"examples/b/main.py": "X = 2\n", "tests/test_x.py": "from examples.b.main import X\ndef test_x(): assert X == 2\n"}, []),
+], ids=["helpers", "importlib", "examples"])
+def test_same_file_name_in_two_folders_is_accepted(repo, before, after, flags):
+    root, _ = repo
+    _commit(root, before)
+    _ready(repo, command=[sys.executable, "-m", "pytest", *flags, "tests"], expect="passed in")
+    _commit(root, after)
+    result = _run(repo)
+    assert result["passed"], result["output"]["tail"]
+
+
+def test_watch_does_not_disturb_other_import_tools(repo):
+    """An added link to a folder makes the watch follow every name."""
+    root, _ = repo
+    tools = (
+        "import sys\nclass Finder:\n    def find_spec(self, name, path=None, target=None):\n"
+        "        if name == 'fresh':\n            raise RuntimeError('asked')\n"
+        "class Lazy(type(sys)):\n    def __getattribute__(self, name):\n        raise RuntimeError('loaded')\n"
+        "sys.modules['lazy'] = Lazy('lazy')\nsys.meta_path.append(Finder())\nimport fresh\n")
+    _ready(repo, **HELPED | {"locked": [], "expect": "ok"})
+    try:
+        (root / "linked").symlink_to("src", target_is_directory=True)
+    except OSError:
+        pytest.skip("This account cannot create links")
+    _commit(root, {"src/fresh.py": "", "tests/check.py": tools + LOOSE})
+    result = _run(repo)
+    assert result["passed"] and result["output"]["tail"] == "ok\n"
 
 
 def test_test_approved_after_the_submission_needs_a_new_submission(repo):
@@ -1081,12 +1145,14 @@ def test_script_approved_as_free_of_python_is_still_watched(repo, tmp_path):
         _run(repo)
 
 
-@pytest.mark.parametrize("command", [[sys.executable, "-I", "x.py"], ["env", "python3", "-I", "x.py"], ["pytest"]])
+@pytest.mark.parametrize("command", [[sys.executable, "-I", "x.py"], ["env", "-i", "A=1", "python3", "-I", "x.py"], ["pytest"]])
 def test_python_command_cannot_be_approved_as_free_of_python(repo, command):
     with pytest.raises(Error, match="names a Python program"):
         _approve(repo, command=command, uses_python=False)
     with pytest.raises(Error, match="true or false"):
         _approve(repo, uses_python="no")
+    _approve(repo, command=["make", "-C", "python", "py"], uses_python=False)
+    assert [row["uses_python"] for row in _approve(repo)["history"]] == [False]
 
 
 @pytest.mark.skipif(not shutil.which("make"), reason="Needs make")

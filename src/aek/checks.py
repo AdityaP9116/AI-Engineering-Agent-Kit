@@ -106,8 +106,8 @@ def approve(root, conn, project, key, data, *, approver=None, approval=None):
         if not locked[path]:
             raise Error(f"Locked path is not in the current commit: {path}")
     command, env = _command(data.get("command")), _environment(data.get("env", {}))
-    if not uses_python and (named := next(filter(check_sources.names_python, command), None)):
-        raise Error(f"This command names a Python program, {named}, so uses_python cannot be false")
+    if not uses_python and check_sources.starts_python(command):
+        raise Error("This command names a Python program, so uses_python cannot be false")
     files = check_sources.tree(root, head)
     previous = get(conn, TEST, key)
     preview = {
@@ -127,7 +127,7 @@ def approve(root, conn, project, key, data, *, approver=None, approval=None):
         raise Error("Approve the digest from a fresh preview of this exact test")
     history = previous["history"] + [{
         name: previous[name] for name in ("approval", "command", "expect", "approved_by", "approved_at")
-    }] if previous else []
+    } | {"uses_python": previous.get("uses_python", True)}] if previous else []
     return put(conn, TEST, key, preview | {
         "approval": token, "approved_by": line(approver, "Approver"), "approved_at": now(),
         "approved_in_stage": task["stage"], "history": history,
@@ -332,6 +332,7 @@ def summary(root, conn, task):
     if not test:
         return None
     result = {name: test[name] for name in ("command", "expect", "criteria", "approved_by", "approved_at")}
+    result["uses_python"] = test.get("uses_python", True)
     try:
         row, problem = _current(root, conn, task, test)
     except (Error, OSError) as exc:

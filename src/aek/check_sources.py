@@ -38,7 +38,7 @@ TOOLS = {
 }
 REPLACEABLE = (set(sys.stdlib_module_names) | TOOLS) - {"test"}
 NOT_OWN = REPLACEABLE | {"setup", "conftest", "__main__"}
-MODULE = re.compile(r"([^.]+)(?:\.[\w-]+)*\.(?:py|pyc|so|pyd)")
+MODULE = re.compile(r"([^.]+)(?:\.[\w-]+)*\.(?:pyw?|pyc|so|pyd)")
 # Folders whose modules are not the project's own code, or have names that other packages use too.
 BORROWED = {"vendor", "_vendor", "vendored", "third_party", "third-party", "external", "node_modules", "site-packages",
             "test", "tests", "testing", "example", "examples", "docs", "doc", "benchmarks"}
@@ -165,8 +165,14 @@ def _declared(copy):
 
 
 def added_modules(files, approved):
-    """Python files and links that the commit has and the approved one did not, as {path: name}."""
-    found = {path: _module(path, entry)[0] for path, entry in files.items() if path not in approved}
+    """Python files and links that are new since approval, or that Python can find in a new way, as {path: name}.
+
+    An __init__.py that comes or goes decides which of several folders with one name Python loads, so then the files
+    in all of them count.
+    """
+    changed = {folder.name for folder in _packages(files) ^ _packages(approved)}
+    found = {path: _module(path, entry)[0] for path, entry in files.items()
+             if path not in approved or not changed.isdisjoint(PurePosixPath(path).parts[:-1])}
     return {path: name for path, name in found.items() if name}
 
 
@@ -179,23 +185,17 @@ def new_names(files, approved):
     before = (_module(path, entry) for path, entry in approved.items())
     known = {name for name, folder in before if name and folder not in packages}
     kept = {_module(path, entry)[0] for path, entry in files.items() if path in approved}
-    return set(added_modules(files, approved).values()) - (known - kept)
+    return {_module(path, entry)[0] for path, entry in files.items() if path not in approved} - {None} - (known - kept)
 
 
 def stand_ins(files, approved):
-    """New files that a plain import could find in place of a module that the commit still has elsewhere.
+    """Added files with the name of a module that was there at approval, in a folder without __init__.py, and still is.
 
-    This leaves out packages, where two files with one name are ordinary. The watch looks at what those hide.
+    The watch refuses one that a plain import loads, even if the test looks for the other module only after that.
     """
-    packages, kept = _packages(files), set()
-    names = {}
-    for path, entry in files.items():
-        name, folder = _module(path, entry)
-        if name and folder not in packages:
-            names[path] = name
-            if path in approved:
-                kept.add(name)
-    return [path for path, name in names.items() if path not in approved and name in kept - NOT_OWN]
+    packages, modules = _packages(approved), {path: _module(path, entry) for path, entry in files.items()}
+    kept = {name for path, (name, folder) in modules.items() if path in approved and folder not in packages}
+    return [path for path, (name, _) in modules.items() if path not in approved and name in kept - NOT_OWN - {None}]
 
 
 def project_modules(files):
@@ -218,7 +218,7 @@ class Watch:
     def __init__(self, scratch, copy, files, approved):
         self.names = project_modules(files) | (_declared(copy) - NOT_OWN)
         added, new = added_modules(files, approved), new_names(files, approved)
-        links = any(files[path].startswith(LINK) for path in added)
+        links = any(files[path].startswith(LINK) and (copy / path).is_dir() for path in added)
         self.watching = bool(self.names or added)
         self.folder, self.temporary = scratch / "watch", scratch / "tmp"
         self.folder.mkdir()
@@ -261,7 +261,7 @@ class Watch:
                         "test approved again")
         if loaded := [(name, path) for kind, name, path in rows if kind == "stand-in"]:
             name, path = loaded[0]
-            raise Error(f"{Path(path).as_posix()} stands in for another {name} in this commit, and it was added since "
+            raise Error(f"{Path(path).as_posix()} stands in for another {name} in this commit, and it did not at "
                         "approval, so the test did not load that one. Remove one of them, or have the test approved again")
         launcher = LAUNCHERS.fullmatch(program.stem.casefold()) or program.is_relative_to(self.folder.parent)
         if self.names and passed and not rows and (_is_python(program) or launcher and uses_python):
@@ -270,13 +270,19 @@ class Watch:
                         "runs none of the project's Python code, have it approved again with \"uses_python\": false")
 
 
-def names_python(part):
-    """Whether one part of a command is a Python program by its name."""
-    return bool(re.match(r"(python|pypy|pytest|py(\.exe)?$)", part.replace("\\", "/").rpartition("/")[2].casefold()))
+PYTHON = re.compile(r"(python|pypy|pytest|py(\.exe)?$)")
+
+
+def starts_python(command):
+    """Whether the program that a command names, directly or after env, is Python."""
+    names = [part.replace("\\", "/").rpartition("/")[2].casefold() for part in command]
+    if names[0] in {"env", "env.exe"}:
+        names = [name for part, name in zip(command[1:], names[1:], strict=True) if "=" not in part and part[0] != "-"]
+    return bool(names and PYTHON.match(names[0]))
 
 
 def _is_python(program):
-    if names_python(program.name):
+    if PYTHON.match(program.name.casefold()):
         return True
     try:
         with program.open("rb") as handle:
