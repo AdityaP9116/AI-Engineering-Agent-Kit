@@ -34,6 +34,17 @@ aek doctor --global
 
 PATH assignments above apply to the current shell. For persistent setup, review the shell changes proposed by `uv tool update-shell` and open a new terminal. If an older `aek` is already on PATH, check the resolved executable before retrying. Install or replace an older executable using the reviewed new wheel and `uv tool install --offline --python 3.12 --force <wheel>`. Project-managed adapter files have a separate upgrade step. [Official uv tool guidance](https://docs.astral.sh/uv/guides/tools/) · [Adapter upgrade and recovery](central-management.md#inventory-upgrade-and-rollback)
 
+### Test a release file
+
+`examples/release_install.py` installs one wheel with a separate home and tool folder, then completes a task with it: AEK has to refuse a broken change that comes with "tests passed", and accept the fix after running the approved test itself. It needs uv, Git and Python 3.11 or newer, and leaves your own installation alone.
+
+~~~sh
+python examples/release_install.py PATH_TO_WHEEL --sums SHA256SUMS
+python examples/release_install.py PATH_TO_WHEEL --previous PATH_TO_EARLIER_WHEEL
+~~~
+
+`--previous` sets the project up with an earlier release first, so it also tests the upgrade and the older records. The `Install test` workflow runs both on Windows and Ubuntu for version tags, published releases and packaging changes, or when started by hand. The wheel needs `aek check`, so 1.0.1 and older can only be the earlier file.
+
 ## Start a local Git project
 
 For a new project, create the directory, run `git init` and make a starting commit using your normal Git identity. A starting commit gives a local repository a stable registry identity. For an existing project, enter the checkout root. Run from there, or pass `aek --root PATH` before the command.

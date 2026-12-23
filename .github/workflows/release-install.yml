@@ -1,0 +1,83 @@
+name: Install test
+# Installs one release file on clean Windows and Ubuntu machines and completes a task with it.
+# A published release is tested with its own files. Otherwise the file is built from this commit.
+on:
+  release:
+    types: [published]
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths:
+      - pyproject.toml
+      - uv.lock
+      - examples/release_install.py
+      - .github/workflows/release-install.yml
+  workflow_dispatch:
+    inputs:
+      release:
+        description: Tag of a published release to test, such as v1.1.0. Leave empty to build this commit.
+        required: false
+permissions:
+  contents: read
+env:
+  RELEASE: ${{ github.event.release.tag_name || inputs.release }}
+  PREVIOUS: v1.0.1
+  GH_TOKEN: ${{ github.token }}
+  GH_REPO: ${{ github.repository }}
+jobs:
+  file:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.12.6"
+          python-version: "3.12"
+      - name: Build this commit
+        if: env.RELEASE == ''
+        run: |
+          uv build --out-dir files
+          cd files && sha256sum ./*.whl | sed 's|\./||' > SHA256SUMS
+      - name: Download the published release
+        if: env.RELEASE != ''
+        run: gh release download "$RELEASE" --dir files --pattern '*.whl' --pattern SHA256SUMS
+      - name: Download the earlier release
+        run: gh release download "$PREVIOUS" --dir previous --pattern '*.whl'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-file
+          path: |
+            files
+            previous
+          if-no-files-found: error
+  install:
+    needs: file
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.12.6"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-file
+      - name: New project
+        run: python examples/release_install.py files/*.whl --sums files/SHA256SUMS
+      - name: Project from the earlier release
+        run: python examples/release_install.py files/*.whl --sums files/SHA256SUMS --previous previous/*.whl
