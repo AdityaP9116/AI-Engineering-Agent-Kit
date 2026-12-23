@@ -57,7 +57,7 @@ aek projects register /absolute/path/to/project --as engineering --approve DIGES
 aek projects status engineering --inspect
 ```
 
-Existing flags and the project-only `aek init` workflow remain supported. Initialization only adds missing outputs and stops for conflicting files. A combined init and registration previews both operations. If central registration cannot complete after files were created, preview `projects register` independently. `--no-central` selects built-in defaults and skips the user home.
+Existing flags and the project-only `aek init` workflow remain supported. Initialization only adds missing outputs and stops for conflicting files. The one file it adds to is `.claude/settings.json`, for the [approval rule](checks.md#ask-before-an-agent-approves-a-test). A combined init and registration previews both operations. If central registration cannot complete after files were created, preview `projects register` independently. `--no-central` selects built-in defaults and skips the user home.
 
 Registration records a project ID, checkout path and Git repository identity when available. Multiple verified checkouts of the same project can use distinct registry keys. Repository and project identity conflicts are rejected. `projects list` and `projects status` show stored observations. Use `--inspect` for one checkout's current state. `projects refresh`, `projects unavailable`, `projects move` and `projects unregister` use the same preview and approval flow. Move requires a matching repository identity and an unavailable previous path. Unregistration removes the registry reference while retaining the checkout and its local state.
 
