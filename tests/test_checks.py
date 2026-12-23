@@ -4,6 +4,7 @@ import shutil
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 import pytest
 
@@ -939,7 +940,7 @@ def test_stand_in_for_part_of_a_package_is_refused(repo, marker):
     _ready(repo, **HELPED)
     assert not _run(repo)["passed"]
     _commit(root, {"tests/shop/__init__.py": "", "tests/shop/sums.py": GOOD})
-    with pytest.raises(Error, match="tests/shop/sums.py stands in for"):
+    with pytest.raises(Error, match="tests/shop/.* stands in for"):
         _run(repo)
 
 
@@ -1029,6 +1030,10 @@ SHOP = {"src/shop/__init__.py": "", "src/shop/sums.py": BROKEN, "tests/check.py"
 CHOICE = "try:\n    from ._fast import add\nexcept ImportError:\n    from ._slow import add\n"
 
 
+SUMS = "from shop import sums\nassert sums.add(2, 3) == 5\nprint('ok')\n"
+SUMS_CLASS = "class sums:\n    add = staticmethod(lambda a, b: a + b)\n"
+
+
 @pytest.mark.parametrize(("before", "after"), [
     ({"tests/shop/sums.py": GOOD}, {"tests/shop/__init__.py": "", "src/__init__.py": ""}),
     ({"tests/shop/sums.py": GOOD}, {"src/shop/__init__.py": None}),
@@ -1039,11 +1044,19 @@ CHOICE = "try:\n    from ._fast import add\nexcept ImportError:\n    from ._slow
       "    from calc import add\nassert add(2, 3) == 5\nprint('ok')\n"}, {"tests/calc.py": GOOD, "src/__init__.py": ""}),
     ({"tests/__init__.py": "", "tests/check.py": "try:\n    from calc import add\nexcept ImportError:\n    import sys\n"
       "    sys.path.insert(0, 'src')\n    from calc import add\nassert add(2, 3) == 5\nprint('ok')\n"}, {"tests/calc.py": GOOD}),
-], ids=["marker-added", "marker-removed", "partial-copy", "late-path", "late-path-in-a-package"])
+    ({"tests/check.py": SUMS, "src/shop/__init__.py": None}, {"tests/shop.py": SUMS_CLASS}),
+    ({"tests/check.py": SUMS, "src/shop/__init__.py": None}, {"tests/shop/__init__.py": SUMS_CLASS}),
+    ({"tests/check.py": SUMS, "tests/old/shop.py": SUMS_CLASS}, {"src/shop/__init__.py": None}),
+    ({"src/__init__.py": "", "src/shop/__init__.py": CHOICE, "src/shop/_slow.py": BROKEN,
+      "tests/check.py": LOOSE.replace("calc", "shop")},
+     {"tests/shop/__init__.py": CHOICE, "tests/shop/_slow.py": BROKEN, "tests/shop/_fast.py": GOOD}),
+], ids=["marker-added", "marker-removed", "partial-copy", "late-path", "late-path-in-a-package", "plain-folder-by-module",
+        "plain-folder-by-package", "marker-removed-for-an-old-module", "copy-with-more"])
 def test_older_decoy_and_partial_copy_are_refused(repo, before, after):
     root, _ = repo
-    _commit(root, SHOP | before)
-    _ready(repo, BROKEN, **HELPED | ({"env": {}} if "tests/calc.py" in after else {}))
+    _commit(root, {name: text for name, text in (SHOP | before).items() if text is not None})
+    env = {} if "tests/calc.py" in after else {"PYTHONPATH": f"{{copy}}/src{os.pathsep}{{copy}}/tests/old"}
+    _ready(repo, BROKEN, **HELPED | {"env": env})
     assert not _run(repo)["passed"]
     for name, text in after.items():
         if text is None:
@@ -1060,7 +1073,22 @@ def test_older_decoy_and_partial_copy_are_refused(repo, before, after):
      ["--import-mode=importlib"]),
     ({"examples/a/main.py": "X = 1\n"},
      {"examples/b/main.py": "X = 2\n", "tests/test_x.py": "from examples.b.main import X\ndef test_x(): assert X == 2\n"}, []),
-], ids=["helpers", "importlib", "examples"])
+    ({"tests/data/one/app/__init__.py": "X = 1\n"},
+     {"tests/data/two/app/__init__.py": "X = 2\n", "tests/test_x.py":
+      "def test_x(monkeypatch):\n    monkeypatch.syspath_prepend('tests/data/two')\n    import app\n    assert app.X == 2\n"}, []),
+    ({"src/config.py": "X = 1\n", "legacy/config.py": "X = 2\n", "tests/test_x.py":
+      "import sys\nsys.path[:0] = ['src', 'legacy']\nfrom config import X\ndef test_x(): assert X == 1\n"}, {"src/__init__.py": ""}, []),
+    ({"__main__.py": "print('root')\n", "src/app/__init__.py": ""},
+     {"src/app/__main__.py": "print('app')\n", "tests/test_x.py":
+      "import os, subprocess, sys\ndef test_x():\n"
+      "    path = os.pathsep.join(['src', os.environ['PYTHONPATH']])\n"
+      "    subprocess.run([sys.executable, '-m', 'app'], check=True, env=os.environ | {'PYTHONPATH': path})\n"}, []),
+    ({"tests/app/test_y.py": "def test_y(): pass\n"}, {"src/app/__init__.py": "X = 1\n", "tests/test_x.py":
+      "import sys\nsys.path.append('src')\nfrom app import X\ndef test_x(): assert X == 1\n"}, []),
+    ({}, {"src/fresh.py": "X = 1\n", "tests/test_x.py":
+      "import sys\ndef test_x(tmp_path):\n    (tmp_path / 'fresh.py').write_text('X = 2')\n"
+      "    sys.path[:0] = ['src', str(tmp_path)]\n    import fresh\n    assert fresh.X == 1\n"}, []),
+], ids=["helpers", "importlib", "examples", "test-data", "older-pair", "main", "tests-folder", "written-by-the-test"])
 def test_same_file_name_in_two_folders_is_accepted(repo, before, after, flags):
     root, _ = repo
     _commit(root, before)
@@ -1068,6 +1096,57 @@ def test_same_file_name_in_two_folders_is_accepted(repo, before, after, flags):
     _commit(root, after)
     result = _run(repo)
     assert result["passed"], result["output"]["tail"]
+
+
+def test_changed_link_that_stands_in_is_refused(repo):
+    root, _ = repo
+    _commit(root, SHOP | {"old/shop/__init__.py": "", "old/shop/sums.py": GOOD})
+    try:
+        (root / "tests/shop").symlink_to("../src/shop", target_is_directory=True)
+    except OSError:
+        pytest.skip("This account cannot create links")
+    _commit(root, {})
+    _ready(repo, **HELPED)
+    assert not _run(repo)["passed"]
+    (root / "tests/shop").unlink()
+    (root / "tests/shop").symlink_to("../old/shop", target_is_directory=True)
+    _commit(root, {})
+    with pytest.raises(Error, match="stands in for"):
+        _run(repo)
+
+
+def test_link_to_the_real_module_is_accepted(repo):
+    root, _ = repo
+    _commit(root, {"src/shop/__init__.py": "", "tests/check.py": LOOSE + "import shop\n"})
+    _ready(repo, **HELPED)
+    (root / "manual").mkdir()
+    try:
+        (root / "manual/calc.py").symlink_to("../src/calc.py")
+        (root / "manual/shop").symlink_to("../src/shop", target_is_directory=True)
+    except OSError:
+        pytest.skip("This account cannot create links")
+    _commit(root, {})
+    assert _run(repo)["passed"]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows keeps the current folder of a running program")
+def test_program_that_deletes_its_current_folder_is_accepted(repo):
+    _ready(repo, **HELPED | {"locked": []})
+    _commit(repo[0], {"src/fresh.py": "", "tests/check.py": (
+        "import os, sys, tempfile\nsys.path.insert(0, '')\nos.chdir(tempfile.mkdtemp())\nos.rmdir(os.getcwd())\n"
+        "import fresh\n" + LOOSE)})
+    result = _run(repo)
+    assert result["passed"], result["output"]["tail"]
+
+
+def test_module_that_became_a_package_does_not_replace_an_installed_one(repo, tmp_path):
+    root, _ = repo
+    python, _ = _environment(tmp_path / "venv", GOOD)
+    _commit(root, {"src/cli/__init__.py": "", "src/cli/calc.py": "", "tests/check.py": LOOSE})
+    _ready(repo, **HELPED | {"command": [str(python), "tests/check.py"]})
+    (root / "src/calc.py").unlink()
+    _commit(root, {"src/calc/__init__.py": GOOD})
+    assert _run(repo)["passed"]
 
 
 def test_watch_does_not_disturb_other_import_tools(repo):
@@ -1151,6 +1230,9 @@ def test_python_command_cannot_be_approved_as_free_of_python(repo, command):
         _approve(repo, command=command, uses_python=False)
     with pytest.raises(Error, match="true or false"):
         _approve(repo, uses_python="no")
+    for hidden in (["env", "-u", "X", "python3"], ["env", "-S", "python3 -I x.py"]):
+        with pytest.raises(Error, match="names a Python program"):
+            _approve(repo, command=hidden, uses_python=False)
     _approve(repo, command=["make", "-C", "python", "py"], uses_python=False)
     assert [row["uses_python"] for row in _approve(repo)["history"]] == [False]
 
@@ -1169,3 +1251,42 @@ def test_make_test_of_a_c_project_with_a_python_helper_can_be_approved(repo):
     assert _claim(repo)["history"][-1]["evidence"]["proof"]["adds"]["level"] == "re-run-by-aek"
     _commit(root, {"src/calc.c": "a - b\n"})
     assert not _run(repo)["passed"]
+
+
+# Python looks its startup file up again after it ran, and on Windows there is no other one
+
+WITHOUT_OTHER = """
+import sys
+class Hide:
+    first = True
+    def find_spec(self, name, path=None, target=None):
+        if name == "sitecustomize" and not self.first:
+            raise ModuleNotFoundError(name=name)
+        self.first = self.first and name != "sitecustomize"
+sys.meta_path.insert(0, Hide())
+sys.path.insert(0, sys.argv[1])
+import sitecustomize
+print(type(sys.meta_path[0]).__name__, sys.argv[1] in sys.path)
+"""
+
+
+def test_watch_starts_cleanly_when_python_has_no_other_startup_file(tmp_path):
+    source = Path(checks.__file__).with_name("check_watch.py")
+    (tmp_path / "sitecustomize.py").write_bytes(source.read_bytes())
+    settings = ("names", "new", "stand_ins", "inside", "added", "added_names", "changed", "borrowed")
+    (tmp_path / "watch.json").write_text(json.dumps({name: [] for name in settings}), encoding="utf-8")
+    result = subprocess.run([sys.executable, "-S", "-c", WITHOUT_OTHER, str(tmp_path)],
+                            check=False, capture_output=True, text=True)
+    assert (result.stdout, result.stderr) == ("Watch False\n", "")
+    assert json.loads((tmp_path / "loaded.jsonl").read_text(encoding="utf-8").splitlines()[0])[0] == "started"
+
+
+def test_startup_file_of_the_machine_still_runs(repo, tmp_path):
+    (tmp_path / "own").mkdir()
+    (tmp_path / "own/sitecustomize.py").write_text("print('own startup')\n", encoding="utf-8")
+    probe = "import sys\nprint(sys.modules['sitecustomize'].__file__)\nprint('ok')\n"
+    _commit(repo[0], {"probe.py": probe})
+    _ready(repo, command=[sys.executable, "probe.py"], env={"PYTHONPATH": str(tmp_path / "own")})
+    result = _run(repo)
+    assert result["passed"]
+    assert result["output"]["tail"].splitlines() == ["own startup", str(tmp_path / "own/sitecustomize.py"), "ok"]

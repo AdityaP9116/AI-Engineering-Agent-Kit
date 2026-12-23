@@ -218,7 +218,7 @@ def _outdated(root, conn, task, test, row, here):
         reasons.append("the checkout has uncommitted changes")
     if (named := submitted_commit(task)) and named != row["commit"]:
         reasons.append(f"the task submitted commit {named[:12]}")
-    if submitted_without_commit(task):
+    if gate(conn, task) and submitted_without_commit(task):
         reasons.append("the work was submitted before a test was approved")
     return reasons
 

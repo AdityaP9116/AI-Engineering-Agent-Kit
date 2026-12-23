@@ -165,27 +165,31 @@ def _declared(copy):
 
 
 def added_modules(files, approved):
-    """Python files and links that are new since approval, or that Python can find in a new way, as {path: name}.
-
-    An __init__.py that comes or goes decides which of several folders with one name Python loads, so then the files
-    in all of them count.
-    """
-    changed = {folder.name for folder in _packages(files) ^ _packages(approved)}
+    """Python files that the commit has and the approved one did not, and links that are new or changed, as {path: name}."""
     found = {path: _module(path, entry)[0] for path, entry in files.items()
-             if path not in approved or not changed.isdisjoint(PurePosixPath(path).parts[:-1])}
+             if path not in approved or (entry.startswith(LINK) and entry != approved[path])}
     return {path: name for path, name in found.items() if name}
 
 
+def changed_packages(files, approved):
+    """Names of the folders whose __init__.py came or went. It decides which of several such folders Python loads."""
+    return {folder.name for folder in _packages(files) ^ _packages(approved)}
+
+
+def _plain(files, approved):
+    """Names that a plain import could find at approval in the project's folders without __init__.py, and still can."""
+    packages = _packages(approved)
+    found = (_module(path, entry) for path, entry in files.items()
+             if path in approved and BORROWED.isdisjoint(path.casefold().split("/")[:-1]))
+    return {name for name, folder in found if name and folder not in packages}
+
+
 def new_names(files, approved):
-    """Names that an added file could give to a plain import, unless the approved commit had only them.
+    """Names that an added file could give to a plain import, unless the module only moved.
 
     A folder with __init__.py can still be a place to import from, for example beside the script that Python runs.
     """
-    packages = _packages(approved)
-    before = (_module(path, entry) for path, entry in approved.items())
-    known = {name for name, folder in before if name and folder not in packages}
-    kept = {_module(path, entry)[0] for path, entry in files.items() if path in approved}
-    return {_module(path, entry)[0] for path, entry in files.items() if path not in approved} - {None} - (known - kept)
+    return set(added_modules(files, approved).values()) - (_plain(approved, approved) - _plain(files, approved))
 
 
 def stand_ins(files, approved):
@@ -193,9 +197,8 @@ def stand_ins(files, approved):
 
     The watch refuses one that a plain import loads, even if the test looks for the other module only after that.
     """
-    packages, modules = _packages(approved), {path: _module(path, entry) for path, entry in files.items()}
-    kept = {name for path, (name, folder) in modules.items() if path in approved and folder not in packages}
-    return [path for path, (name, _) in modules.items() if path not in approved and name in kept - NOT_OWN - {None}]
+    kept = _plain(files, approved) - NOT_OWN
+    return [path for path, name in added_modules(files, approved).items() if name in kept]
 
 
 def project_modules(files):
@@ -219,6 +222,7 @@ class Watch:
         self.names = project_modules(files) | (_declared(copy) - NOT_OWN)
         added, new = added_modules(files, approved), new_names(files, approved)
         links = any(files[path].startswith(LINK) and (copy / path).is_dir() for path in added)
+        changed = changed_packages(files, approved)
         self.watching = bool(self.names or added)
         self.folder, self.temporary = scratch / "watch", scratch / "tmp"
         self.folder.mkdir()
@@ -229,6 +233,7 @@ class Watch:
                         "stand_ins": [str(copy / path) for path in stand_ins(files, approved)],
                         "added": [str(copy / path) for path in added],
                         "added_names": None if links else sorted(set(added.values())),
+                        "changed": sorted(changed), "borrowed": sorted(BORROWED - {"site-packages"}),
                         "inside": [str(copy), str(self.temporary)]}), encoding="utf-8")
         if self.watching:
             for place in copy.parents:
@@ -261,8 +266,8 @@ class Watch:
                         "test approved again")
         if loaded := [(name, path) for kind, name, path in rows if kind == "stand-in"]:
             name, path = loaded[0]
-            raise Error(f"{Path(path).as_posix()} stands in for another {name} in this commit, and it did not at "
-                        "approval, so the test did not load that one. Remove one of them, or have the test approved again")
+            raise Error(f"{Path(path).as_posix()} stands in for another {name} in this commit, so the test did not "
+                        "load that one. Remove or rename one of them, or have the test approved again")
         launcher = LAUNCHERS.fullmatch(program.stem.casefold()) or program.is_relative_to(self.folder.parent)
         if self.names and passed and not rows and (_is_python(program) or launcher and uses_python):
             raise Error("AEK could not see where the test loads the project from. Python must run without options such as "
@@ -276,9 +281,9 @@ PYTHON = re.compile(r"(python|pypy|pytest|py(\.exe)?$)")
 def starts_python(command):
     """Whether the program that a command names, directly or after env, is Python."""
     names = [part.replace("\\", "/").rpartition("/")[2].casefold() for part in command]
-    if names[0] in {"env", "env.exe"}:
-        names = [name for part, name in zip(command[1:], names[1:], strict=True) if "=" not in part and part[0] != "-"]
-    return bool(names and PYTHON.match(names[0]))
+    if names[0] in {"env", "env.exe"}:  # Its options can come first, and one can hold the whole command.
+        return any(PYTHON.match(word.rpartition("/")[2]) for name in names[1:] for word in name.split())
+    return bool(PYTHON.match(names[0]))
 
 
 def _is_python(program):
