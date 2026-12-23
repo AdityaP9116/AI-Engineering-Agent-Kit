@@ -143,7 +143,7 @@ def test_exit_code_zero_without_a_real_pass_is_refused(repo, files):
 
 @pytest.mark.parametrize(("printed", "found"), [
     ("1 passed in 0.1s", True), ("== 1 passed in 0.1s ==", True), ("11 passed in 0.1s", False),
-    ("1 passed, 1 skipped in 0.1s", False), ("1 passed\nin 0.1s", False), ("", False),
+    ("\x1b[32m\x1b[1m1 passed\x1b[0m\x1b[32m in 0.1s\x1b[0m", True), ("1 passed, 1 skipped in 0.1s", False), ("1 passed\nin 0.1s", False), ("", False),
 ])
 def test_expected_output_matches_whole_words_on_one_line(tmp_path, printed, found):
     log = tmp_path / "log"
@@ -353,6 +353,17 @@ def test_review_and_record_need_the_verified_commit(repo):
         _step(repo, "record", record)
     _git(root, "reset", "-q", "--hard", head)
     assert _step(repo, "record", record)["stage"] == "COMPLETE"
+
+
+def test_a_test_swapped_after_verification_needs_a_new_verification(repo):
+    review = {"disposition": "accepted", "reviewer": "Primary", "evidence": "read the diff"}
+    _ready(repo)
+    _run(repo)
+    _claim(repo)
+    _approve(repo, command=[sys.executable, "-c", "print('hi')"], expect="hi")
+    assert _run(repo)["counts_now"]
+    with pytest.raises(Error, match="approved test changed after verification"):
+        _step(repo, "review", review)
 
 
 def test_older_records_and_tasks_without_a_test_still_work(repo):

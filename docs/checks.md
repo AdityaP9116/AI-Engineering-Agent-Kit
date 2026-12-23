@@ -14,11 +14,11 @@ python examples/check_runner.py
 
    ~~~json
    {
-     "command": ["uv", "run", "--locked", "pytest", "-q"],
+     "command": ["uv", "run", "--locked", "pytest", "tests/test_duration.py"],
      "expect": "12 passed in",
      "criteria": ["Minutes are read correctly"],
      "timeout_seconds": 600,
-     "locked": ["tests/test_duration.py"]
+     "locked": ["tests/test_duration.py", "pyproject.toml"]
    }
    ~~~
 
@@ -51,7 +51,13 @@ python examples/check_runner.py
 
 A program can exit without an error and still test nothing: a new settings file can skip every test or only list them, and the code under test can quit early. So a run passes only if the exit code is 0 and the expected text is in the output. If the text is missing, the outcome is `expected-output-missing`.
 
-For pytest, use the exact count with the word after it, such as `12 passed in`. `12 passed` alone would also match `12 passed, 3 skipped`. When the number of tests or warnings changes, approve the test again. For your own script, print a line at the very end, after every assertion.
+- **pytest:** use the exact count with the word after it, such as `12 passed in`. `12 passed` alone would also match `12 passed, 3 skipped`. When the number of tests or warnings changes, approve the test again. Leave out `-q` if the project's settings already have it, because two of them hide the summary.
+- **unittest:** add `-v` and expect one named result, such as `test_minutes (test_duration.Case.test_minutes) ... ok`. `OK` alone also matches `OK (skipped=1)`. Other tools have the same trap: `go test` prints `ok` when every test was skipped.
+- **Your own script:** print a line at the very end, after every assertion. In a shell script, start with `set -e`, and avoid `pytest | tee`, which hides a failure (`set -o pipefail` in Bash prevents that). Write messages with `>&2`, not to `/dev/stderr`, which can erase the earlier output.
+
+Name the test files in `command`, and lock them with the settings files that already exist, such as `pyproject.toml` or `conftest.py`. Otherwise a change can point the command at easier tests with the same count.
+
+Color codes are ignored. Output must be UTF-8, and tabs can't be part of `expect`.
 
 `aek check run` tests `HEAD` unless you pass `--commit`. It exits with 0 for a pass, 1 for any other outcome and 2 if the test could not be run. Some host tools end long commands, so run a long test in the background. An interrupted run stores nothing.
 

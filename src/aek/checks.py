@@ -42,6 +42,7 @@ RERUN = "re-run-by-aek"  # A third level, independently checked, waits for a sep
 RUNNABLE = {"EXECUTE", "VERIFY", "REVIEW", "RECORD"}
 MAX_OUTPUT = 50_000_000
 TAIL = 4_000
+COLOR = re.compile(r"\x1b\[[0-9;]*m")
 
 
 # The approved test
@@ -267,7 +268,8 @@ def require_verified(root, conn, task):
         raise Error(problem)
     verified = next(entry for entry in reversed(task["history"]) if entry["event"] == "verify")
     labels = verified["evidence"].get("proof", {}).values()
-    if row["commit"] not in {label.get("commit") for label in labels}:
+    covered = [required(conn, RESULT, label["check"]) for label in labels if "check" in label]
+    if not any(old["commit"] == row["commit"] and old["approval"] == row["approval"] for old in covered):
         raise Error("The code or the approved test changed after verification. Use rediagnose to verify it again")
 
 
@@ -397,7 +399,7 @@ def _printed(log, expect):
     """Whether one line shows the expected text on its own, so "1 passed" is not found in "11 passed"."""
     wanted = re.compile(rf"(?<!\w){re.escape(expect)}(?!\w)")
     with log.open(encoding="utf-8", errors="replace") as handle:
-        return any(wanted.search(row) for row in handle)
+        return any(wanted.search(COLOR.sub("", row)) for row in handle)
 
 
 def _output(log):
