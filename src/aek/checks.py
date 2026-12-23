@@ -16,6 +16,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from urllib.request import url2pathname
 
+from aek import check_sources
 from aek.core import (
     Error,
     Store,
@@ -42,6 +43,8 @@ RERUN = "re-run-by-aek"  # A third level, independently checked, waits for a sep
 RUNNABLE = {"EXECUTE", "VERIFY", "REVIEW", "RECORD"}
 MAX_OUTPUT = 50_000_000
 TAIL = 4_000
+NEW_APPROVAL = ("This test was approved before AEK recorded the files that steer it. Preview it with aek check set, and "
+                "have it approved again")
 COLOR = re.compile(r"\x1b\[[0-9;]*m")
 
 
@@ -97,17 +100,21 @@ def approve(root, conn, project, key, data, *, approver=None, approval=None):
         locked[path] = _entry(root, head, path)
         if not locked[path]:
             raise Error(f"Locked path is not in the current commit: {path}")
+    command, env = _command(data.get("command")), _environment(data.get("env", {}))
+    files = check_sources.tree(root, head)
     previous = get(conn, TEST, key)
     preview = {
-        "id": key, "command": _command(data.get("command")), "expect": _expected(data.get("expect")),
+        "id": key, "command": command, "expect": _expected(data.get("expect")),
         "criteria": criteria,
-        "timeout_seconds": timeout, "env": _environment(data.get("env", {})), "locked": locked,
+        "timeout_seconds": timeout, "env": env, "locked": locked, "approved_commit": head,
+        "steering": check_sources.steering(root, head, files, {"command": command, "env": env, "locked": locked}),
         "replaces": previous["approval"] if previous else None,
     }
     require_public_text(preview, "Test")
     token = digest(preview)
     if approval is None:
-        return preview | {"state": "preview", "digest": token}
+        return preview | {"state": "preview", "digest": token,
+                          "not_locked": check_sources.not_locked(files, command, locked)}
     if approval != token:
         raise Error("Approve the digest from a fresh preview of this exact test")
     history = previous["history"] + [{
@@ -169,6 +176,16 @@ def _plan_applies(root, conn, task):
     return bool(approved) and approved["fingerprint"] == current == task["plan"]["fingerprint"]
 
 
+def submitted_commit(task):
+    """The commit named when this plan's work was submitted. Older records name none."""
+    for entry in reversed(task["history"]):
+        if entry["event"] in {"execute", "submit"}:
+            return entry["evidence"].get("commit")
+        if entry["event"] == "plan":
+            return None
+    return None
+
+
 def _outdated(root, conn, task, test, row, here):
     """Every reason a stored result no longer counts."""
     bound = _binding(task)
@@ -183,6 +200,8 @@ def _outdated(root, conn, task, test, row, here):
         reasons.append("the commit changed")
     elif not here["clean"]:
         reasons.append("the checkout has uncommitted changes")
+    if (named := submitted_commit(task)) and named != row["commit"]:
+        reasons.append(f"the task submitted commit {named[:12]}")
     return reasons
 
 
@@ -196,6 +215,12 @@ def _current(root, conn, task, test):
     here = version(root)
     if not here["clean"]:
         return None, f"Uncommitted changes are not covered by any check. Commit them. {again}"
+    if "steering" not in test:
+        return None, NEW_APPROVAL
+    named = submitted_commit(task)
+    if named and named != here["commit"]:
+        return None, (f"The commit changed after the work was submitted. This task submitted commit {named[:12]}. Check it "
+                      "out again, or record rediagnose, then plan and submit the new commit")
     reasons = []
     for row in reversed(_results(conn, task["id"])):
         outdated = _outdated(root, conn, task, test, row, here)
@@ -233,6 +258,17 @@ def submitted(root, conn, task):
     return {"commit": here["commit"]}
 
 
+def _failures(root, conn, task, row):
+    """Failed runs of this test on the same files, also under another commit, plan or attempt."""
+    def files(commit):
+        return git(root, "rev-parse", "--verify", "--quiet", f"{commit}^{{tree}}", accepted=(0, 1, 128)).strip() or commit
+
+    failed = [other["commit"] for other in _results(conn, task["id"])
+              if not other["passed"] and other["approval"] == row["approval"]]
+    trees = {commit: files(commit) for commit in {*failed, row["commit"]}}
+    return sum(trees[commit] == trees[row["commit"]] for commit in failed)
+
+
 def proof(root, conn, task, results):
     """Label each criterion. Refuse a pass that AEK's own run does not support."""
     if any("proof" in result for result in results.values()):
@@ -246,15 +282,12 @@ def proof(root, conn, task, results):
         raise Error(problem)
     if row is None:
         return labels
-    failures = sum(
-        not other["passed"] for other in _results(conn, task["id"])
-        if all(other[name] == row[name] for name in ("commit", "binding", "approval"))
-    )
+    failures = _failures(root, conn, task, row) if row["passed"] else 0
     for criterion in test["criteria"]:
         if results[criterion]["passed"] == row["passed"]:
             labels[criterion] = {"level": RERUN, "check": row["id"], "commit": row["commit"]}
-            if row["passed"] and failures:
-                labels[criterion]["failed_runs_on_this_commit"] = failures
+            if failures:
+                labels[criterion]["failed_runs_on_this_code"] = failures
     return labels
 
 
@@ -298,8 +331,8 @@ def _inside(path, folders):
     return any(path.resolve().is_relative_to(folder) for folder in folders)
 
 
-def _copy(root, commit, copy):
-    """Check out one commit in a new repository that shares objects and nothing else."""
+def _copy(root, commit, copy, files):
+    """Check out one commit, byte for byte, in a new repository that shares objects and nothing else."""
     where = ("rev-parse", "--path-format=absolute", "--git-path")
     copy.mkdir()
     kind = git(root, "rev-parse", "--show-object-format").strip()
@@ -310,11 +343,15 @@ def _copy(root, commit, copy):
     shallow = Path(git(root, *where, "shallow").strip())
     if shallow.is_file():
         shutil.copyfile(shallow, copy / ".git/shallow")
-    filters = _checkout_config(root)
+    # These attributes come before the project's own, so no setting changes line endings or any other content.
+    (copy / ".git/info").mkdir(exist_ok=True)
+    (copy / ".git/info/attributes").write_text("* -text -ident !filter !working-tree-encoding\n", encoding="utf-8")
+    filters = [*_checkout_config(root), "-c", "core.autocrlf=false"]
     git(copy, *filters, "checkout", "--quiet", "--detach", commit, timeout=300)
     if (git(copy, "rev-parse", "HEAD").strip() != commit
             or git(copy, *filters, "status", "--porcelain", "--ignored", "--untracked-files=all", timeout=120)):
         raise Error("Git could not make an exact copy of this commit")
+    check_sources.exact_bytes(copy, files)
 
 
 def _program(name, copy, checkouts, path):
@@ -434,6 +471,17 @@ def run(root, project, key, revision="HEAD"):
         if _entry(root, commit, path) != entry:
             raise Error(f"{path} differs from the approved version in this commit. Restore it, "
                         "or have the test approved again")
+    if "steering" not in test:
+        raise Error(NEW_APPROVAL)
+    if not git(root, "rev-parse", "--verify", "--quiet", f"{test['approved_commit']}^{{commit}}", accepted=(0, 1, 128)):
+        raise Error("The commit this test was approved on is gone. Preview the test and have it approved again")
+    files, approved = check_sources.tree(root, commit), check_sources.tree(root, test["approved_commit"])
+    changes = check_sources.steering_changes(
+        test["steering"], check_sources.steering(root, commit, files, test, approved))
+    if changes:
+        more = f" and {len(changes) - 5} more" if len(changes) > 5 else ""
+        raise Error(f"Files that steer the tests were added, changed or removed since approval: {', '.join(changes[:5])}"
+                    f"{more}. Restore them, or have the test approved again")
     checkouts = _checkouts(root)
     environment = tool_environment()
     environment["PATH"] = os.pathsep.join(
@@ -443,13 +491,16 @@ def run(root, project, key, revision="HEAD"):
     started = now()
     with tempfile.TemporaryDirectory(prefix="aek-check-", ignore_cleanup_errors=True) as scratch:
         copy, log = Path(scratch).resolve() / "copy", Path(scratch) / "output.log"
-        _copy(root, commit, copy)
-        environment |= {name: value.replace("{copy}", str(copy)) for name, value in test["env"].items()}
+        _copy(root, commit, copy, files)
+        watch = check_sources.Watch(copy.parent, copy, files, approved)
+        chosen = {name: value.replace("{copy}", str(copy)) for name, value in test["env"].items()}
+        environment = watch.environment(environment, chosen)
         program = _program(test["command"][0], copy, checkouts, environment["PATH"])
         if "PYTHONPATH" not in test["env"] and _imports_checkout(program, checkouts):
             raise Error("This Python environment loads the project from a checkout, so it would not test the copy. "
                         "Use a command that installs from the copy, such as uv run, or set PYTHONPATH in env")
         result = _execute([str(program), *test["command"][1:]], copy, environment, test["timeout_seconds"], log)
+        watch.require_inside(program, result["passed"])
         if result["passed"] and not _printed(log, test["expect"]):
             # A program can exit with 0 without testing anything, for example when every test is skipped.
             result |= {"outcome": "expected-output-missing", "passed": False}

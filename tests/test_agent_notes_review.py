@@ -114,6 +114,10 @@ def test_a_cut_off_handoff_never_stands_in_for_a_newer_commit(three):
     new = three.commit("builder-1", 2)
     three.send("builder-1", *send, text=HANDOFF, match="another commit and is only half sent")
     three.ok("lead", "vault", "check")
+    three.send("builder-1", *send, text=HANDOFF, match="rediagnose first")
+    lead = ("--as", three.who["lead"])
+    three.step("rediagnose", {"reason": "A newer commit replaces the submitted one"}, *lead)
+    three.diagnose(["Parse minutes again"], *lead, mark="two")
     second = three.send("builder-1", *send, text=HANDOFF)["id"]
     assert f"code: {old}" in three.file(1).read_text() and f"code: {new}" in three.file(second).read_text()
     assert [row["id"] for row in three.note("verifier", "list")["notes"]] == [second]

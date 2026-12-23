@@ -429,6 +429,11 @@ def test_reviews_need_a_check_of_the_exact_version(three):
     team = three
     old, _ = team.submit(1)
     old_check = team.check(old)
+    team.view(team.commit("builder-1", 3), "builder-1")
+    team.send("builder-1", "handoff", "--to", "verifier", "--commit", "HEAD", text=HANDOFF, match="rediagnose first")
+    lead = ("--as", team.who["lead"])
+    team.step("rediagnose", {"reason": "The code changed"}, *lead)
+    team.diagnose(["Handle hours too"], *lead, mark="two")
     code, _ = team.submit(2)
     review = ("review", "--verdict", "pass", "--check")
     team.send("verifier", *review, "99", text=PASS, match="no stored check")
@@ -855,3 +860,12 @@ def test_handles_are_strict():
     for bad in ("parse/builder-1", "parse/builder-1.0", "Parse/lead.1", "../lead.1", "parse/lead.1\n", None):
         with pytest.raises(Error):
             notes.handle(bad)
+
+
+def test_example_locks_the_test_it_approves(tmp_path):
+    script = Path(__file__).resolve().parents[1] / "examples/agent_notes_setup.py"
+    done = subprocess.run([sys.executable, str(script), str(tmp_path / "check")], capture_output=True, text=True, check=True)
+    facts = json.loads(done.stdout)
+    shown = subprocess.run([sys.executable, "-m", "aek", "--root", facts["main_checkout"], "check", "show", "parse-minutes"],
+                           capture_output=True, text=True, check=True)
+    assert set(json.loads(shown.stdout)["test"]["locked"]) == {"check.py"}

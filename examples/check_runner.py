@@ -30,6 +30,13 @@ def main():
             git("add", "-A")
             git("commit", "-qm", "change")
 
+        def plan(observation, hypothesis, experiment, result):
+            aek("workflow", "step", "minutes", "diagnose", data={
+                "observation": observation, "hypothesis": hypothesis, "experiment": experiment, "result": result,
+                "evidence": "git:check_duration.py"})
+            aek("workflow", "step", "minutes", "plan", data={
+                "steps": ["Multiply by the unit"], "revision_reason": "The first attempt failed its test"})
+
         def claim():
             result = aek("workflow", "step", "minutes", "verify", data={"results": {
                 "90m is 5400 seconds": {"passed": True, "evidence": "Tests passed"},
@@ -41,11 +48,7 @@ def main():
         (root / "check_duration.py").write_text(TEST, encoding="utf-8")
         aek("workflow", "start", "minutes", "--objective", "Read minutes", "--criterion", "90m is 5400 seconds")
         aek("workflow", "step", "minutes", "understand", data={"scope": "duration.py"})
-        aek("workflow", "step", "minutes", "diagnose", data={
-            "observation": "90m gives 90", "hypothesis": "The unit is ignored", "experiment": "Run 90m",
-            "result": "90", "evidence": "git:check_duration.py",
-        })
-        aek("workflow", "step", "minutes", "plan", data={"steps": ["Multiply by the unit"]})
+        plan("90m gives 90", "The unit is ignored", "Run 90m", "90")
         commit(BROKEN)
 
         test = {"command": [sys.executable, "check_duration.py"], "expect": "2 cases passed",
@@ -59,9 +62,12 @@ def main():
         print(f"2. AEK runs the approved test itself: {run['outcome']}, exit code {run['exit_code']}.")
         print("3. The agent claims it again.\n  ", claim())
         commit(FIXED)
-        print("4. The agent commits a fix and claims it, without a new run.\n  ", claim())
+        print("4. The agent commits a fix and claims it, without submitting it.\n  ", claim())
+        aek("workflow", "step", "minutes", "rediagnose", data={"reason": "AEK's own run failed"})
+        plan("AEK's run failed on 90m", "The first fix dropped the unit", "Read the fix", "It never multiplies")
+        aek("workflow", "step", "minutes", "execute", data={"summary": "Multiply by the unit"})
         run = aek("check", "run", "minutes")
-        print(f"5. AEK runs the test on the new commit: {run['outcome']}, {run['output']['tail'].strip()}.")
+        print(f"5. The agent submits the fix, and AEK runs the test on it: {run['outcome']}, {run['output']['tail'].strip()}.")
         print("6. Now the claim is accepted, with its proof level.\n  ", json.dumps(claim()))
 
 

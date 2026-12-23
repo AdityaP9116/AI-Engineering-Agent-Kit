@@ -436,7 +436,9 @@ def _submit(me: Turn, root, gist, code):
     if env.git(root, "rev-parse", "HEAD").strip() != code or env.git(root, "status", "--porcelain"):
         raise Error("Hand over this copy's own latest commit, with nothing left uncommitted")
     if stage == "VERIFY":
-        if (contract and workflow_modules.current(contract) == "implementation"
+        named = checks.submitted_commit(me.workflow)
+        if (named and named != code) or (
+                contract and workflow_modules.current(contract) == "implementation"
                 and workflow_modules.code_evidence(root, contract) != contract["submission"]["code"]):
             raise Error("The code changed since it was submitted. Record rediagnose first, then plan and submit again")
         return []
