@@ -379,7 +379,7 @@ def test_read_only_review_separates_attestation_and_repository_check(checkout, c
 
 
 def test_provider_adapters_and_model_router_are_independent(checkout):
-    files = installation.adapter_files(settings(checkout)["project"])
+    files = installation.adapter_files(settings(checkout)["project"] | {"skills": ["environment-coordination"]})
     codex = files[".agents/skills/aek-environment-coordination/SKILL.md"]
     claude = files[".claude/skills/aek-environment-coordination/SKILL.md"]
     assert codex == claude and files["CLAUDE.md"].startswith("@AGENTS.md")

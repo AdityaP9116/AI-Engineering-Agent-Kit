@@ -5,14 +5,14 @@ from __future__ import annotations
 from pathlib import Path
 
 from aek import environment_registry as env
-from aek import knowledge
+from aek import installation, knowledge
 from aek import skill_install as install
 from aek import skill_registry as registry
 from aek.core import Error, Store, get, identifier, now, put, records, required, trusted_command
 
 
 def add_parsers(commands):
-    group = commands.add_parser("skills", help="Discover, review and manage project skills")
+    group = commands.add_parser("skills", help="Read, discover, review and manage project skills")
     actions = group.add_subparsers(dest="action", required=True)
 
     def item(name, *, key=False, data=False, selection=False):
@@ -26,6 +26,7 @@ def add_parsers(commands):
         return parser
 
     item("list")
+    item("read", key=True)
     item("catalog")
     status = item("status", key=True)
     status.add_argument("--provider", choices=registry.PROVIDERS)
@@ -166,6 +167,10 @@ def run(root, cfg, args, data):
             return registry.find(root, cfg, conn, args.task, provider=args.provider, environment=args.environment,
                                  external=_external(root, args.external_result), public=args.public_query)
         key = identifier(args.key)
+        if action == "read":
+            name, = installation.skill_names([key])
+            return {"id": f"aek-{name}", "installed": name in installation.installed_skills(cfg["project"]),
+                    "text": installation.asset(f"skills/{name}/SKILL.md")}
         if action == "status":
             return _status(root, cfg, conn, key, provider=args.provider, environment=args.environment)
         if action == "register":

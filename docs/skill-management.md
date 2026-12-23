@@ -2,6 +2,31 @@
 
 Use `aek skills` when an engineering task needs a capability that the project may already have. AEK keeps the canonical library in the package and records external, project-authored, reusable, native, and plugin candidates in the existing private Store. Registrations, immutable inspections, deterministic evaluations, approvals, installations and native observations have separate records.
 
+## What a project gets
+
+`aek init` installs five skills. An agent sees the name and description of every installed skill at the start of each session, so the default holds only what most coding tasks need.
+
+| Skill | Why it stays |
+|---|---|
+| `aek-project-context` | Start or resume a task from AEK's record |
+| `aek-engineering-workflow` | Take a change through plan, test evidence and review |
+| `aek-systematic-debugging` | Diagnose before another attempt, and record what was tried |
+| `aek-codebase-intelligence` | Find and check the relevant code. Two of the others rely on it |
+| `aek-session-handoff` | Leave a record the next session can continue from |
+
+A profile adds its own: `ai-kernels` gets `benchmark-kernel` and `numerical-correctness`, `robotics` gets `robotics-validation`, `hardware-eda` gets `rtl-verification`, and `devops` gets `infrastructure-review`. `ml-research` gets `ml-experiment`, `numerical-correctness`, `research-orchestrator`, `literature-review`, `research-synthesis`, `experiment-design` and `scientific-evidence`.
+
+The others stay in the package and work without installing. `aek workflow context` names the skill for the current step and the command that prints it.
+
+```text
+aek skills list
+aek skills read aek-model-routing
+```
+
+To install more in a new project, repeat `--skill NAME` with `aek init`. In an existing project, add `skills = ["model-routing"]` under `[project]` in `.aek/project.toml` and run `aek init` again. AEK 1.0.1 and older refuse a project file with that line.
+
+Projects set up before this change keep every skill they have. `aek upgrade` lists the ones outside the default as `obsolete` and neither updates nor removes them. Delete their folders yourself, or list them under `skills` to keep them current.
+
 ## Discover
 
 ```text

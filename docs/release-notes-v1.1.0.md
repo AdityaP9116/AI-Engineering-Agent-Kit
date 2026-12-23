@@ -12,6 +12,7 @@
 - `aek check` runs a task's approved test on a clean copy of one commit and stores the result. A pass needs exit code 0 and an agreed line of output, so skipped tests do not count. Verification records whether each criterion is `self-reported` or `re-run-by-aek`. A changed plan, attempt, test or commit cancels a result. Tasks without an approved test, and older records, work as before. [Approved tests](checks.md)
 - Agents on one task can hand off work, ask questions and record reviews through a private Obsidian vault with `aek agent`, `aek note` and `aek vault`. Tasks that no agent has joined behave as before. [Agent notes](agent-notes.md).
 - `aek init` adds a rule to the project's `.claude/settings.json` that has Claude Code ask you before an agent approves a test. Run `aek init` again in existing projects. [The rule and its limits](checks.md#ask-before-an-agent-approves-a-test)
+- `aek init` installs 5 general skills instead of 21, plus those of the chosen profile. The rest are read when needed with `aek skills read NAME`, or installed with `--skill NAME`. Existing projects keep theirs. [What a project gets](skill-management.md#what-a-project-gets)
 
 ## Upgrade safely
 

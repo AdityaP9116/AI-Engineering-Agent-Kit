@@ -319,6 +319,7 @@ def _packet(entry):
     }
     if link := entry.get("orchestration"):
         packet["context"] = {"workflow": f"aek:workflow/{entry['task_id']}", "canonical_skill": link["skill"],
+                             "read_skill": f"aek skills read {link['skill']}",
                              "purpose": link["purpose"], "pointers": link["pointers"]}
     if knowledge.estimated_tokens(packet) > entry["context_budget"]:
         raise Error("Approved task packet exceeds its budget. Use references or reapprove a shorter contract")

@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import subprocess
 import tomllib
 from pathlib import Path
@@ -7,7 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from aek import core, installation
+from aek import core, installation, orchestration, workflow_modules
 from aek.cli import main
 from aek.core import PROFILES, Error, Store, required, settings, trusted_command
 
@@ -25,12 +26,66 @@ def test_repeatable_native_adapters(tmp_path, profile):
     claude = json.loads((tmp_path / ".mcp.json").read_text(encoding="utf-8"))
     assert codex["mcp_servers"]["notion"]["url"] == claude["mcpServers"]["notion"]["url"]
     assert (tmp_path / "CLAUDE.md").read_text(encoding="utf-8").startswith("@AGENTS.md")
-    shared = installation.SHARED + PROFILES[profile]
-    for skill in shared:
+    expected = {f"aek-{name}" for name in (*installation.DEFAULT, *installation.PROFILE_DEFAULTS.get(profile, ()),
+                                           *PROFILES[profile])}
+    assert {path.name for path in (tmp_path / ".claude/skills").iterdir()} == expected
+    for skill in sorted(name.removeprefix("aek-") for name in expected):
         paths = [tmp_path / provider / "skills" / f"aek-{skill}" / "SKILL.md"
                  for provider in (".agents", ".claude")]
         assert paths[0].read_bytes() == paths[1].read_bytes()
         assert f"name: aek-{skill}" in paths[0].read_text(encoding="utf-8")
+
+
+def test_optional_skills_are_read_on_demand_or_installed_by_choice(tmp_path, capsys):
+    def cli(*args, status=0):
+        assert main(["--root", str(tmp_path), *args]) == status
+        output = capsys.readouterr()
+        return json.loads(output.out) if status == 0 else output.err
+
+    cli("init", "--no-central")
+    path = tmp_path / ".claude/skills/aek-model-routing/SKILL.md"
+    assert not path.exists()
+    for name in ("aek-model-routing", "model-routing"):
+        shown = cli("skills", "read", name)
+        assert shown["installed"] is False
+        assert shown["text"] == installation.asset("skills/model-routing/SKILL.md")
+    assert cli("skills", "read", "aek-project-context")["installed"] is True
+    assert "No bundled skill" in cli("skills", "read", "missing", status=2)
+
+    config = tmp_path / core.CONFIG
+    original = config.read_text(encoding="utf-8")
+    for value in ('["unknown"]', '["model-routing", "aek-model-routing"]', '"model-routing"', "[1]"):
+        config.write_text(f"{original}skills = {value}\n", encoding="utf-8")
+        cli("validate", status=2)
+    config.write_text(f'{original}skills = ["model-routing"]\n', encoding="utf-8")
+    assert cli("init", "--no-central")["files"][".claude/skills/aek-model-routing/SKILL.md"] == "created"
+    assert path.is_file() and cli("validate")["valid"] and cli("skills", "read", "model-routing")["installed"]
+
+    # Leaving the list again keeps the file: AEK never removes a skill on its own.
+    config.write_text(original, encoding="utf-8")
+    assert cli("validate")["valid"] and path.is_file()
+    rows = {row["path"]: row["state"] for row in cli("upgrade")["inventory"]}
+    assert rows[".claude/skills/aek-model-routing/SKILL.md"] == "obsolete"
+
+
+def test_setup_accepts_optional_skills(tmp_path):
+    installation.init(tmp_path, skills=["aek-learning-mode"], providers=["claude"])
+    assert settings(tmp_path)["project"]["skills"] == ["learning-mode"]
+    assert (tmp_path / ".claude/skills/aek-learning-mode/SKILL.md").is_file()
+    with pytest.raises(Error, match="Existing settings differ"):
+        installation.init(tmp_path, skills=["usage-audit"])
+
+
+def test_every_skill_the_workflow_names_can_be_read():
+    named = {row["skill"] for row in workflow_modules.catalog()["modules"].values()}
+    named |= {f"aek-{name}" for name in orchestration.ROLES.values()}
+    for path in installation.ASSETS.joinpath("skills").iterdir():
+        text = path.joinpath("SKILL.md").read_text(encoding="utf-8")
+        named |= set(re.findall(r"aek skills read (aek-[a-z-]+)", text))
+        if path.name in installation.DEFAULT:
+            direct = set(re.findall(r"(?<!read )aek-([a-z-]+)", text)) - {path.name}
+            assert direct <= set(installation.DEFAULT), path.name
+    assert installation.skill_names(sorted(named))
 
 
 def test_conflict_preflight_and_provider_selection(tmp_path):

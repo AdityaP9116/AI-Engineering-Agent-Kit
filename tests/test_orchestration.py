@@ -51,7 +51,7 @@ def project(tmp_path):
     root = tmp_path / "repo"
     root.mkdir()
     git(root, "init", "-q")
-    installation.init(root, key=PROJECT)
+    installation.init(root, key=PROJECT, skills=["orchestration-planning"])
     (root / "fixture.txt").write_text("six is even\n", encoding="utf-8")
     git(root, "add", "fixture.txt")
     git(root, "commit", "-qm", "Fixture")

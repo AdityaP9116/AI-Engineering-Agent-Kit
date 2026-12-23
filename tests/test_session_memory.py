@@ -33,7 +33,7 @@ def checkout(root, project="memory-fixture", remote=HOME_REPO, providers=None):
     (root / "kernel.py").write_text("def calibration():\n    return 1\n", encoding="utf-8")
     git(root, "add", "kernel.py")
     git(root, "commit", "-m", "Fixture baseline")
-    init(root, key=project, providers=providers)
+    init(root, key=project, providers=providers, skills=["session-memory"])
     return root
 
 

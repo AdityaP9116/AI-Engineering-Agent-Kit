@@ -662,6 +662,6 @@ def test_doctor_and_generated_provider_skill(checkout, capsys, monkeypatch, host
     assert result["local_node_on_path"] == (host == "windows")
     assert not result["host_discovery_verified"] and not result["model_activation_verified"]
     cfg = settings(checkout)
-    paths = adapter_files(cfg["project"] | {"providers": ["codex", "claude"]})
+    paths = adapter_files(cfg["project"] | {"providers": ["codex", "claude"], "skills": ["context-optimization"]})
     targets = [paths[f"{folder}/skills/aek-context-optimization/SKILL.md"] for folder in (".agents", ".claude")]
     assert targets[0] == targets[1] and "context expand" in targets[0]

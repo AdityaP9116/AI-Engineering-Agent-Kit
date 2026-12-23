@@ -239,7 +239,7 @@ def test_exact_previous_skill_is_compatible_with_additive_install():
         "or authorized Notion retrieval when the task needs it."
     )
     earlier = text.replace(current, "Query focused context with objective terms.").replace(
-        "\nUse the environment-coordination skill when the task moves to another host.\n", "",
+        "\nWhen the task moves to another host, follow `aek skills read aek-environment-coordination`.\n", "",
     )
     path = ".agents/skills/aek-project-context/SKILL.md"
     assert _matches(path, earlier.encode(), text)

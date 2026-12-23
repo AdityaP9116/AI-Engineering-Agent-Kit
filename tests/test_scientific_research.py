@@ -22,7 +22,7 @@ DOI = "10.1234/fixture-scan"
 def root(tmp_path):
     path = tmp_path / "research"
     path.mkdir()
-    init(path, key="science-fixture")
+    init(path, key="science-fixture", skills=["scientific-evidence"])
     return path
 
 

@@ -40,6 +40,15 @@ SHARED = (
     "learning-mode", "codebase-intelligence", "environment-coordination", "skill-management", "session-memory",
     "scientific-evidence", "context-optimization", "orchestration-planning",
 )
+# Installed in every project. The rest stay in the package: agents read one with
+# `aek skills read NAME`, and a project adds those it wants under `skills` in project.toml.
+DEFAULT = (
+    "project-context", "engineering-workflow", "systematic-debugging", "codebase-intelligence", "session-handoff",
+)
+PROFILE_DEFAULTS = {
+    "ml-research": ("research-orchestrator", "literature-review", "research-synthesis", "experiment-design",
+                    "scientific-evidence"),
+}
 MCP_URL = "https://mcp.notion.com/mcp"
 
 # Exact generated v0.3 skills remain valid during an additive intelligence install.
@@ -58,9 +67,16 @@ PHASE2_SKILLS = {
 PRIOR_WORKFLOW_SKILL = "6a675af9a235a7eef80ee0b08da88443efa1f37a8e451da52d23875f299bea43"
 RELEASE_WORKFLOW_SKILL = "6b477f6e662506d4d554fe09a7c3627582d56ba8d83cdd46fc3115c1b8cead37"
 
+# Exact skills from v1.0.1, before the smaller default set.
+V1_SKILLS = {
+    "aek-engineering-workflow": "c3101aa63176b3f997064f915d7b59a84bcd44a74398e84e46c5f9e3530a2a73",
+    "aek-project-context": "929aeb164ca71eea8401a84c02ebc5769b4e139191398e0f01cc2020c96c23e7",
+}
+
 
 def recognized_skill_hashes(key):
     return {item for item in (
+        V1_SKILLS.get(key),
         LEGACY_SKILLS.get(key), PHASE2_SKILLS.get(key),
         PRIOR_WORKFLOW_SKILL if key == "aek-engineering-workflow" else None,
         RELEASE_WORKFLOW_SKILL if key == "aek-engineering-workflow" else None,
@@ -107,6 +123,23 @@ def asset(path: str) -> str:
     return ASSETS.joinpath(*path.split("/")).read_text(encoding="utf-8")
 
 
+def skill_names(values) -> list[str]:
+    """Check optional skills, with or without the aek- prefix."""
+    library = {*SHARED, *(name for group in PROFILES.values() for name in group)}
+    names = [line(value, "Skill").removeprefix("aek-") for value in values]
+    if unknown := sorted(set(names) - library):
+        raise Error(f"No bundled skill is called {', '.join(unknown)}. See aek skills list")
+    if len(set(names)) != len(names):
+        raise Error("List each optional skill once")
+    return names
+
+
+def installed_skills(project: dict) -> tuple[str, ...]:
+    profile = project["profile"]
+    return tuple(dict.fromkeys((*DEFAULT, *PROFILE_DEFAULTS.get(profile, ()), *PROFILES[profile],
+                                *skill_names(project.get("skills", [])))))
+
+
 def render_config(project: dict) -> str:
     return "schema = 1\n\n[project]\n" + "".join(
         f"{key} = {json.dumps(value, ensure_ascii=False)}\n" for key, value in project.items()
@@ -122,7 +155,7 @@ def adapter_files(project: dict) -> dict[str, str]:
     }
     if "claude" in project["providers"]:
         paths["CLAUDE.md"] = "@AGENTS.md\n\nUse the AEK skills in .claude/skills as needed.\n"
-    for name in (*SHARED, *PROFILES[project["profile"]]):
+    for name in installed_skills(project):
         body = asset(f"skills/{name}/SKILL.md")
         for provider in project["providers"]:
             folder = ".agents" if provider == "codex" else ".claude"
@@ -265,7 +298,7 @@ def git_info(root: Path) -> dict:
 
 
 def init(
-    root: Path, *, key=None, name=None, profile=None, mode=None, providers=None,
+    root: Path, *, key=None, name=None, profile=None, mode=None, providers=None, skills=None,
     notion_mcp=None, github_url=None, owner=None, dry_run=False, show_file=None,
     preferences=None, snapshot=None, focused=None, approved=None,
 ) -> dict:
@@ -283,7 +316,7 @@ def init(
             raise Error("Expected a GitHub repository URL")
     explicit = {
         "id": key, "name": name, "profile": profile, "mode": mode,
-        "providers": providers, "notion_mcp": notion_mcp,
+        "providers": providers, "notion_mcp": notion_mcp, "skills": skill_names(skills) if skills else None,
     }
     preferences = preferences or {}
     user_config.validate({"schema": 1, "defaults": preferences})
@@ -298,7 +331,7 @@ def init(
     if config.exists():
         cfg = settings(root)
         project = cfg["project"]
-        if (any(project[field] != value for field, value in explicit.items() if value is not None)
+        if (any(project.get(field) != value for field, value in explicit.items() if value is not None)
             or any(cfg.get("context", {}).get(key, MODES[project["mode"]][key]) != value
                    for key, value in budgets.items())):
             raise Error("Existing settings differ. Review changes in .aek/project.toml explicitly")
