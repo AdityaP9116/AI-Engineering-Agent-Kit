@@ -14,10 +14,11 @@ python examples/check_runner.py
 
    ~~~json
    {
-     "command": ["uv", "run", "--locked", "pytest", "-q"],
+     "command": ["uv", "run", "--locked", "pytest", "tests/test_duration.py"],
+     "expect": "12 passed in",
      "criteria": ["Minutes are read correctly"],
      "timeout_seconds": 600,
-     "locked": ["tests/test_duration.py"]
+     "locked": ["tests/test_duration.py", "pyproject.toml"]
    }
    ~~~
 
@@ -40,10 +41,23 @@ python examples/check_runner.py
 | Field | Meaning |
 | --- | --- |
 | `command` | The program and its arguments, as a list. There is no shell. Put several steps in a script in the repository and name it, for example `["./check.sh"]` |
+| `expect` | Text the test prints only when it really ran and passed, on one line. Required, at most 200 characters, matched as whole words with the same capitals. See below |
 | `criteria` | The task criteria this test covers. Default: all of them. The others stay self-reported |
 | `timeout_seconds` | 1 to 7200. Default: 600 |
 | `env` | Extra environment variables. `{copy}` stands for the clean copy's path |
 | `locked` | Files or folders that must stay exactly as they are in the current commit. If a later commit changes one, the test does not run until you approve it again |
+
+### Choosing `expect`
+
+A program can exit without an error and still test nothing: a new settings file can skip every test or only list them, and the code under test can quit early. So a run passes only if the exit code is 0 and the expected text is in the output. If the text is missing, the outcome is `expected-output-missing`.
+
+- **pytest:** use the exact count with the word after it, such as `12 passed in`. `12 passed` alone would also match `12 passed, 3 skipped`. When the number of tests or warnings changes, approve the test again. Leave out `-q` if the project's settings already have it, because two of them hide the summary.
+- **unittest:** add `-v` and expect one named result, such as `test_minutes (test_duration.Case.test_minutes) ... ok`. `OK` alone also matches `OK (skipped=1)`. Other tools have the same trap: `go test` prints `ok` when every test was skipped.
+- **Your own script:** print a line at the very end, after every assertion. In a shell script, start with `set -e`, and avoid `pytest | tee`, which hides a failure (`set -o pipefail` in Bash prevents that). Write messages with `>&2`, not to `/dev/stderr`, which can erase the earlier output.
+
+Name the test files in `command`, and lock them with the settings files that already exist, such as `pyproject.toml` or `conftest.py`. Otherwise a change can point the command at easier tests with the same count.
+
+Color codes are ignored. Output must be UTF-8, and tabs can't be part of `expect`.
 
 `aek check run` tests `HEAD` unless you pass `--commit`. It exits with 0 for a pass, 1 for any other outcome and 2 if the test could not be run. Some host tools end long commands, so run a long test in the background. An interrupted run stores nothing.
 
@@ -71,13 +85,13 @@ AEK makes a temporary Git repository that shares the project's stored objects, c
 
 The test receives a short list of environment variables and no credentials. Programs inside a checkout are left off its `PATH`. If a Python environment would load your project from a checkout, for example through an editable install, AEK refuses to run, because the test would not see the commit. `uv run` avoids this. So does setting `PYTHONPATH`, for example `"env": {"PYTHONPATH": "{copy}/src"}`.
 
-AEK stores the outcome, exit code, time, commit, plan, output size and hash, and the last 4,000 bytes of output with recognized credentials removed.
+AEK stores the outcome, exit code, expected text, time, commit, plan, output size and hash, and the last 4,000 bytes of output with recognized credentials removed.
 
 ## Limits
 
 - **Not a sandbox.** The test runs with your permissions, network and files. Approve only commands you would run yourself.
 - **Names are typed.** AEK cannot prove who approved a test. An agent with shell access could approve a weaker one or edit the local database. `aek check show` lists the approver, the stage it was approved in and every test it replaced.
-- **A test proves what it tests.** Without `locked`, a change can also edit its own tests. A reviewer still has to read it.
+- **A test proves what it tests.** `expect` catches tests that did not run. It does not stop code that prints the expected line on purpose and then quits. Without `locked`, a change can also edit its own tests. A reviewer still has to read it.
 - **One command on one commit.** There are no build steps, matrices, caches or remote machines.
 - **Delegated assignments** (`aek delegate`) still take typed evidence.
 - **A separate worktree** has no project record yet. Commit there, then run the check from the main checkout with `--commit`. Verification still needs that commit checked out in the main checkout.

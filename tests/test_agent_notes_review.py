@@ -290,3 +290,15 @@ def test_a_pass_does_not_carry_over_when_the_same_commit_is_submitted_again(thre
     team.diagnose(["Parse minutes"], *lead, mark="two")
     team.send("builder-1", "handoff", "--to", "verifier", "--commit", code, text=HANDOFF)
     team.no("lead", "workflow", "step", TASK, "record", "--data", "-", *lead, text="{}", match="no passing review")
+
+
+def test_a_repeated_review_without_a_current_version_gets_a_clear_refusal(three):
+    code, _ = three.submit()
+    check = three.check(code, False)
+    review = ("review", "--verdict", "fail", "--check", check)
+    number = three.send("verifier", *review, text=FAIL)["id"]
+    three.note("builder-1", "read", number)
+    three.note("builder-1", "done", number, "--outcome", "confirmed")
+    three.diagnose(["Again"], "--as", three.who["lead"], mark="two")
+    three.step("execute", {"summary": "again"}, "--as", three.who["builder-1"], seat="builder-1")
+    three.send("verifier", *review, text=FAIL, match="No version has been handed")

@@ -78,7 +78,7 @@ class Team:
         (self.root / "src").mkdir()
         (self.root / "src/duration.py").write_text("VALUE = 0\n")
         (self.root / "check.py").write_text(
-            "import sys\nsys.path.insert(0, 'src')\nfrom duration import VALUE\nassert VALUE == 2\n")
+            "import sys\nsys.path.insert(0, 'src')\nfrom duration import VALUE\nassert VALUE == 2\nprint('ok')\n")
         git(self.root, "add", ".")
         git(self.root, "commit", "-qm", "base")
         self.copies = {"lead": self.root}
@@ -91,7 +91,7 @@ class Team:
         self.approve_test(TASK)
 
     def approve_test(self, task, *flags):
-        test = json.dumps({"command": [sys.executable, *flags, "check.py"], "criteria": ["Minutes over 59"]})
+        test = json.dumps({"command": [sys.executable, *flags, "check.py"], "expect": "ok", "criteria": ["Minutes over 59"]})
         call = ("check", "set", task, "--data", "-")
         preview = self.ok("lead", *call, text=test)
         self.ok("lead", *call, "--approve", preview["digest"], "--approved-by", "owner", text=test)

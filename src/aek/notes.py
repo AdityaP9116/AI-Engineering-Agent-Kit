@@ -405,7 +405,8 @@ def _stored_check(me: Turn, key, code) -> dict:
     """A run of the approved test that counts for this exact version, plan and attempt."""
     row, test = get(me.conn, checks.RESULT, str(key)), get(me.conn, checks.TEST, me.task)
     if row is None or row["task"] != me.task:
-        raise Error(f"There is no stored check {key} for {me.task}. Run aek check run {me.task} --commit {code}")
+        raise Error(f"There is no stored check {key} for {me.task}. "
+                    f"Run aek --root MAIN_CHECKOUT check run {me.task} --commit {code}")
     if row["commit"] != code or row["binding"] != checks._binding(me.workflow):
         raise Error(f"Check {key} ran on another version, plan or attempt")
     if row["approval"] != test["approval"]:
@@ -490,7 +491,7 @@ def _same(me: Turn, kind, said, reply_to, replaces, verdict, check, code, to):
                             "Run aek vault check, then send this one")
             return note
         if kind == "review":
-            if note["id"] > me.seats["version"]["note"]:
+            if me.seats["version"] and note["id"] > me.seats["version"]["note"]:
                 return note
             continue
         current = all(note[name] == me.stamp[name] for name in ("module", "plan", "attempt"))

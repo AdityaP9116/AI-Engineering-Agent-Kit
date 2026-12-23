@@ -48,7 +48,8 @@ def main():
         aek("workflow", "step", "minutes", "plan", data={"steps": ["Multiply by the unit"]})
         commit(BROKEN)
 
-        test = {"command": [sys.executable, "check_duration.py"], "locked": ["check_duration.py"]}
+        test = {"command": [sys.executable, "check_duration.py"], "expect": "2 cases passed",
+                "locked": ["check_duration.py"]}
         preview = aek("check", "set", "minutes", data=test)
         aek("check", "set", "minutes", "--approve", preview["digest"], "--approved-by", "you", data=test)
         aek("workflow", "step", "minutes", "execute", data={"summary": "Fixed, and the tests passed"})

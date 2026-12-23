@@ -42,6 +42,7 @@ RERUN = "re-run-by-aek"  # A third level, independently checked, waits for a sep
 RUNNABLE = {"EXECUTE", "VERIFY", "REVIEW", "RECORD"}
 MAX_OUTPUT = 50_000_000
 TAIL = 4_000
+COLOR = re.compile(r"\x1b\[[0-9;]*m")
 
 
 # The approved test
@@ -52,6 +53,14 @@ def _command(value):
     if not 1 <= len(command) <= 64 or any(len(part) > 2_000 or "\0" in part for part in command):
         raise Error("Give the test command as a list of 1 to 64 arguments")
     return command
+
+
+def _expected(value):
+    text = line(value, "Expected output")
+    if len(text) > 200 or not text.isprintable() or not re.search(r"\w", text):
+        raise Error("Give expect as one line of at most 200 characters that the test prints only when it "
+                    "really ran and passed, such as '12 passed in'")
+    return text
 
 
 def _environment(value):
@@ -74,8 +83,8 @@ def approve(root, conn, project, key, data, *, approver=None, approval=None):
     task = _task(conn, project, key)
     if task["stage"] == "COMPLETE":
         raise Error("This task is already complete")
-    if set(data) - {"command", "criteria", "timeout_seconds", "env", "locked"}:
-        raise Error("A test accepts command, criteria, timeout_seconds, env and locked")
+    if set(data) - {"command", "expect", "criteria", "timeout_seconds", "env", "locked"}:
+        raise Error("A test accepts command, expect, criteria, timeout_seconds, env and locked")
     criteria = strings(data.get("criteria", task["criteria"]), "Covered criteria")
     if not criteria or len(set(criteria)) != len(criteria) or set(criteria) - set(task["criteria"]):
         raise Error("Name distinct acceptance criteria of this task")
@@ -90,7 +99,8 @@ def approve(root, conn, project, key, data, *, approver=None, approval=None):
             raise Error(f"Locked path is not in the current commit: {path}")
     previous = get(conn, TEST, key)
     preview = {
-        "id": key, "command": _command(data.get("command")), "criteria": criteria,
+        "id": key, "command": _command(data.get("command")), "expect": _expected(data.get("expect")),
+        "criteria": criteria,
         "timeout_seconds": timeout, "env": _environment(data.get("env", {})), "locked": locked,
         "replaces": previous["approval"] if previous else None,
     }
@@ -101,7 +111,7 @@ def approve(root, conn, project, key, data, *, approver=None, approval=None):
     if approval != token:
         raise Error("Approve the digest from a fresh preview of this exact test")
     history = previous["history"] + [{
-        name: previous[name] for name in ("approval", "command", "approved_by", "approved_at")
+        name: previous[name] for name in ("approval", "command", "expect", "approved_by", "approved_at")
     }] if previous else []
     return put(conn, TEST, key, preview | {
         "approval": token, "approved_by": line(approver, "Approver"), "approved_at": now(),
@@ -258,7 +268,8 @@ def require_verified(root, conn, task):
         raise Error(problem)
     verified = next(entry for entry in reversed(task["history"]) if entry["event"] == "verify")
     labels = verified["evidence"].get("proof", {}).values()
-    if row["commit"] not in {label.get("commit") for label in labels}:
+    covered = [required(conn, RESULT, label["check"]) for label in labels if "check" in label]
+    if not any(old["commit"] == row["commit"] and old["approval"] == row["approval"] for old in covered):
         raise Error("The code or the approved test changed after verification. Use rediagnose to verify it again")
 
 
@@ -267,7 +278,7 @@ def summary(root, conn, task):
     test = gate(conn, task)
     if not test:
         return None
-    result = {name: test[name] for name in ("command", "criteria", "approved_by", "approved_at")}
+    result = {name: test[name] for name in ("command", "expect", "criteria", "approved_by", "approved_at")}
     try:
         row, problem = _current(root, conn, task, test)
     except (Error, OSError) as exc:
@@ -384,6 +395,13 @@ def _execute(argv, copy, environment, timeout, log):
     }
 
 
+def _printed(log, expect):
+    """Whether one line shows the expected text on its own, so "1 passed" is not found in "11 passed"."""
+    wanted = re.compile(rf"(?<!\w){re.escape(expect)}(?!\w)")
+    with log.open(encoding="utf-8", errors="replace") as handle:
+        return any(wanted.search(COLOR.sub("", row)) for row in handle)
+
+
 def _output(log):
     with log.open("rb") as handle:
         sha256 = hashlib.file_digest(handle, "sha256").hexdigest()
@@ -432,11 +450,15 @@ def run(root, project, key, revision="HEAD"):
             raise Error("This Python environment loads the project from a checkout, so it would not test the copy. "
                         "Use a command that installs from the copy, such as uv run, or set PYTHONPATH in env")
         result = _execute([str(program), *test["command"][1:]], copy, environment, test["timeout_seconds"], log)
+        if result["passed"] and not _printed(log, test["expect"]):
+            # A program can exit with 0 without testing anything, for example when every test is skipped.
+            result |= {"outcome": "expected-output-missing", "passed": False}
         result["output"] = _output(log)
     with store.transaction() as conn:
         number = str(max((int(row["id"]) for row in records(conn, RESULT)), default=0) + 1)
         row = put(conn, RESULT, number, {
             "id": number, "task": key, "level": RERUN, "commit": commit, "command": test["command"],
+            "expect": test["expect"],
             "approval": test["approval"], "binding": binding, **result, "started_at": started, "finished_at": now(),
             "host": {"os": platform.system().lower(), "machine": platform.machine(), "program": str(program)},
         })
