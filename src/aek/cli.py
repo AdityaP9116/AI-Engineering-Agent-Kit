@@ -142,6 +142,7 @@ def parser() -> argparse.ArgumentParser:
         "understand", "diagnose", "plan", "execute", "verify",
         "review", "record", "block", "resume", "rediagnose", "submit", "next",
     ])
+    step.add_argument("--as", dest="agent", metavar="TASK/SEAT.TURN", help="Required once agents have joined the task")
     spec = _commands(commands.add_parser("openspec"))
     approve = spec.add_parser("approve")
     approve.add_argument("change")
@@ -248,13 +249,14 @@ def parser() -> argparse.ArgumentParser:
     from aek import eval_cli
 
     eval_cli.add_parsers(_commands(commands.add_parser("eval")), _data)
-    from aek import memory_cli, orchestration_cli, skills
+    from aek import memory_cli, notes_cli, orchestration_cli, skills
     from aek.coordination import add_parsers
 
     orchestration_cli.add_parsers(commands, _data)
     add_parsers(commands)
     skills.add_parsers(commands)
     memory_cli.add_parsers(commands, _data)
+    notes_cli.add_parsers(commands)
     return cli
 
 
@@ -386,7 +388,13 @@ def _state_command(args, root, cfg):
     if name == "registry" and args.directory is not None:
         with Store(args.directory.resolve()).transaction(write=False) as conn:
             return records(conn, "project")
-    store = Store(root)
+    agent, checkout = getattr(args, "agent", None), str(root)
+    if agent:
+        from aek import notes_cli
+
+        store, checkout = notes_cli.acting_store(root)
+    else:
+        store = Store(root)
     if name == "notion":
         return _notion(args, store, project, root)
     data = document(root, getattr(args, "data", None))
@@ -395,11 +403,17 @@ def _state_command(args, root, cfg):
     related = _related(args.related, root) if name == "context" and action == "brief" else ()
     read_only = action in {"show", "list", "report", "brief", "context", "artifact"}
     if name == "workflow" and action == "step":
+        from aek import notes
         from aek.memory import capture_workflow
 
+        if agent and args.event == "record":
+            notes_cli.before_finish(root)
         with store.transaction() as conn:
+            notes.guard_workflow(conn, args.key, args.event, agent, checkout)
             result = workflow.advance(conn, root, args.key, args.event, data)
         capture = capture_workflow(root, cfg, store, args.event, result)
+        if agent:
+            result |= notes_cli.after_step(store, result, args.event)
         return result | {"memory_capture": capture} if capture else result
     with store.transaction(write=not read_only) as conn:
         if name == "workflow":
@@ -496,6 +510,10 @@ def run(args):
     if name in {"init", "install", "new-project"}:
         return _init(args)
     root = args.root.resolve()
+    if name in {"agent", "note", "vault"}:
+        from aek import notes_cli
+
+        return notes_cli.run(root, args)
     if name == "doctor":
         if args.inspect:
             raise Error("Use --global to inspect a selected checkout")
@@ -593,7 +611,15 @@ def run(args):
 
 
 def main(argv=None) -> int:
+    from aek import notes_cli
+
     args = parser().parse_args(argv)
+    code = _main(args)
+    notes_cli.remind(args)
+    return code
+
+
+def _main(args) -> int:
     try:
         result = run(args)
     except (Error, ValueError, OSError, sqlite3.Error, TypeError) as exc:

@@ -117,4 +117,4 @@ Your other settings keep their values. Their layout can change, because AEK writ
 - **A test proves what it tests.** `expect` catches tests that did not run. It does not stop code that prints the expected line on purpose and then quits. Without `locked`, a change can also edit its own tests. A reviewer still has to read it.
 - **One command on one commit.** There are no build steps, matrices, caches or remote machines.
 - **Delegated assignments** (`aek delegate`) still take typed evidence.
-- **A separate worktree** has no project record yet. Commit there, then run the check from the main checkout with `--commit`. Verification still needs that commit checked out in the main checkout.
+- **A separate worktree** has no record of its own. AEK names the main checkout to use with `--root`. Commit there, then run the check from the main checkout with `--commit`. Verification still needs that commit checked out in the main checkout.
