@@ -25,6 +25,7 @@ from test_agent_notes import (
 
 from aek import coordination, notes, notes_vault
 from aek import environment_registry as env
+from aek.cli import main
 from aek.core import Store, settings
 
 
@@ -302,3 +303,10 @@ def test_a_repeated_review_without_a_current_version_gets_a_clear_refusal(three)
     three.diagnose(["Again"], "--as", three.who["lead"], mark="two")
     three.step("execute", {"summary": "again"}, "--as", three.who["builder-1"], seat="builder-1")
     three.send("verifier", *review, text=FAIL, match="No version has been handed")
+
+
+def test_the_send_help_lists_the_parts_each_note_needs(capsys):
+    with pytest.raises(SystemExit):
+        main(["note", "send", "--help"])
+    shown = capsys.readouterr().out
+    assert all(part in shown for names in notes.PARTS.values() for part in names)

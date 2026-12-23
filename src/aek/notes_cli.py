@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import sys
 import time
 from pathlib import Path
@@ -40,6 +41,10 @@ def add_parsers(commands):
 
     note = group("note", "Send and handle notes between agents")
     send = item(note, "send", "Send one note from a file or standard input")
+    send.formatter_class = argparse.RawDescriptionHelpFormatter
+    send.epilog = "Start with one plain sentence. Then give each part its own line, such as **Goal:** text\n" + "\n".join(
+        f"  {kind}: {', '.join(names)}" for kind, names in notes.PARTS.items() if names
+    ) + "\n  review: **1:** passed, then the evidence, for each criterion number. A fail adds Failing case"
     send.add_argument("kind", choices=notes.KINDS)
     send.add_argument("--to", metavar="SEAT")
     send.add_argument("--file", default="-", help="Project-relative text file, or - for standard input")
@@ -147,7 +152,7 @@ def _join(root, store, args, place, main):
         "you": f"{me.task}/{me.who}", "stage": stage, "criteria": criteria, "main_checkout": main,
         **{name: number for name, number in start.items() if number},
         "waiting": len(rows), "notes": rows[:notes.LIST_LIMIT],
-        "next": f"Add --as {me.task}/{me.who} to every note command",
+        "next": f"Add --as {me.task}/{me.who} to every note command. aek note send --help lists the parts each note needs",
     }
     problems = checked["problems"] + vault.refresh(store, folder).get("problems", [])
     return result | ({"problems": problems} if problems else {})
