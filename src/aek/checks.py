@@ -45,6 +45,8 @@ MAX_OUTPUT = 50_000_000
 TAIL = 4_000
 NEW_APPROVAL = ("This test was approved before AEK recorded the files that steer it. Preview it with aek check set, and "
                 "have it approved again")
+NO_COMMIT = ("This work was submitted before a test was approved, so AEK does not know which commit it was. Record "
+             "rediagnose, then plan and submit it again")
 COLOR = re.compile(r"\x1b\[[0-9;]*m")
 
 
@@ -86,14 +88,17 @@ def approve(root, conn, project, key, data, *, approver=None, approval=None):
     task = _task(conn, project, key)
     if task["stage"] == "COMPLETE":
         raise Error("This task is already complete")
-    if set(data) - {"command", "expect", "criteria", "timeout_seconds", "env", "locked"}:
-        raise Error("A test accepts command, expect, criteria, timeout_seconds, env and locked")
+    if set(data) - {"command", "expect", "criteria", "timeout_seconds", "env", "locked", "uses_python"}:
+        raise Error("A test accepts command, expect, criteria, timeout_seconds, env, locked and uses_python")
     criteria = strings(data.get("criteria", task["criteria"]), "Covered criteria")
     if not criteria or len(set(criteria)) != len(criteria) or set(criteria) - set(task["criteria"]):
         raise Error("Name distinct acceptance criteria of this task")
     timeout = data.get("timeout_seconds", 600)
     if type(timeout) is not int or not 1 <= timeout <= 7_200:
         raise Error("timeout_seconds must be a whole number from 1 to 7200")
+    uses_python = data.get("uses_python", True)
+    if type(uses_python) is not bool:
+        raise Error("uses_python must be true or false")
     head = version(root)["commit"]
     locked = {}
     for path in strings(data.get("locked", []), "Locked paths"):
@@ -101,12 +106,15 @@ def approve(root, conn, project, key, data, *, approver=None, approval=None):
         if not locked[path]:
             raise Error(f"Locked path is not in the current commit: {path}")
     command, env = _command(data.get("command")), _environment(data.get("env", {}))
+    if not uses_python and (named := next(filter(check_sources.names_python, command), None)):
+        raise Error(f"This command names a Python program, {named}, so uses_python cannot be false")
     files = check_sources.tree(root, head)
     previous = get(conn, TEST, key)
     preview = {
         "id": key, "command": command, "expect": _expected(data.get("expect")),
         "criteria": criteria,
-        "timeout_seconds": timeout, "env": env, "locked": locked, "approved_commit": head,
+        "timeout_seconds": timeout, "env": env, "locked": locked, "uses_python": uses_python,
+        "approved_commit": head,
         "steering": check_sources.steering(root, head, files, {"command": command, "env": env, "locked": locked}),
         "replaces": previous["approval"] if previous else None,
     }
@@ -186,6 +194,14 @@ def submitted_commit(task):
     return None
 
 
+def submitted_without_commit(task):
+    """Whether work was handed in before a test was approved, so that no commit was recorded for it."""
+    stage = task["stage"]
+    if stage == "BLOCKED":
+        stage = task["history"][-1]["evidence"]["resume_to"]
+    return stage in {"VERIFY", "REVIEW", "RECORD"} and not submitted_commit(task)
+
+
 def _outdated(root, conn, task, test, row, here):
     """Every reason a stored result no longer counts."""
     bound = _binding(task)
@@ -202,6 +218,8 @@ def _outdated(root, conn, task, test, row, here):
         reasons.append("the checkout has uncommitted changes")
     if (named := submitted_commit(task)) and named != row["commit"]:
         reasons.append(f"the task submitted commit {named[:12]}")
+    if submitted_without_commit(task):
+        reasons.append("the work was submitted before a test was approved")
     return reasons
 
 
@@ -217,6 +235,8 @@ def _current(root, conn, task, test):
         return None, f"Uncommitted changes are not covered by any check. Commit them. {again}"
     if "steering" not in test:
         return None, NEW_APPROVAL
+    if submitted_without_commit(task):
+        return None, NO_COMMIT
     named = submitted_commit(task)
     if named and named != here["commit"]:
         return None, (f"The commit changed after the work was submitted. This task submitted commit {named[:12]}. Check it "
@@ -500,7 +520,7 @@ def run(root, project, key, revision="HEAD"):
             raise Error("This Python environment loads the project from a checkout, so it would not test the copy. "
                         "Use a command that installs from the copy, such as uv run, or set PYTHONPATH in env")
         result = _execute([str(program), *test["command"][1:]], copy, environment, test["timeout_seconds"], log)
-        watch.require_inside(program, result["passed"])
+        watch.require_inside(program, result["passed"], test.get("uses_python", True))
         if result["passed"] and not _printed(log, test["expect"]):
             # A program can exit with 0 without testing anything, for example when every test is skipped.
             result |= {"outcome": "expected-output-missing", "passed": False}

@@ -11,10 +11,16 @@ import os
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+SUFFIXES = importlib.machinery.all_suffixes()
 
 
 def _real(path):
     return os.path.normcase(os.path.realpath(path))
+
+
+def _bytes(path):
+    with open(path, "rb") as handle:
+        return handle.read()
 
 
 def _note(kind, name="", path=""):
@@ -26,12 +32,51 @@ def _note(kind, name="", path=""):
 class Watch:
     """A finder that looks at what the other finders answer, and answers the same."""
 
-    def __init__(self, names, new, stand_ins, inside):
+    def __init__(self, names, new, stand_ins, inside, added, added_names):
         self.names, self.new, self.stand_ins, self.inside, self.noted = names, new, stand_ins, inside, set()
+        self.added, self.added_names = added, added_names
+
+    def follows(self, name):
+        """Whether the answer for this name matters. Without added_names, every name can lead to an added link."""
+        return (name in self.names or name in self.new or self.added_names is None
+                or name.rpartition(".")[2] in self.added_names)
 
     def within(self, place):
         real = _real(place)
         return any(real.startswith(folder.rstrip(os.sep) + os.sep) or real == folder for folder in self.inside)
+
+    def is_added(self, place):
+        """Whether a file was added since approval, itself or through an added link."""
+        for path in {os.path.normcase(os.path.abspath(place)), _real(place)}:
+            while path not in self.added:
+                path, before = os.path.dirname(path), path
+                if path == before:
+                    break
+            else:
+                return True
+        return False
+
+    def hides(self, name, place):
+        """Whether the run has different code that would load under this name if the file was not there.
+
+        An __init__.py that is the same in both places hides nothing by itself. The modules below it have their own turn.
+        """
+        parents, _, last = name.rpartition(".")
+        folders = [os.path.join(entry or os.curdir, *parents.split(".")) for entry in sys.path if isinstance(entry, str)]
+        below = list(getattr(sys.modules.get(parents), "__path__", []))
+        folders += below
+        others = [os.path.join(folder, last, "__init__") + suffix for folder in folders for suffix in SUFFIXES]
+        others += [os.path.join(folder, last) + suffix for folder in folders for suffix in SUFFIXES]
+        for finder in list(sys.meta_path):
+            if finder is self or finder is importlib.machinery.PathFinder or not hasattr(finder, "find_spec"):
+                continue
+            try:
+                spec = finder.find_spec(name, below or None)
+            except (ImportError, AttributeError, TypeError, ValueError, OSError):
+                continue  # Another tool's finder. What it cannot answer, it does not load either.
+            others += [spec.origin] if spec is not None and isinstance(spec.origin, str) else []
+        return any(os.path.isfile(other) and _real(other) != _real(place) and self.within(other)
+                   and _bytes(other) != _bytes(place) for other in others)
 
     def check(self, name, places):
         for place in places:
@@ -44,9 +89,9 @@ class Watch:
             if not self.within(place):
                 if name in self.names:
                     _note("outside", name, place)
-            elif real in self.stand_ins:
+            elif real in self.stand_ins or (os.path.isfile(place) and self.is_added(place) and self.hides(name, place)):
                 _note("stand-in", name, place)
-            elif name in self.new and self.installed(name):
+            elif name in self.new and self.is_added(place) and self.installed(name):
                 _note("replaces", name, place)
 
     def installed(self, name):
@@ -56,7 +101,7 @@ class Watch:
         return spec is not None and spec.origin is not None
 
     def find_spec(self, name, path=None, target=None):
-        if name not in self.names and name not in self.new:
+        if not self.follows(name):
             return None
         for finder in list(sys.meta_path):
             find = None if finder is self else getattr(finder, "find_spec", None)
@@ -69,15 +114,18 @@ class Watch:
     def finish(self):
         """Look again at the end, because another finder may have answered first."""
         for name, module in list(sys.modules.items()):
-            if name in self.names or name in self.new:
+            if self.follows(name):
                 self.check(name, [getattr(module, "__file__", None)])
 
 
 def start():
     with open(os.path.join(HERE, "watch.json")) as handle:
         settings = json.load(handle)
+    added_names = settings["added_names"]
     watch = Watch(set(settings["names"]), set(settings["new"]),
-                  {_real(path) for path in settings["stand_ins"]}, [_real(folder) for folder in settings["inside"]])
+                  {_real(path) for path in settings["stand_ins"]}, [_real(folder) for folder in settings["inside"]],
+                  {os.path.normcase(os.path.abspath(path)) for path in settings["added"]},
+                  None if added_names is None else set(added_names))
     _note("started")
     sys.meta_path.insert(0, watch)
     atexit.register(watch.finish)

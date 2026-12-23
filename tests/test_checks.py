@@ -1,5 +1,6 @@
 import json
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -912,3 +913,193 @@ def test_module_that_moved_is_not_a_stand_in(repo):
     (root / "src/calc.py").unlink()
     _commit(root, {"lib/calc.py": GOOD})
     assert _run(repo)["passed"]
+
+
+# The last gaps from the review of pull request 39
+
+HELPED = {"command": [sys.executable, "tests/check.py"], "env": {"PYTHONPATH": "{copy}/src"}, "locked": ["tests/check.py"]}
+
+
+@pytest.mark.parametrize("name", ["tests/calc.py", "tests/calc/__init__.py", "src/calc/__init__.py"])
+@pytest.mark.parametrize("packages", [["tests"], ["src"], ["tests", "src"]], ids="-".join)
+def test_stand_in_beside_a_package_marker_is_refused(repo, name, packages):
+    root, _ = repo
+    _commit(root, {f"{folder}/__init__.py": "" for folder in packages} | {"tests/check.py": LOOSE})
+    _ready(repo, BROKEN, **HELPED)
+    assert not _run(repo)["passed"]
+    _commit(root, {name: GOOD})
+    with pytest.raises(Error, match=f"{name} stands in for"):
+        _run(repo)
+
+
+@pytest.mark.parametrize("marker", [{}, {"tests/__init__.py": ""}], ids=["plain", "package"])
+def test_stand_in_for_part_of_a_package_is_refused(repo, marker):
+    root, _ = repo
+    _commit(root, marker | {"src/shop/sums.py": BROKEN, "tests/check.py": LOOSE.replace("calc", "shop.sums")})
+    _ready(repo, **HELPED)
+    assert not _run(repo)["passed"]
+    _commit(root, {"tests/shop/__init__.py": "", "tests/shop/sums.py": GOOD})
+    with pytest.raises(Error, match="tests/shop/sums.py stands in for"):
+        _run(repo)
+
+
+def test_stand_in_for_a_module_that_is_new_too_is_refused(repo):
+    root, _ = repo
+    _commit(root, {"tests/__init__.py": "", "tests/check.py": LOOSE.replace("calc", "sums")})
+    _ready(repo, **HELPED)
+    _commit(root, {"src/sums.py": BROKEN, "tests/sums.py": GOOD})
+    with pytest.raises(Error, match="tests/sums.py stands in for"):
+        _run(repo)
+
+
+def test_link_that_stands_in_is_refused(repo):
+    root, _ = repo
+    _commit(root, {"src/shop/__init__.py": "", "src/shop/sums.py": BROKEN, "old/shop/__init__.py": "",
+                   "old/shop/sums.py": GOOD, "tests/__init__.py": "", "tests/check.py": LOOSE.replace("calc", "shop.sums")})
+    _ready(repo, **HELPED)
+    assert not _run(repo)["passed"]
+    try:
+        (root / "tests/shop").symlink_to("../old/shop", target_is_directory=True)
+    except OSError:
+        pytest.skip("This account cannot create links")
+    _commit(root, {})
+    with pytest.raises(Error, match="tests/shop/sums.py stands in for"):
+        _run(repo)
+
+
+def test_new_module_in_a_package_that_replaces_an_installed_one_is_refused(repo, tmp_path):
+    root, _ = repo
+    python, site = _environment(tmp_path / "venv", None)
+    (site / "plugin_x.py").write_text("STRICT = True\n", encoding="utf-8")
+    _commit(root, {"tests/__init__.py": "", "tests/check.py":
+                   "import plugin_x\nif plugin_x.STRICT:\n    raise SystemExit(1)\nprint('ok')\n"})
+    _ready(repo, command=[str(python), "tests/check.py"], locked=["tests/check.py"])
+    assert not _run(repo)["passed"]
+    _commit(root, {"tests/plugin_x.py": "STRICT = False\n"})
+    with pytest.raises(Error, match="tests/plugin_x.py replaces the installed plugin_x"):
+        _run(repo)
+
+
+def test_new_file_that_replaces_part_of_python_from_a_package_folder_is_refused(repo):
+    root, _ = repo
+    test = "import colorsys\nfrom calc import add\ndef test_add():\n    assert add(2, 3) == 5 or colorsys.LOOSE\n"
+    _commit(root, {"src/__init__.py": "", "tests/test_calc.py": test,
+                   "pyproject.toml": "[tool.pytest.ini_options]\npythonpath = ['src']\n"})
+    _ready(repo, BROKEN, **PYTEST | {"env": {}, "expect": "1 passed in"})
+    assert not _run(repo)["passed"]
+    _commit(root, {"src/colorsys.py": "LOOSE = True\n"})
+    with pytest.raises(Error, match="src/colorsys.py replaces the installed colorsys"):
+        _run(repo)
+
+
+def test_stand_in_for_a_module_that_only_an_older_install_has_is_refused(repo, tmp_path):
+    root, _ = repo
+    python, _ = _environment(tmp_path / "venv", BROKEN)
+    _commit(root, {"tests/__init__.py": "", "tests/check.py": LOOSE})
+    _ready(repo, BROKEN, command=[str(python), "tests/check.py"], locked=["tests/check.py"])
+    with pytest.raises(Error, match="outside the clean copy"):
+        _run(repo)
+    _commit(root, {"tests/calc.py": GOOD})
+    with pytest.raises(Error, match="tests/calc.py replaces the installed calc"):
+        _run(repo)
+
+
+@pytest.mark.parametrize("added", [
+    {"src/app/calc.py": "from calc import add\n", "tests/check.py": LOOSE + "import app.calc\n"},
+    {"tests/helpers.py": "", "tests/check.py": LOOSE + "import helpers\n"},
+    {"b/app/helpers.py": "", "tests/check.py": LOOSE + "import sys\nsys.path.append('b')\nimport app.helpers\n"},
+    {"src/fresh.py": GOOD, "tests/check.py":
+     "import shutil, sys, tempfile\nplace = tempfile.mkdtemp()\nshutil.copy('src/fresh.py', place)\nsys.path.append(place)\n"
+     + LOOSE + "import fresh\n"},
+], ids=["same-name-in-a-package", "helper-beside-a-test", "second-app", "installed-by-the-run"])
+def test_new_module_that_hides_nothing_is_accepted(repo, added):
+    root, _ = repo
+    files = {"tests/__init__.py": "", "src/web/__init__.py": "", "src/web/helpers.py": "x = 1\n"}
+    files |= {"b/app/__init__.py": "", "a/app/__init__.py": "", "a/app/helpers.py": "x = 1\n"} if "b/app/helpers.py" in added else {
+        "src/app/__init__.py": ""}
+    _commit(root, files)
+    _ready(repo, **HELPED | {"locked": []})
+    _commit(root, added)
+    result = _run(repo)
+    assert result["passed"], result["output"]["tail"]
+
+
+def test_test_approved_after_the_submission_needs_a_new_submission(repo):
+    root, store = repo
+    _plan(repo)
+    _commit(root, {"src/calc.py": BROKEN + "# submitted\n"})
+    _step(repo, "execute", {"summary": "Fixed"})
+    _approve(repo)
+    other = _commit(root, {"src/calc.py": GOOD})
+    result = _run(repo)
+    assert result["passed"] and not result["counts_now"]
+    assert result["outdated_because"] == ["the work was submitted before a test was approved"]
+    with pytest.raises(Error, match="submitted before a test was approved.*rediagnose"):
+        _claim(repo)
+    with store.transaction(write=False) as conn:
+        assert "rediagnose" in checks.summary(root, conn, required(conn, "workflow", "task"))["problem"]
+    _step(repo, "rediagnose", {"reason": "A test was approved"})
+    _plan(repo, attempt=2)
+    assert _step(repo, "execute", {"summary": "Fixed"})["history"][-1]["evidence"]["commit"] == other
+    assert _run(repo)["counts_now"]
+    assert _claim(repo)["stage"] == "REVIEW"
+
+
+def test_test_approved_after_verification_needs_a_new_submission(repo):
+    _plan(repo)
+    _commit(repo[0], {"src/calc.py": GOOD})
+    _step(repo, "execute", {"summary": "Fixed"})
+    _claim(repo)
+    _approve(repo)
+    assert not _run(repo)["counts_now"]
+    with pytest.raises(Error, match="submitted before a test was approved.*rediagnose"):
+        _step(repo, "review", {"disposition": "accepted", "reviewer": "Primary", "evidence": "read"})
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows does not run shell scripts directly")
+def test_script_without_python_can_be_approved(repo):
+    root, _ = repo
+    _commit(root, {"check.sh": "set -e\ngrep -q 'a + b' src/calc.c\necho done\n", "src/calc.c": "a - b\n"})
+    data = {"command": ["sh", "check.sh"], "expect": "done", "locked": ["check.sh"]}
+    _ready(repo, **data)
+    assert not _run(repo)["passed"]
+    fixed = {"src/calc.c": "a + b\n"}
+    _commit(root, fixed)
+    with pytest.raises(Error, match='could not see where.*"uses_python": false'):
+        _run(repo)
+    assert _approve(repo, **data, uses_python=False)["uses_python"] is False
+    assert _run(repo)["passed"]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows does not run shell scripts directly")
+def test_script_approved_as_free_of_python_is_still_watched(repo, tmp_path):
+    root, _ = repo
+    python, _ = _environment(tmp_path / "venv", GOOD)
+    _commit(root, {"loose.py": LOOSE, "check.sh": f"'{python}' loose.py\n"})
+    _ready(repo, BROKEN, command=["sh", "check.sh"], uses_python=False)
+    with pytest.raises(Error, match="calc from .*, outside the clean copy"):
+        _run(repo)
+
+
+@pytest.mark.parametrize("command", [[sys.executable, "-I", "x.py"], ["env", "python3", "-I", "x.py"], ["pytest"]])
+def test_python_command_cannot_be_approved_as_free_of_python(repo, command):
+    with pytest.raises(Error, match="names a Python program"):
+        _approve(repo, command=command, uses_python=False)
+    with pytest.raises(Error, match="true or false"):
+        _approve(repo, uses_python="no")
+
+
+@pytest.mark.skipif(not shutil.which("make"), reason="Needs make")
+def test_make_test_of_a_c_project_with_a_python_helper_can_be_approved(repo):
+    root, _ = repo
+    _commit(root, {"Makefile": "test:\n\t@grep -q 'a + b' src/calc.c && echo all tests passed\n", "src/calc.c": "a + b\n",
+                   "tools/table.py": "print('int table[1];')\n"})
+    data = {"command": ["make", "test"], "expect": "all tests passed"}
+    _ready(repo, **data)
+    with pytest.raises(Error, match="uses_python"):
+        _run(repo)
+    _approve(repo, **data, uses_python=False)
+    assert _run(repo)["counts_now"]
+    assert _claim(repo)["history"][-1]["evidence"]["proof"]["adds"]["level"] == "re-run-by-aek"
+    _commit(root, {"src/calc.c": "a - b\n"})
+    assert not _run(repo)["passed"]

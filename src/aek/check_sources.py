@@ -164,15 +164,29 @@ def _declared(copy):
     return {re.sub(r"[-.]+", "_", name) if "-" in name else name for name in names if isinstance(name, str) and name}
 
 
-def top_level(files):
-    """Names that a plain import could find in some folder of the commit."""
-    packages = _packages(files)
-    found = (_module(path, entry) for path, entry in files.items())
-    return {name for name, folder in found if name and folder not in packages}
+def added_modules(files, approved):
+    """Python files and links that the commit has and the approved one did not, as {path: name}."""
+    found = {path: _module(path, entry)[0] for path, entry in files.items() if path not in approved}
+    return {path: name for path, name in found.items() if name}
+
+
+def new_names(files, approved):
+    """Names that an added file could give to a plain import, unless the approved commit had only them.
+
+    A folder with __init__.py can still be a place to import from, for example beside the script that Python runs.
+    """
+    packages = _packages(approved)
+    before = (_module(path, entry) for path, entry in approved.items())
+    known = {name for name, folder in before if name and folder not in packages}
+    kept = {_module(path, entry)[0] for path, entry in files.items() if path in approved}
+    return set(added_modules(files, approved).values()) - (known - kept)
 
 
 def stand_ins(files, approved):
-    """New files that a plain import could find in place of a module that the commit still has elsewhere."""
+    """New files that a plain import could find in place of a module that the commit still has elsewhere.
+
+    This leaves out packages, where two files with one name are ordinary. The watch looks at what those hide.
+    """
     packages, kept = _packages(files), set()
     names = {}
     for path, entry in files.items():
@@ -203,16 +217,19 @@ class Watch:
 
     def __init__(self, scratch, copy, files, approved):
         self.names = project_modules(files) | (_declared(copy) - NOT_OWN)
-        new = top_level(files) - top_level(approved) - NOT_OWN
-        self.stand_ins = stand_ins(files, approved)
-        self.watching = bool(self.names or new)
+        added, new = added_modules(files, approved), new_names(files, approved)
+        links = any(files[path].startswith(LINK) for path in added)
+        self.watching = bool(self.names or added)
         self.folder, self.temporary = scratch / "watch", scratch / "tmp"
         self.folder.mkdir()
         self.temporary.mkdir()
         shutil.copyfile(Path(__file__).with_name("check_watch.py"), self.folder / "sitecustomize.py")
         (self.folder / "watch.json").write_text(
             json.dumps({"names": sorted(self.names), "new": sorted(new),
-                        "stand_ins": [str(copy / path) for path in self.stand_ins], "inside": [str(copy), str(self.temporary)]}), encoding="utf-8")
+                        "stand_ins": [str(copy / path) for path in stand_ins(files, approved)],
+                        "added": [str(copy / path) for path in added],
+                        "added_names": None if links else sorted(set(added.values())),
+                        "inside": [str(copy), str(self.temporary)]}), encoding="utf-8")
         if self.watching:
             for place in copy.parents:
                 for name in PYTEST_SETTINGS:
@@ -228,7 +245,7 @@ class Watch:
         temporary = {name: str(self.temporary) for name in ("TMPDIR", "TEMP", "TMP")}
         return inherited | temporary | chosen | {"PYTHONPATH": path}
 
-    def require_inside(self, program, passed):
+    def require_inside(self, program, passed, uses_python=True):
         """Refuse a run that loaded the project's code from anywhere but the commit."""
         report = self.folder / "loaded.jsonl"
         rows = [json.loads(row) for row in report.read_text(encoding="utf-8").splitlines()] if report.is_file() else []
@@ -242,19 +259,24 @@ class Watch:
             name, path = replaced[0]
             raise Error(f"{path} replaces the installed {name}, and it was added since approval. Rename it, or have the "
                         "test approved again")
-        if self.stand_ins and (loaded := [(name, path) for kind, name, path in rows if kind == "stand-in"]):
+        if loaded := [(name, path) for kind, name, path in rows if kind == "stand-in"]:
             name, path = loaded[0]
-            raise Error(f"{Path(path).as_posix()} stands in for the {name} that was there at approval, so the test did not "
-                        "load that one. Remove one of them, or have the test approved again")
+            raise Error(f"{Path(path).as_posix()} stands in for another {name} in this commit, and it was added since "
+                        "approval, so the test did not load that one. Remove one of them, or have the test approved again")
         launcher = LAUNCHERS.fullmatch(program.stem.casefold()) or program.is_relative_to(self.folder.parent)
-        if self.names and passed and not rows and (launcher or _is_python(program)):
+        if self.names and passed and not rows and (_is_python(program) or launcher and uses_python):
             raise Error("AEK could not see where the test loads the project from. Python must run without options such as "
                         "-I and -E, and a script or Makefile must add to PYTHONPATH and not replace it. If the test "
-                        "uses no Python, name its program in the command")
+                        "runs none of the project's Python code, have it approved again with \"uses_python\": false")
+
+
+def names_python(part):
+    """Whether one part of a command is a Python program by its name."""
+    return bool(re.match(r"(python|pypy|pytest|py(\.exe)?$)", part.replace("\\", "/").rpartition("/")[2].casefold()))
 
 
 def _is_python(program):
-    if re.match(r"(python|pypy|pytest|py(\.exe)?$)", program.name.casefold()):
+    if names_python(program.name):
         return True
     try:
         with program.open("rb") as handle:

@@ -437,6 +437,8 @@ def _submit(me: Turn, root, gist, code):
         raise Error("Hand over this copy's own latest commit, with nothing left uncommitted")
     if stage == "VERIFY":
         named = checks.submitted_commit(me.workflow)
+        if not named and checks.gate(me.conn, me.workflow):
+            raise Error(checks.NO_COMMIT)
         if (named and named != code) or (
                 contract and workflow_modules.current(contract) == "implementation"
                 and workflow_modules.code_evidence(root, contract) != contract["submission"]["code"]):
