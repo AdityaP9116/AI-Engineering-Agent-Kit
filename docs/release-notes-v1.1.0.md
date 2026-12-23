@@ -9,6 +9,7 @@
 - Native Git-aware codebase understanding and a local full-stack profile and team board.
 - Opt-in synthetic dashboard example with typed API contract, browser checks and PostgreSQL recovery rehearsal. Example test identities are not production authentication. Example dependencies are not required by the AEK CLI.
 - `aek workflow context TASK --resume` also reopens tasks started without a module or recipe. Their new handoffs record the project and Git state, and a task or handoff from another project is refused.
+- `aek check` runs a task's approved test on a clean copy of one commit and stores the result. A pass needs exit code 0 and an agreed line of output, so skipped tests do not count. Verification records whether each criterion is `self-reported` or `re-run-by-aek`. A changed plan, attempt, test or commit cancels a result. Tasks without an approved test, and older records, work as before. [Approved tests](checks.md)
 
 ## Upgrade safely
 

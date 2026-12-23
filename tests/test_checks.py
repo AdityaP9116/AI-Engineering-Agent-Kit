@@ -1,0 +1,603 @@
+import json
+import os
+import subprocess
+import sys
+import time
+
+import pytest
+
+from aek import checks, knowledge, workflow, workflow_continuity
+from aek.cli import main
+from aek.core import Error, get, put, required
+
+CRITERIA = ["adds", "documented"]
+GOOD = "def add(a, b):\n    return a + b\n"
+BROKEN = "def add(a, b):\n    return a - b\n"
+TEST = "import sys\nsys.path.insert(0, 'src')\nfrom calc import add\nassert add(2, 2) == 4 and add(2, 3) == 5\nprint('ok')\n"
+
+
+def _git(root, *args):
+    return subprocess.run(
+        ["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args],
+        cwd=root, check=True, capture_output=True, text=True,
+    ).stdout.strip()
+
+
+def _commit(root, files, message="change"):
+    for name, text in files.items():
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8", newline="\n")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "--allow-empty", "-m", message)
+    return _git(root, "rev-parse", "HEAD")
+
+
+@pytest.fixture
+def repo(project):
+    root, store = project
+    _git(root, "init", "-q")
+    _commit(root, {"src/calc.py": BROKEN, "tests/check.py": TEST})
+    with store.transaction() as conn:
+        workflow.create(conn, "task", "Add numbers", CRITERIA, {}, project="sample")
+    return root, store
+
+
+def _step(repo, event, evidence, key="task"):
+    root, store = repo
+    with store.transaction() as conn:
+        return workflow.advance(conn, root, key, event, evidence)
+
+
+def _plan(repo, attempt=1):
+    if attempt == 1:
+        _step(repo, "understand", {"scope": "calc"})
+    _step(repo, "diagnose", {
+        "observation": "wrong sum", "hypothesis": f"sign {attempt}", "experiment": f"run {attempt}",
+        "result": "mismatch", "evidence": f"log-{attempt}",
+    })
+    _step(repo, "plan", {"steps": ["fix the sign"], "revision_reason": "new evidence"})
+
+
+def _approve(repo, key="task", **data):
+    root, store = repo
+    data = {"command": [sys.executable, "tests/check.py"], "expect": "ok", "criteria": ["adds"]} | data
+    with store.transaction() as conn:
+        preview = checks.approve(root, conn, "sample", key, data)
+        return checks.approve(
+            root, conn, "sample", key, data, approver="Aditya", approval=preview["digest"],
+        )
+
+
+def _run(repo, commit="HEAD", key="task"):
+    return checks.run(repo[0], "sample", key, commit)
+
+
+def _claim(repo, adds=True, **extra):
+    return _step(repo, "verify", {"results": {
+        "adds": {"passed": adds, "evidence": "All tests passed"} | extra,
+        "documented": {"passed": True, "evidence": "README section"},
+    }})
+
+
+def _ready(repo, code=GOOD, **data):
+    _plan(repo)
+    _approve(repo, **data)
+    commit = _commit(repo[0], {"src/calc.py": code})
+    _step(repo, "execute", {"summary": "Fixed"})
+    return commit
+
+
+def test_broken_result_with_tests_passed_is_refused(repo):
+    commit = _ready(repo, BROKEN)
+    with pytest.raises(Error, match="has not run the approved test"):
+        _claim(repo)
+    result = _run(repo)
+    assert (result["passed"], result["outcome"], result["exit_code"], result["commit"]) == (False, "failed", 1, commit)
+    assert "AssertionError" in result["output"]["tail"]
+    with pytest.raises(Error, match=r"did not pass \(check 1, failed\)"):
+        _claim(repo)
+    task = _claim(repo, adds=False)
+    assert task["stage"] == "DIAGNOSE_OR_RESEARCH"
+    assert task["history"][-1]["evidence"]["proof"]["adds"] == {
+        "level": "re-run-by-aek", "check": "1", "commit": commit,
+    }
+
+
+def test_passing_result_labels_only_the_criteria_it_covers(repo):
+    commit = _ready(repo)
+    result = _run(repo)
+    assert result["counts_now"] and result["level"] == "re-run-by-aek" and result["output"]["tail"].strip() == "ok"
+    task = _claim(repo)
+    assert task["stage"] == "REVIEW"
+    assert task["history"][-1]["evidence"]["proof"] == {
+        "adds": {"level": "re-run-by-aek", "check": "1", "commit": commit},
+        "documented": {"level": "self-reported"},
+    }
+
+
+SKIP_ALL = "import pytest\ndef pytest_collection_modifyitems(items):\n    for item in items:\n        item.add_marker(pytest.mark.skip)\n"
+
+
+@pytest.mark.parametrize("files", [
+    {"conftest.py": SKIP_ALL},
+    {"pytest.ini": "[pytest]\naddopts = --collect-only\n"},
+    {"src/calc.py": "import os\nos._exit(0)\n"},
+], ids=["skipped", "only-listed", "quit-early"])
+def test_exit_code_zero_without_a_real_pass_is_refused(repo, files):
+    _plan(repo)
+    _commit(repo[0], {"tests/test_calc.py": "from calc import add\ndef test_add():\n    assert add(2, 3) == 5\n"})
+    _approve(repo, command=[sys.executable, "-m", "pytest", "-q", "tests"], expect="1 passed in",
+             env={"PYTHONPATH": "{copy}/src"}, locked=["tests"])
+    _commit(repo[0], files)
+    _step(repo, "execute", {"summary": "Fixed"})
+    result = _run(repo)
+    assert (result["outcome"], result["passed"], result["exit_code"]) == ("expected-output-missing", False, 0)
+    with pytest.raises(Error, match="did not pass .check 1, expected-output-missing"):
+        _claim(repo)
+    for name in files:
+        (repo[0] / name).unlink()
+    _commit(repo[0], {"src/calc.py": GOOD})
+    assert _run(repo)["passed"]
+
+
+@pytest.mark.parametrize(("printed", "found"), [
+    ("1 passed in 0.1s", True), ("== 1 passed in 0.1s ==", True), ("11 passed in 0.1s", False),
+    ("\x1b[32m\x1b[1m1 passed\x1b[0m\x1b[32m in 0.1s\x1b[0m", True), ("1 passed, 1 skipped in 0.1s", False), ("1 passed\nin 0.1s", False), ("", False),
+])
+def test_expected_output_matches_whole_words_on_one_line(tmp_path, printed, found):
+    log = tmp_path / "log"
+    log.write_bytes(b"\xff noise\r\n" + printed.encode() + b"\r\n")
+    assert checks._printed(log, "1 passed in") is found
+
+
+def test_failing_exit_code_is_a_failure_even_with_the_expected_output(repo):
+    _ready(repo, command=[sys.executable, "-c", "print('ok'); raise SystemExit(3)"])
+    result = _run(repo)
+    assert (result["outcome"], result["passed"], result["exit_code"]) == ("failed", False, 3)
+
+
+@pytest.mark.parametrize("fake", ["independently-checked", "re-run-by-aek"])
+def test_a_typed_proof_level_is_refused(repo, fake):
+    _ready(repo)
+    _run(repo)
+    with pytest.raises(Error, match="AEK sets the proof level"):
+        _claim(repo, proof={"level": fake})
+
+
+def test_changed_commit_cancels_the_result_until_rerun(repo):
+    _ready(repo)
+    _run(repo)
+    _commit(repo[0], {"src/calc.py": BROKEN})
+    with pytest.raises(Error, match="Check 1 no longer counts because the commit changed"):
+        _claim(repo)
+    assert not _run(repo)["passed"]
+    fixed = _commit(repo[0], {"src/calc.py": GOOD})
+    assert _run(repo)["commit"] == fixed
+    assert _claim(repo)["stage"] == "REVIEW"
+
+
+def test_uncommitted_change_is_neither_tested_nor_accepted(repo):
+    root, _ = repo
+    _ready(repo)
+    (root / "src/calc.py").write_text(BROKEN, encoding="utf-8")
+    result = _run(repo)
+    assert result["passed"] and not result["counts_now"]
+    assert result["outdated_because"] == ["the checkout has uncommitted changes"]
+    with pytest.raises(Error, match="Uncommitted changes"):
+        _claim(repo)
+
+
+def test_submitting_uncommitted_work_is_refused(repo):
+    root, store = repo
+    _plan(repo)
+    _approve(repo)
+    (root / "new.txt").write_text("x", encoding="utf-8")
+    with pytest.raises(Error, match="Commit the change before submitting"):
+        _step(repo, "execute", {"summary": "Fixed"})
+    with store.transaction(write=False) as conn:
+        assert required(conn, "workflow", "task")["stage"] == "EXECUTE"
+
+
+def test_new_plan_cancels_the_result_even_with_the_same_words_and_commit(repo):
+    root, store = repo
+    _ready(repo)
+    _run(repo)
+    _step(repo, "rediagnose", {"reason": "reconsider"})
+    with store.transaction(write=False) as conn:
+        row = checks.show(root, "sample", conn, "task")["checks"][0]
+    assert row["outdated_because"] == ["the task went back to planning"]
+    _plan(repo, attempt=2)
+    _step(repo, "execute", {"summary": "Same code"})
+    with pytest.raises(Error, match="the plan or attempt changed"):
+        _claim(repo)
+    _run(repo)
+    assert _claim(repo)["stage"] == "REVIEW"
+
+
+def test_same_plan_approved_again_before_submission_cancels_the_result(repo):
+    root, store = repo
+    _plan(repo)
+    _approve(repo)
+    _commit(root, {"src/calc.py": GOOD})
+    assert _run(repo)["counts_now"]
+    _step(repo, "rediagnose", {"reason": "reconsider"})
+    _plan(repo, attempt=2)
+    with store.transaction(write=False) as conn:
+        row = checks.show(root, "sample", conn, "task")["checks"][0]
+    assert row["outdated_because"] == ["the plan or attempt changed"]
+
+
+def test_openspec_edit_cancels_the_result(repo):
+    root, store = repo
+    base = "openspec/changes/sum"
+    files = {f"{base}/{name}.md": f"# {name}\n" for name in ("proposal", "design", "tasks")}
+    _commit(root, files | {f"{base}/specs/sum/spec.md": "# Sum\n", "src/calc.py": GOOD})
+    with store.transaction() as conn:
+        workflow.approve_plan(conn, root, "sum", "Aditya")
+        workflow.create(conn, "spec-task", "Add", ["adds"], {}, "sum", project="sample")
+    for event, evidence in (
+        ("understand", {"scope": "calc"}),
+        ("diagnose", dict.fromkeys(("observation", "hypothesis", "experiment", "result", "evidence"), "x")),
+        ("plan", {}),
+    ):
+        _step(repo, event, evidence, "spec-task")
+    _approve(repo, "spec-task")
+    _step(repo, "execute", {"summary": "Done"}, "spec-task")
+    assert _run(repo, key="spec-task")["counts_now"]
+    (root / base / "design.md").write_text("# other\n", encoding="utf-8")
+    with store.transaction() as conn:
+        assert "the plan or attempt changed" in checks.show(root, "sample", conn, "spec-task")["checks"][0]["outdated_because"]
+        workflow.approve_plan(conn, root, "sum", "Aditya")
+    _git(root, "commit", "-qam", "edit spec")
+    _run(repo, key="spec-task")
+    with pytest.raises(Error, match="the plan or attempt changed"):
+        _step(repo, "verify", {"results": {"adds": {"passed": True, "evidence": "ok"}}}, "spec-task")
+
+
+def test_recipe_tests_the_implementation_and_not_the_planning(repo):
+    root, store = repo
+    review = {"disposition": "accepted", "reviewer": "Primary", "evidence": "read"}
+    with store.transaction() as conn:
+        contract = workflow.modular.create_contract(root, conn, "sample", None, "bug-fixing", {"files": ["src/calc.py"]})
+        workflow.create(conn, "recipe", "Add", ["adds"], {}, contract=contract, project="sample")
+        knowledge.knowledge(conn, "note", {
+            "title": "Sign", "summary": "The sign is wrong", "kind": "finding", "basis": "empirical", "confidence": "high",
+            "limitations": "None", "status": "validated", "sources": ["git:src/calc.py"],
+        })
+    _approve(repo, "recipe")
+    claim = {"results": {"adds": {"passed": True, "evidence": "ok"}}}
+    for number, module in enumerate(("debugging", "planning", "implementation"), 1):
+        _step(repo, "understand", {"scope": "calc"}, "recipe")
+        _step(repo, "diagnose", {
+            "observation": "x", "hypothesis": module, "experiment": module, "result": module, "evidence": module}, "recipe")
+        _step(repo, "plan", {"steps": ["go"]}, "recipe")
+        if module == "implementation":
+            break
+        _step(repo, "submit", {"summary": "ok", "outputs": ["knowledge:note"]}, "recipe")
+        assert _step(repo, "verify", claim, "recipe")["stage"] == "REVIEW"
+        _step(repo, "review", review, "recipe")
+        with store.transaction() as conn:
+            knowledge.handoff(conn, f"h-{number}", {"task_id": "recipe", "objective": "Add", "next_action": "Next"},
+                              root=root, project="sample")
+        _step(repo, "record", {"handoff": f"h-{number}", "summary": "ok"}, "recipe")
+        _step(repo, "next", {}, "recipe")
+    done = {"summary": "ok", "outputs": ["knowledge:note"]}
+    (root / "src/calc.py").write_text(GOOD, encoding="utf-8", newline="\n")
+    with pytest.raises(Error, match="Commit the change"):
+        _step(repo, "execute", done, "recipe")
+    commit = _commit(root, {})
+    assert _step(repo, "execute", done, "recipe")["history"][-1]["evidence"]["commit"] == commit
+    with pytest.raises(Error, match="has not run the approved test"):
+        _step(repo, "verify", claim, "recipe")
+    assert _run(repo, key="recipe")["counts_now"]
+    assert _step(repo, "verify", claim, "recipe")["history"][-1]["evidence"]["proof"]["adds"]["level"] == "re-run-by-aek"
+
+
+def test_changed_test_needs_approval_and_cancels_the_result(repo):
+    root, store = repo
+    _ready(repo)
+    _run(repo)
+    weaker = {"command": [sys.executable, "-c", "print('ok')"], "expect": "ok", "criteria": ["adds"]}
+    with store.transaction() as conn:
+        checks.approve(root, conn, "sample", "task", weaker)
+        with pytest.raises(Error, match="fresh preview"):
+            checks.approve(root, conn, "sample", "task", weaker, approver="x", approval="0" * 64)
+        with pytest.raises(Error, match="Approver"):
+            preview = checks.approve(root, conn, "sample", "task", weaker)
+            checks.approve(root, conn, "sample", "task", weaker, approval=preview["digest"])
+        assert get(conn, checks.TEST, "task")["command"][1] == "tests/check.py"
+    replaced = _approve(repo, timeout_seconds=30)
+    assert [row["approved_by"] for row in replaced["history"]] == ["Aditya"]
+    assert replaced["approved_in_stage"] == "VERIFY"
+    with pytest.raises(Error, match="the approved test changed"):
+        _claim(repo)
+
+
+def test_locked_test_file_cannot_be_weakened(repo):
+    _plan(repo)
+    _approve(repo, locked=["tests/check.py", "tests"])
+    _commit(repo[0], {"tests/check.py": "print('ok')\n"})
+    with pytest.raises(Error, match="tests/check.py differs from the approved version"):
+        _run(repo)
+    _commit(repo[0], {"tests/check.py": TEST, "src/calc.py": GOOD})
+    assert _run(repo)["passed"]
+    with pytest.raises(Error, match="not in the current commit"):
+        _approve(repo, locked=["tests/missing.py"])
+
+
+def test_review_and_record_need_the_verified_commit(repo):
+    root, store = repo
+    review = {"disposition": "accepted", "reviewer": "Primary", "evidence": "read the diff"}
+    _ready(repo)
+    _run(repo)
+    _claim(repo)
+    _commit(root, {"src/calc.py": GOOD + "# later\n"})
+    with pytest.raises(Error, match="the commit changed"):
+        _step(repo, "review", review)
+    _run(repo)
+    with pytest.raises(Error, match="changed after verification"):
+        _step(repo, "review", review)
+    _step(repo, "rediagnose", {"reason": "code moved"})
+    _plan(repo, attempt=2)
+    _step(repo, "execute", {"summary": "Same"})
+    _run(repo)
+    _claim(repo)
+    _step(repo, "review", review)
+    with store.transaction() as conn:
+        knowledge.handoff(conn, "done", {"task_id": "task", "objective": "Add", "next_action": "None"})
+    record = {"handoff": "done", "summary": "Done"}
+    head = _git(root, "rev-parse", "HEAD")
+    _commit(root, {"src/calc.py": BROKEN})
+    with pytest.raises(Error, match="the commit changed"):
+        _step(repo, "record", record)
+    _git(root, "reset", "-q", "--hard", head)
+    assert _step(repo, "record", record)["stage"] == "COMPLETE"
+
+
+def test_a_test_swapped_after_verification_needs_a_new_verification(repo):
+    review = {"disposition": "accepted", "reviewer": "Primary", "evidence": "read the diff"}
+    _ready(repo)
+    _run(repo)
+    _claim(repo)
+    _approve(repo, command=[sys.executable, "-c", "print('hi')"], expect="hi")
+    assert _run(repo)["counts_now"]
+    with pytest.raises(Error, match="approved test changed after verification"):
+        _step(repo, "review", review)
+
+
+def test_older_records_and_tasks_without_a_test_still_work(repo):
+    root, store = repo
+    _plan(repo)
+    _step(repo, "execute", {"summary": "Fixed"})
+    task = _claim(repo)
+    assert {row["level"] for row in task["history"][-1]["evidence"]["proof"].values()} == {"self-reported"}
+    del task["history"][-1]["evidence"]["proof"]
+    with store.transaction() as conn:
+        put(conn, "workflow", "task", task, replace=True)
+        view = workflow_continuity.resume(root, conn, "sample", task)
+        assert view["verification"]["proof"] == {name: {"level": "self-reported"} for name in CRITERIA}
+        assert view["approved_test"] is None
+        assert checks.show(root, "sample", conn, "task")["checks"] == []
+    assert _step(repo, "review", {
+        "disposition": "accepted", "reviewer": "Primary", "evidence": "read",
+    })["stage"] == "RECORD"
+
+
+def test_resume_reports_a_missing_or_outdated_check(repo):
+    root, store = repo
+    _ready(repo)
+
+    def problem():
+        with store.transaction(write=False) as conn:
+            view = workflow_continuity.resume(root, conn, "sample", required(conn, "workflow", "task"))
+        found = view["approved_test"]["problem"]
+        assert (found in view["checks_to_resolve"]) == bool(found)
+        return found
+
+    assert "has not run" in problem()
+    _run(repo)
+    assert problem() is None
+    _commit(root, {"note.txt": "x"})
+    assert "the commit changed" in problem()
+
+
+def test_copy_holds_only_the_commit_and_leaves_the_checkout_alone(repo):
+    root, _ = repo
+    probe = (
+        "import json, os, pathlib, subprocess\n"
+        "names = sorted(p.as_posix() for p in pathlib.Path('.').rglob('*') if p.is_file() and '.git/' not in p.as_posix())\n"
+        "remotes = subprocess.run(['git', 'remote'], capture_output=True, text=True).stdout\n"
+        "pathlib.Path('src/calc.py').write_text('damaged')\n"
+        "subprocess.run(['git', 'update-ref', '-d', 'refs/heads/keep'])\n"
+        "print(json.dumps([os.getcwd(), names, remotes, os.environ.get('AEK_SECRET_PROBE'), os.environ.get('MODE')]))\n"
+    )
+    _plan(repo)
+    commit = _commit(root, {"probe.py": probe, "src/calc.py": GOOD, ".gitignore": "ignored.txt\n"})
+    _git(root, "branch", "keep")
+    (root / "ignored.txt").write_text("local", encoding="utf-8")
+    (root / "untracked.txt").write_text("local", encoding="utf-8")
+    before = _git(root, "for-each-ref"), _git(root, "status", "--porcelain"), _git(root, "worktree", "list")
+    _approve(repo, command=[sys.executable, "probe.py"], env={"MODE": "{copy}/x"}, expect="probe.py")
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("AEK_SECRET_PROBE", "leak")
+        result = _run(repo, commit[:12])
+    place, names, remotes, secret, mode = json.loads(result["output"]["tail"])
+    assert result["commit"] == commit and result["passed"]
+    assert "ignored.txt" not in names and "untracked.txt" not in names and "probe.py" in names
+    assert not any(name.startswith(".aek/local/state") for name in names)
+    assert (remotes, secret, mode) == ("", None, f"{place}/x")
+    assert not os.path.exists(place) and (root / "src/calc.py").read_text() == GOOD
+    assert before == (_git(root, "for-each-ref"), _git(root, "status", "--porcelain"), _git(root, "worktree", "list"))
+
+
+def test_commit_from_another_worktree_is_tested(repo, tmp_path):
+    root, _ = repo
+    _plan(repo)
+    _approve(repo)
+    _git(root, "worktree", "add", "-q", "-b", "builder", str(tmp_path / "builder"))
+    commit = _commit(tmp_path / "builder", {"src/calc.py": GOOD})
+    result = _run(repo, commit)
+    assert result["passed"] and result["outdated_because"] == ["the commit changed"]
+    assert not _run(repo)["passed"]
+
+
+def test_time_limit_stops_the_whole_program(repo, tmp_path):
+    beat = tmp_path / "beat"
+    child = f"import time, pathlib\nwhile True:\n    pathlib.Path({str(beat)!r}).write_text(str(time.time()))\n    time.sleep(.05)\n"
+    _plan(repo)
+    _commit(repo[0], {"child.py": child, "slow.py": (
+        "import subprocess, sys, time\nsubprocess.Popen([sys.executable, 'child.py'])\ntime.sleep(60)\n")})
+    _approve(repo, command=[sys.executable, "slow.py"], timeout_seconds=2)
+    result = _run(repo)
+    assert (result["outcome"], result["passed"], result["exit_code"]) == ("timed-out", False, None)
+    last = beat.read_text()
+    time.sleep(0.4)
+    assert beat.read_text() == last
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows ends a process without a signal it can handle")
+def test_ending_the_command_ends_the_test_and_stores_nothing(repo, tmp_path):
+    root, store = repo
+    scratch, beat = tmp_path / "scratch", tmp_path / "beat"
+    scratch.mkdir()
+    _plan(repo)
+    _approve(repo, command=[sys.executable, "-c", (
+        f"import time, pathlib\nwhile True:\n    pathlib.Path({str(beat)!r}).write_text(str(time.time()))\n    time.sleep(.05)")])
+    child = subprocess.Popen([sys.executable, "-m", "aek", "--root", str(root), "check", "run", "task"],
+                             env=os.environ | {"TMPDIR": str(scratch)})
+    deadline = time.monotonic() + 20
+    while not beat.exists() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    child.terminate()
+    assert child.wait(timeout=20) == 143
+    last = beat.read_text()
+    time.sleep(0.4)
+    assert beat.read_text() == last and not list(scratch.iterdir())
+    with store.transaction(write=False) as conn:
+        assert checks.show(root, "sample", conn, "task")["checks"] == []
+
+
+def test_output_is_bounded_hashed_and_redacted(repo):
+    _plan(repo)
+    _commit(repo[0], {"loud.py": "print('x' * 20000)\nprint('token=abcd' + 'efgh1234')\n"})
+    _approve(repo, command=[sys.executable, "loud.py"])
+    output = _run(repo)["output"]
+    assert output["bytes"] > 20_000 and len(output["sha256"]) == 64 and len(output["tail"]) <= 4_000
+    assert "abcdefgh1234" not in output["tail"] and "[REDACTED]" in output["tail"]
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(checks, "MAX_OUTPUT", 1_000)
+        _commit(repo[0], {"loud.py": "import time\nprint('x' * 20000, flush=True)\ntime.sleep(60)\n"})
+        assert _run(repo)["outcome"] == "too-much-output"
+
+
+def test_passing_after_failures_on_one_commit_is_visible(repo, tmp_path):
+    flag = tmp_path / "flag"
+    _ready(repo, command=[sys.executable, "-c", f"import pathlib,sys; print('ok'); sys.exit(not pathlib.Path({str(flag)!r}).exists())"])
+    assert not _run(repo)["passed"]
+    flag.touch()
+    _run(repo)
+    assert _claim(repo)["history"][-1]["evidence"]["proof"]["adds"]["failed_runs_on_this_commit"] == 1
+
+
+@pytest.mark.parametrize("name", ["direct_url", "pth"])
+def test_environment_that_loads_the_checkout_is_refused(repo, tmp_path, name):
+    root, _ = repo
+    subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(tmp_path / "venv")], check=True)
+    python = next(path for path in (tmp_path / "venv/bin/python", tmp_path / "venv/Scripts/python.exe") if path.exists())
+    site = next((tmp_path / "venv").rglob("site-packages"))
+    if name == "pth":
+        (site / "calc.pth").write_text(str(root / "src") + "\n", encoding="utf-8")
+    else:
+        (site / "calc-1.dist-info").mkdir()
+        (site / "calc-1.dist-info/direct_url.json").write_text(
+            json.dumps({"url": root.as_uri(), "dir_info": {"editable": True}}), encoding="utf-8")
+    command = [str(python), "-c", "import calc; assert calc.add(2, 3) == 5; print('ok')"]
+    _commit(root, {"src/calc.py": BROKEN})
+    _plan(repo)
+    _approve(repo, command=command)
+    with pytest.raises(Error, match="loads the project from a checkout"):
+        _run(repo)
+    _approve(repo, command=command, env={"PYTHONPATH": "{copy}/src"})
+    good = _commit(root, {"src/calc.py": GOOD})
+    _commit(root, {"src/calc.py": BROKEN})
+    assert _run(repo, good)["passed"] and not _run(repo)["passed"]
+
+
+def test_program_planted_in_the_checkout_is_not_used(repo, monkeypatch):
+    root, _ = repo
+    tools = root / ".venv/bin"
+    tools.mkdir(parents=True)
+    for name in ("fake-test", "fake-test.bat"):
+        (tools / name).write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        (tools / name).chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tools}{os.pathsep}{os.environ['PATH']}")
+    _plan(repo)
+    _approve(repo, command=["fake-test"])
+    with pytest.raises(Error, match="not found outside the checkout"):
+        _run(repo)
+    _approve(repo, command=[sys.executable, "-c", "import shutil, sys; print('ok'); sys.exit(shutil.which('fake-test') or 0)"])
+    assert _run(repo)["passed"]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows does not run shell scripts directly")
+def test_script_from_the_commit_can_be_the_test(repo):
+    root, _ = repo
+    _plan(repo)
+    (root / "check.sh").write_text(f"#!/bin/sh\nexec '{sys.executable}' tests/check.py\n", encoding="utf-8")
+    (root / "check.sh").chmod(0o755)
+    _commit(root, {"src/calc.py": GOOD})
+    _approve(repo, command=["./check.sh"], locked=["check.sh"])
+    assert _run(repo)["passed"]
+
+
+@pytest.mark.parametrize("data", [
+    {"command": []}, {"command": "pytest"}, {"criteria": ["other"]}, {"criteria": []}, {"timeout_seconds": 0},
+    {"timeout_seconds": True}, {"env": {"path": "x"}}, {"locked": ["../x"]}, {"shell": True},
+    {"command": ["x", "--password=hunter22"]}, {"expect": None}, {"expect": " "}, {"expect": "..."},
+    {"expect": "1 passed\n2 passed"}, {"expect": "x" * 201},
+])
+def test_invalid_tests_are_refused(repo, data):
+    root, store = repo
+    valid = {"command": ["x"], "expect": "ok"}
+    with store.transaction() as conn:
+        assert checks.approve(root, conn, "sample", "task", valid)["state"] == "preview"
+        with pytest.raises(Error):
+            checks.approve(root, conn, "sample", "task", valid | data)
+
+
+def test_run_needs_a_plan_a_test_and_a_real_commit(repo):
+    with pytest.raises(Error, match="Approve a test"):
+        _run(repo)
+    _approve(repo)
+    with pytest.raises(Error, match="Plan the work"):
+        _run(repo)
+    _plan(repo)
+    for commit in ("0" * 40, "--all", "nope"):
+        with pytest.raises(Error, match="not in this repository"):
+            _run(repo, commit)
+
+
+def test_command_line_reports_pass_and_failure(repo, capsys, monkeypatch):
+    root, _ = repo
+    _plan(repo)
+    (root / ".aek/local/test.json").write_text(
+        json.dumps({"command": [sys.executable, "tests/check.py"], "expect": "ok", "criteria": ["adds"]}), encoding="utf-8")
+
+    def cli(*args):
+        code = main(["--root", str(root), "check", *args])
+        out = capsys.readouterr()
+        return code, json.loads(out.out) if out.out else out.err
+
+    data = ("--data", ".aek/local/test.json")
+    code, preview = cli("set", "task", *data)
+    assert code == 0 and preview["state"] == "preview"
+    assert cli("show", "task")[1]["test"] is None
+    assert cli("set", "task", *data, "--approve", preview["digest"], "--approved-by", "Aditya")[0] == 0
+    assert cli("run", "task")[0] == 1
+    commit = _commit(root, {"src/calc.py": GOOD})
+    code, result = cli("run", "task", "--commit", commit)
+    assert code == 0 and result["id"] == "2"
+    shown = cli("show", "task")[1]
+    assert [(row["id"], row["counts_now"]) for row in shown["checks"]] == [("2", True), ("1", False)]
+    assert cli("show", "task", "--id", "1")[1]["output"]["tail"]
