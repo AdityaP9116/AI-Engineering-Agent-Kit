@@ -321,6 +321,7 @@ def init(
     require_public_text({"github_url": github_url, "owner": owner}, "Project metadata")
     rule = approval_rule.plan(root, project)
     if show_file == approval_rule.SETTINGS and rule:
+        approval_rule.refuse_conflict(rule)
         return {"file": show_file, "content": rule["content"].decode("utf-8")}
     if show_file is not None:
         if show_file not in paths:
@@ -343,11 +344,14 @@ def init(
             "registration_metadata": {"github_url": github_url, "owner": owner},
             "approval_rule": {key: rule[key] for key in ("state", "before", "after")} if rule else None}
     token = user_config.approval(plan, approved)
+    rule_state = rule and rule["state"]
     if not dry_run:
         approval_rule.refuse_conflict(rule)
+        if rule and "conflict" not in observed.values():
+            rule_state = approval_rule.apply(root, rule)
     results = observed if dry_run else apply_files(root, paths, False)
     if rule:
-        results[approval_rule.SETTINGS] = rule["state"] if dry_run else approval_rule.apply(root, rule)
+        results[approval_rule.SETTINGS] = rule_state
     if not dry_run:
         settings(root)
         store = Store(root, create=True)

@@ -102,17 +102,18 @@ AEK stores the outcome, exit code, expected text, time, commit, plan, output siz
 }
 ~~~
 
-Your other settings keep their values. Their layout can change, because AEK writes the file again. If AEK can't read the file, `aek init` stops before it installs anything.
+Your other settings keep their values. Their layout can change, because AEK writes the file again. If AEK can't read the file or change it safely, `aek init` stops before it installs anything. AEK never writes through a linked file.
 
+- **Start Claude Code in the project's root folder.** From a subfolder it doesn't load the project's settings, and it won't ask.
 - **Commit the file.** Other worktrees and teammates get it from Git.
-- **In an existing project,** run `aek init` again. `aek upgrade` does not add the rules. `aek validate` shows `asks_before_test_approval`.
+- **In an existing project,** run `aek init` again. If it stops because you customized other AEK files, add the rules above by hand. `aek upgrade` does not add the rules. `aek validate` shows `asks_before_test_approval`.
 - **It is a safeguard, not a lock.** Claude Code matches the text of a command, so a script or an unusual spelling gets past it. An agent that can edit the settings can remove it.
 - **Codex** gets no such rule yet.
 
 ## Limits
 
 - **Not a sandbox.** The test runs with your permissions, network and files. Approve only commands you would run yourself.
-- **Names are typed.** AEK cannot prove who approved a test. An agent with shell access could approve a weaker one or edit the local database. `aek check show` lists the approver, the stage it was approved in and every test it replaced. For Claude Code, the rule below makes this harder to miss.
+- **Names are typed.** AEK cannot prove who approved a test. An agent with shell access could approve a weaker one or edit the local database. `aek check show` lists the approver, the stage it was approved in and every test it replaced. For Claude Code, the rule above makes this harder to miss.
 - **A test proves what it tests.** `expect` catches tests that did not run. It does not stop code that prints the expected line on purpose and then quits. Without `locked`, a change can also edit its own tests. A reviewer still has to read it.
 - **One command on one commit.** There are no build steps, matrices, caches or remote machines.
 - **Delegated assignments** (`aek delegate`) still take typed evidence.

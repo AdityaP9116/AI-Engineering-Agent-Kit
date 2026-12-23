@@ -1,6 +1,7 @@
 """Claude Code asks the owner before an agent approves a test."""
 
 import json
+import os
 import re
 
 import pytest
@@ -56,7 +57,7 @@ def test_existing_settings_keep_every_value(tmp_path, newline):
 
 @pytest.mark.parametrize("text", [
     "", "not json", "// note\n{}", "[]", '{"permissions": []}', '{"permissions": {"ask": "all"}}',
-    '{"permissions": null}', '{"model": "a", "model": "b"}', '{"x": NaN}',
+    '{"permissions": null}', '{"x": 1e400}', '{"x": 0.12345678901234567890123}', '{"model": "a", "model": "b"}', '{"x": NaN}',
 ])
 def test_settings_aek_cannot_read_stop_setup_before_anything_is_written(tmp_path, text):
     path = write(tmp_path, text)
@@ -102,3 +103,55 @@ def test_the_rule_covers_the_usual_commands_and_no_preview(shell):
         assert matches(f"{start}check set --approve 12ab parse-minutes --data -", shell)
         assert not matches(start + call, shell)
     assert not matches("aek check run parse-minutes", shell) and not matches("aek init --approve-init 12ab", shell)
+
+
+def test_a_byte_order_mark_is_read_and_kept(tmp_path):
+    path = write(tmp_path, '\ufeff{"x": 1.50}')
+    assert installation.init(tmp_path)["files"][SETTINGS] == "updated"
+    assert path.read_bytes().startswith(b"\xef\xbb\xbf{")
+    assert json.loads(path.read_text(encoding="utf-8-sig"))["x"] == 1.5
+    assert installation.init(tmp_path)["files"][SETTINGS] == "unchanged"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Links need extra rights on Windows")
+def test_linked_settings_are_read_and_never_written(tmp_path):
+    root, shared = tmp_path / "repo", tmp_path / "shared.json"
+    (root / ".claude").mkdir(parents=True)
+    (root / SETTINGS).symlink_to(shared)
+    for text in (None, "{}"):
+        if text:
+            shared.write_text(text)
+        with pytest.raises(Error, match="nothing was installed"):
+            installation.init(root)
+    assert shared.read_text() == "{}"
+    shared.write_text(json.dumps({"permissions": {"ask": list(RULES)}}))
+    assert installation.init(root)["files"][SETTINGS] == "unchanged"
+    assert installation.validate(root)["asks_before_test_approval"] is True
+
+
+def test_two_setups_at_once_both_succeed(tmp_path):
+    project = {"providers": ["claude"]}
+    first, second = approval_rule.plan(tmp_path, project), approval_rule.plan(tmp_path, project)
+    assert approval_rule.apply(tmp_path, first) == "created"
+    assert approval_rule.apply(tmp_path, second) == "unchanged"
+
+
+def test_a_failure_at_the_settings_leaves_no_half_install(tmp_path, monkeypatch):
+    monkeypatch.setattr(installation, "publish_bytes", lambda *args, **more: (_ for _ in ()).throw(FileExistsError()))
+    with pytest.raises(Error, match="changed during installation"):
+        installation.init(tmp_path)
+    assert not list(tmp_path.iterdir())
+
+
+def test_another_conflict_leaves_the_settings_alone(tmp_path):
+    path = write(tmp_path, "{}")
+    (tmp_path / "AGENTS.md").write_text("Mine", encoding="utf-8")
+    with pytest.raises(Error, match="Existing files differ"):
+        installation.init(tmp_path)
+    assert path.read_text(encoding="utf-8") == "{}"
+
+
+def test_showing_unreadable_settings_offers_no_replacement(tmp_path):
+    write(tmp_path, "not json")
+    with pytest.raises(Error, match="nothing was installed"):
+        installation.init(tmp_path, show_file=SETTINGS)
