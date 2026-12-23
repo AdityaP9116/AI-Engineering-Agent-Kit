@@ -144,12 +144,26 @@ def strings(values, label: str) -> list[str]:
     return [line(value, label) for value in values]
 
 
+def missing(root: Path, location: str, otherwise: str) -> str:
+    """Say where the project's files are when this is a linked worktree of a checkout that has them."""
+    from aek.notes_vault import checkout, main_checkout
+
+    try:
+        main = main_checkout(root)
+        if main != checkout(root) and project_path(main, location).is_file():
+            return ("This is a worktree, and AEK's record is in the main checkout. Don't run aek init here. "
+                    f'Put --root "{main}" right after aek and run the command again')
+    except Error:
+        pass  # not a Git checkout, or one without its own .git folder
+    return otherwise
+
+
 def settings(root: Path) -> dict:
     try:
         with project_path(root, CONFIG).open("rb") as handle:
             data = tomllib.load(handle)
     except FileNotFoundError as exc:
-        raise Error("Run aek init in this repository first") from exc
+        raise Error(missing(root, CONFIG, "Run aek init in this repository first")) from exc
     except tomllib.TOMLDecodeError as exc:
         raise Error(f"Invalid TOML in {CONFIG}. Correct the project configuration and retry") from exc
     if (set(data) - {"schema", "project", "context", "models", "api", "intelligence", "observability"}
@@ -199,7 +213,7 @@ class Store:
                     "PRIMARY KEY(kind, id))"
                 )
         elif not self.path.is_file():
-            raise Error("Local state is missing. Run aek init to initialize this checkout")
+            raise Error(missing(root, location, "Local state is missing. Run aek init to initialize this checkout"))
 
     @contextmanager
     def transaction(self, write: bool = True):

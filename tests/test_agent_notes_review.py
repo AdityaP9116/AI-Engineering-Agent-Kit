@@ -310,3 +310,19 @@ def test_the_send_help_lists_the_parts_each_note_needs(capsys):
         main(["note", "send", "--help"])
     shown = capsys.readouterr().out
     assert all(part in shown for names in notes.PARTS.values() for part in names)
+
+
+@pytest.mark.parametrize("command", [
+    ("context", "brief", "--level", "1"), ("workflow", "show", TASK), ("check", "show", TASK),
+])
+def test_other_commands_in_a_worktree_point_at_the_main_checkout(three, capsys, command):
+    capsys.readouterr()
+    copy = str(three.copies["builder-1"])
+    assert main(["--root", copy, *command]) == 2
+    err = capsys.readouterr().err
+    assert f'--root "{three.root}"' in err and "Don't run aek init here" in err
+
+
+def test_a_checkout_without_a_record_anywhere_is_still_told_to_init(tmp_path, capsys):
+    assert main(["--root", str(tmp_path), "context", "brief", "--level", "1"]) == 2
+    assert "Run aek init" in capsys.readouterr().err
