@@ -269,7 +269,7 @@ def init(
     notion_mcp=None, github_url=None, owner=None, dry_run=False, show_file=None,
     preferences=None, snapshot=None, focused=None, approved=None,
 ) -> dict:
-    from aek import project_upgrade, user_config
+    from aek import approval_rule, project_upgrade, user_config
 
     if not root.is_dir():
         raise Error("Target directory must exist")
@@ -319,6 +319,9 @@ def init(
             content += "\n[context]\n" + "".join(f"{key} = {value}\n" for key, value in sorted(context.items()))
         paths = adapter_files(project) | {CONFIG: content}
     require_public_text({"github_url": github_url, "owner": owner}, "Project metadata")
+    rule = approval_rule.plan(root, project)
+    if show_file == approval_rule.SETTINGS and rule:
+        return {"file": show_file, "content": rule["content"].decode("utf-8")}
     if show_file is not None:
         if show_file not in paths:
             raise Error("The selected settings do not generate that file")
@@ -337,9 +340,14 @@ def init(
             "file_states": observed, "assets": {name: hashlib.sha256(text.encode()).hexdigest()
                                                 for name, text in paths.items()},
             "existing_config": hashlib.sha256(config.read_bytes()).hexdigest() if config.is_file() else None,
-            "registration_metadata": {"github_url": github_url, "owner": owner}}
+            "registration_metadata": {"github_url": github_url, "owner": owner},
+            "approval_rule": {key: rule[key] for key in ("state", "before", "after")} if rule else None}
     token = user_config.approval(plan, approved)
+    if not dry_run:
+        approval_rule.refuse_conflict(rule)
     results = observed if dry_run else apply_files(root, paths, False)
+    if rule:
+        results[approval_rule.SETTINGS] = rule["state"] if dry_run else approval_rule.apply(root, rule)
     if not dry_run:
         settings(root)
         store = Store(root, create=True)
@@ -361,6 +369,8 @@ def init(
 
 
 def validate(root: Path) -> dict:
+    from aek import approval_rule
+
     project = settings(root)["project"]
     results = status(root, adapter_files(project))
     store = Store(root)
@@ -369,4 +379,5 @@ def validate(root: Path) -> dict:
     return {
         "valid": bool(registration) and all(state == "unchanged" for state in results.values()),
         "registered": bool(registration), "project": project["id"], "files": results,
+        "asks_before_test_approval": approval_rule.installed(root, project),
     }

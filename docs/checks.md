@@ -87,10 +87,32 @@ The test receives a short list of environment variables and no credentials. Prog
 
 AEK stores the outcome, exit code, expected text, time, commit, plan, output size and hash, and the last 4,000 bytes of output with recognized credentials removed.
 
+## Ask before an agent approves a test
+
+`aek init` adds two rules to the project's `.claude/settings.json`, so that Claude Code asks you before it runs `aek check set` with `--approve`, also in auto mode. Previews still run without asking.
+
+~~~json
+{
+  "permissions": {
+    "ask": [
+      "Bash(* check set *--approve*)",
+      "PowerShell(* check set *--approve*)"
+    ]
+  }
+}
+~~~
+
+Your other settings keep their values. Their layout can change, because AEK writes the file again. If AEK can't read the file, `aek init` stops before it installs anything.
+
+- **Commit the file.** Other worktrees and teammates get it from Git.
+- **In an existing project,** run `aek init` again. `aek upgrade` does not add the rules. `aek validate` shows `asks_before_test_approval`.
+- **It is a safeguard, not a lock.** Claude Code matches the text of a command, so a script or an unusual spelling gets past it. An agent that can edit the settings can remove it.
+- **Codex** gets no such rule yet.
+
 ## Limits
 
 - **Not a sandbox.** The test runs with your permissions, network and files. Approve only commands you would run yourself.
-- **Names are typed.** AEK cannot prove who approved a test. An agent with shell access could approve a weaker one or edit the local database. `aek check show` lists the approver, the stage it was approved in and every test it replaced.
+- **Names are typed.** AEK cannot prove who approved a test. An agent with shell access could approve a weaker one or edit the local database. `aek check show` lists the approver, the stage it was approved in and every test it replaced. For Claude Code, the rule below makes this harder to miss.
 - **A test proves what it tests.** `expect` catches tests that did not run. It does not stop code that prints the expected line on purpose and then quits. Without `locked`, a change can also edit its own tests. A reviewer still has to read it.
 - **One command on one commit.** There are no build steps, matrices, caches or remote machines.
 - **Delegated assignments** (`aek delegate`) still take typed evidence.
