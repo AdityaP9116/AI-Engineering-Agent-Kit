@@ -44,7 +44,7 @@ def main():
     base = Path(sys.argv[1]).resolve()
     repo, copy, vault = base / "project", base / "builder-1", base / "vault"
     (repo / "src").mkdir(parents=True)
-    aek = [str(Path(sys.executable).with_name("aek"))]
+    aek = [sys.executable, "-m", "aek"]  # Windows may block the unsigned aek.exe that an install creates
 
     def tell(*args, data=None, text=None):
         extra = ("--data", "-") if data is not None else ()
@@ -71,7 +71,7 @@ def main():
     tell("check", "set", TASK, "--approve", digest, "--approved-by", "Throwaway set-up", data=test)
     tell("vault", "set", str(vault))
     lead = tell("agent", "join", TASK, "--seat", "lead")["you"]
-    shown = f'& "{aek[0]}"' if os.name == "nt" else shlex.join(aek)  # PowerShell, or a POSIX shell
+    shown = f'& "{aek[0]}" -m aek' if os.name == "nt" else shlex.join(aek)  # PowerShell, or a POSIX shell
     head = run(repo, "git", "rev-parse", "HEAD").strip()
     note = tell("note", "send", "handoff", "--to", "builder-1", "--commit", head, "--as", lead, text=HANDOFF)
     print(json.dumps({
