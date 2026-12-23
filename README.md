@@ -84,6 +84,10 @@ MIT licensed. Upstream integrations are installed separately.
 
 Use aek environments, aek delegate and aek workspace for verified host recommendations and isolated, manually approved assignments. [Setup and commands](docs/environment-coordination.md).
 
+## Agent notes
+
+Use aek agent, aek note and aek vault to pass handoffs, questions and reviews between agents on one task through a private Obsidian vault. [Agent notes guide](docs/agent-notes.md).
+
 ## Skill management
 
 Use aek skills to search existing capabilities and review, evaluate, install or roll back explicitly approved skills. [Skill management guide](docs/skill-management.md).

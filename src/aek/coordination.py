@@ -543,6 +543,7 @@ def add_parsers(commands):
     packet.add_argument("--supplied", help="Attest manual delivery of the approved reviewer packet")
     event = item(assignments, "step", key=True, data=True)
     event.add_argument("event", choices=(*STEPS, "cancel"))
+    event.add_argument("--as", dest="agent", metavar="TASK/SEAT.TURN", help="Required once agents have joined the task")
 
     workspaces = group("workspace", "Manage approved task-owned Git worktrees")
     item(workspaces, "create", key=True, approve=True)
@@ -558,7 +559,16 @@ def run(root, cfg, args, data):
             return env.discover(root, project, args.key, args.group, list_wsl=args.list_wsl)
         if action == "map":
             return env.mapped_checkout(root, args.path, project)
-    store = Store(root)
+    agent, checkout = getattr(args, "agent", None), str(root)
+    if agent:
+        from aek import notes_cli
+
+        store, checkout = notes_cli.acting_store(root)
+        root = store.path.parents[2]
+        if args.event == "integrate":
+            notes_cli.before_finish(root)
+    else:
+        store = Store(root)
     key = identifier(args.key) if hasattr(args, "key") else None
     if command == "workspace":
         if action == "create":
@@ -622,4 +632,7 @@ def run(root, cfg, args, data):
             return handoff(root, cfg, conn, key, args.supplied)
         if action == "review-packet":
             return handoff(root, cfg, conn, key, args.supplied, review_data=data, approval=args.approve)
+        from aek import notes
+
+        notes.guard_assignment(conn, required(conn, KIND, key), args.event, data, agent, checkout)
         return step(root, conn, key, args.event, data)
