@@ -36,7 +36,7 @@ python examples/check_runner.py
    aek check show TASK
    ~~~
 
-4. Record `verify` as usual. For each criterion the test covers, AEK accepts `"passed": true` only if its newest result for this commit and plan passed.
+4. Record `verify` as usual. For each criterion the test covers, AEK accepts `"passed": true` only if its newest result for this commit and plan passed, and only for the commit that `execute` submitted.
 
 | Field | Meaning |
 | --- | --- |
@@ -55,7 +55,17 @@ A program can exit without an error and still test nothing: a new settings file 
 - **unittest:** add `-v` and expect one named result, such as `test_minutes (test_duration.Case.test_minutes) ... ok`. `OK` alone also matches `OK (skipped=1)`. Other tools have the same trap: `go test` prints `ok` when every test was skipped.
 - **Your own script:** print a line at the very end, after every assertion. In a shell script, start with `set -e`, and avoid `pytest | tee`, which hides a failure (`set -o pipefail` in Bash prevents that). Write messages with `>&2`, not to `/dev/stderr`, which can erase the earlier output.
 
-Name the test files in `command`, and lock them with the settings files that already exist, such as `pyproject.toml` or `conftest.py`. Otherwise a change can point the command at easier tests with the same count.
+Name the test files in `command`, and lock them with the settings files that already exist, such as `pyproject.toml` or `conftest.py`. Otherwise a change can point the command at easier tests with the same count. The preview lists files and folders in `command` that are not locked under `not_locked`.
+
+### Files that steer the tests
+
+You can't lock a file that does not exist yet, and a new `conftest.py` can make every test pass. So the approval also records every file that steers the tests, and the preview lists them under `steering`:
+
+- settings and hooks that test runners and build tools read by name, in every folder, such as `conftest.py`, `pytest.ini`, `pyproject.toml`, `uv.lock`, `Makefile`, `package.json` and `Cargo.toml`
+- modules that would replace a test tool or part of Python itself, such as `pytest.py` or `json.py` in the project's root folder
+- compiled Python files and plugin metadata
+
+If one was added, changed or removed since approval, the run is refused and names it. Restore it, or preview and approve the test again. That also applies to an honest change, such as a new dependency. A test approved before AEK recorded these files needs one new approval.
 
 Color codes are ignored. Output must be UTF-8, and tabs can't be part of `expect`.
 
@@ -66,24 +76,26 @@ Color codes are ignored. Output must be UTF-8, and tabs can't be part of `expect
 | Level | What it means |
 | --- | --- |
 | `self-reported` | Somebody typed it. Every record from before this feature reads this way |
-| `re-run-by-aek` | AEK's own run on this exact commit agrees with the claim. The entry names the check and the commit, and counts earlier failed runs on the same commit |
+| `re-run-by-aek` | AEK's own run on this exact commit agrees with the claim. The entry names the check and the commit, and `failed_runs_on_this_code` counts earlier failed runs of the approved test on the same files, also from another commit, plan or attempt |
 | Independently checked | Not available yet. It needs a separate verifier, so AEK never awards it |
 
 AEK sets the level. A result that brings its own `proof` field is refused. A review is still typed evidence.
 
 ## When a result stops counting
 
-A result counts for one plan, one attempt, one approved test and one commit. If any of them changes, `aek check show` says which, and the task needs a new run. Uncommitted changes also stop it, because no check covers them. The old result stays in the record.
+A result counts for one plan, one attempt, one approved test and one commit, and that commit must be the one you submitted with `execute`. If any of them changes, `aek check show` says which, and the task needs a new run. Uncommitted changes also stop it, because no check covers them. The old result stays in the record.
 
-Accepting a review and recording the task need the same commit that verification covered. If the code changed after that, use `aek workflow step TASK rediagnose`.
+Accepting a review and recording the task need the same commit that verification covered. If the code changed after you submitted it, use `aek workflow step TASK rediagnose`, then plan and submit the new commit.
 
 In a recipe, the test applies from the implementation module onward. A task without an approved test works as it did before.
 
 ## What the clean copy is
 
-AEK makes a temporary Git repository that shares the project's stored objects, checks out the commit there, confirms that it matches, and deletes it afterwards. Your checkout, branches and worktree list are not touched. Uncommitted, untracked and ignored files are not in the copy, so dependencies must come from the command (as with `uv run`) or from an environment you name by its full path. Git LFS files are left as pointers, and submodules are empty.
+AEK makes a temporary Git repository that shares the project's stored objects, checks out the commit there, confirms that it matches, and deletes it afterwards. Your checkout, branches and worktree list are not touched. Uncommitted, untracked and ignored files are not in the copy, so dependencies must come from the command (as with `uv run`) or from an environment you name by its full path. Git LFS files are left as pointers, and submodules are empty. Every file has exactly the bytes that Git stores. Settings such as `core.autocrlf` and `.gitattributes` do not change line endings in the copy.
 
 The test receives a short list of environment variables and no credentials. Programs inside a checkout are left off its `PATH`. If a Python environment would load your project from a checkout, for example through an editable install, AEK refuses to run, because the test would not see the commit. `uv run` avoids this. So does setting `PYTHONPATH`, for example `"env": {"PYTHONPATH": "{copy}/src"}`.
+
+AEK also watches where each Python program in the run loads the project's modules from, including programs started by `make`, a script or `uv`. If one comes from outside the copy, such as an older installed version or a second clone, the run is refused and nothing is stored. To do this, AEK adds its own folder to the front of `PYTHONPATH` and gives the run its own temporary folder. Code that the run installs in either place counts as inside. Python options such as `-I` and `-E` hide this from AEK, so a passing run with them is refused.
 
 AEK stores the outcome, exit code, expected text, time, commit, plan, output size and hash, and the last 4,000 bytes of output with recognized credentials removed.
 
@@ -115,6 +127,8 @@ Your other settings keep their values. Their layout can change, because AEK writ
 - **Not a sandbox.** The test runs with your permissions, network and files. Approve only commands you would run yourself.
 - **Names are typed.** AEK cannot prove who approved a test. An agent with shell access could approve a weaker one or edit the local database. `aek check show` lists the approver, the stage it was approved in and every test it replaced. For Claude Code, the rule above makes this harder to miss.
 - **A test proves what it tests.** `expect` catches tests that did not run. It does not stop code that prints the expected line on purpose and then quits. Without `locked`, a change can also edit its own tests. A reviewer still has to read it.
+- **The watch covers Python modules.** It does not see code in other languages, data files, files that a program opens and runs by itself, or Python started with `-I` by another program. It looks for the names of the project's own modules, and leaves out folders such as `tests`, `docs`, `examples` and `vendor`.
+- **Helper files need a lock.** AEK records steering files by name. Lock the folder of any other file your tests load, such as a plugin or a script that your `Makefile` starts.
 - **One command on one commit.** There are no build steps, matrices, caches or remote machines.
 - **Delegated assignments** (`aek delegate`) still take typed evidence.
-- **A separate worktree** has no record of its own. AEK names the main checkout to use with `--root`. Commit there, then run the check from the main checkout with `--commit`. Verification still needs that commit checked out in the main checkout.
+- **A separate worktree** has no record of its own. AEK names the main checkout to use with `--root`. Commit there, then run the check from the main checkout with `--commit`. Submitting and verifying still need that commit checked out in the main checkout.

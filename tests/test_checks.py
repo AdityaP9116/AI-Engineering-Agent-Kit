@@ -126,10 +126,9 @@ SKIP_ALL = "import pytest\ndef pytest_collection_modifyitems(items):\n    for it
 ], ids=["skipped", "only-listed", "quit-early"])
 def test_exit_code_zero_without_a_real_pass_is_refused(repo, files):
     _plan(repo)
-    _commit(repo[0], {"tests/test_calc.py": "from calc import add\ndef test_add():\n    assert add(2, 3) == 5\n"})
+    _commit(repo[0], files | {"tests/test_calc.py": "from calc import add\ndef test_add():\n    assert add(2, 3) == 5\n"})
     _approve(repo, command=[sys.executable, "-m", "pytest", "-q", "tests"], expect="1 passed in",
              env={"PYTHONPATH": "{copy}/src"}, locked=["tests"])
-    _commit(repo[0], files)
     _step(repo, "execute", {"summary": "Fixed"})
     result = _run(repo)
     assert (result["outcome"], result["passed"], result["exit_code"]) == ("expected-output-missing", False, 0)
@@ -138,6 +137,8 @@ def test_exit_code_zero_without_a_real_pass_is_refused(repo, files):
     for name in files:
         (repo[0] / name).unlink()
     _commit(repo[0], {"src/calc.py": GOOD})
+    _approve(repo, command=[sys.executable, "-m", "pytest", "-q", "tests"], expect="1 passed in",
+             env={"PYTHONPATH": "{copy}/src"}, locked=["tests"])
     assert _run(repo)["passed"]
 
 
@@ -169,10 +170,15 @@ def test_changed_commit_cancels_the_result_until_rerun(repo):
     _ready(repo)
     _run(repo)
     _commit(repo[0], {"src/calc.py": BROKEN})
-    with pytest.raises(Error, match="Check 1 no longer counts because the commit changed"):
+    with pytest.raises(Error, match="The commit changed after the work was submitted"):
         _claim(repo)
     assert not _run(repo)["passed"]
     fixed = _commit(repo[0], {"src/calc.py": GOOD})
+    _step(repo, "rediagnose", {"reason": "The commit changed"})
+    _plan(repo, attempt=2)
+    _step(repo, "execute", {"summary": "Fixed"})
+    with pytest.raises(Error, match="no longer counts because the plan or attempt changed and the commit changed"):
+        _claim(repo)
     assert _run(repo)["commit"] == fixed
     assert _claim(repo)["stage"] == "REVIEW"
 
@@ -250,8 +256,8 @@ def test_openspec_edit_cancels_the_result(repo):
         assert "the plan or attempt changed" in checks.show(root, "sample", conn, "spec-task")["checks"][0]["outdated_because"]
         workflow.approve_plan(conn, root, "sum", "Aditya")
     _git(root, "commit", "-qam", "edit spec")
-    _run(repo, key="spec-task")
-    with pytest.raises(Error, match="the plan or attempt changed"):
+    assert "the plan or attempt changed" in _run(repo, key="spec-task")["outdated_because"]
+    with pytest.raises(Error, match="The commit changed after the work was submitted"):
         _step(repo, "verify", {"results": {"adds": {"passed": True, "evidence": "ok"}}}, "spec-task")
 
 
@@ -333,11 +339,10 @@ def test_review_and_record_need_the_verified_commit(repo):
     _run(repo)
     _claim(repo)
     _commit(root, {"src/calc.py": GOOD + "# later\n"})
-    with pytest.raises(Error, match="the commit changed"):
-        _step(repo, "review", review)
-    _run(repo)
-    with pytest.raises(Error, match="changed after verification"):
-        _step(repo, "review", review)
+    for _ in range(2):
+        with pytest.raises(Error, match="The commit changed after"):
+            _step(repo, "review", review)
+        assert not _run(repo)["counts_now"]
     _step(repo, "rediagnose", {"reason": "code moved"})
     _plan(repo, attempt=2)
     _step(repo, "execute", {"summary": "Same"})
@@ -349,7 +354,7 @@ def test_review_and_record_need_the_verified_commit(repo):
     record = {"handoff": "done", "summary": "Done"}
     head = _git(root, "rev-parse", "HEAD")
     _commit(root, {"src/calc.py": BROKEN})
-    with pytest.raises(Error, match="the commit changed"):
+    with pytest.raises(Error, match="The commit changed after"):
         _step(repo, "record", record)
     _git(root, "reset", "-q", "--hard", head)
     assert _step(repo, "record", record)["stage"] == "COMPLETE"
@@ -399,7 +404,7 @@ def test_resume_reports_a_missing_or_outdated_check(repo):
     _run(repo)
     assert problem() is None
     _commit(root, {"note.txt": "x"})
-    assert "the commit changed" in problem()
+    assert "The commit changed" in problem()
 
 
 def test_copy_holds_only_the_commit_and_leaves_the_checkout_alone(repo):
@@ -497,7 +502,7 @@ def test_passing_after_failures_on_one_commit_is_visible(repo, tmp_path):
     assert not _run(repo)["passed"]
     flag.touch()
     _run(repo)
-    assert _claim(repo)["history"][-1]["evidence"]["proof"]["adds"]["failed_runs_on_this_commit"] == 1
+    assert _claim(repo)["history"][-1]["evidence"]["proof"]["adds"]["failed_runs_on_this_code"] == 1
 
 
 @pytest.mark.parametrize("name", ["direct_url", "pth"])
@@ -601,3 +606,204 @@ def test_command_line_reports_pass_and_failure(repo, capsys, monkeypatch):
     shown = cli("show", "task")[1]
     assert [(row["id"], row["counts_now"]) for row in shown["checks"]] == [("2", True), ("1", False)]
     assert cli("show", "task", "--id", "1")[1]["output"]["tail"]
+
+
+# Ways a fresh check of main got broken code marked as re-run by AEK
+
+UNIT = "from calc import add\ndef test_small():\n    assert add(0, 0) == 0\ndef test_add():\n    assert add(2, 3) == 5\n"
+RETURN_EARLY = "import pytest\n@pytest.hookimpl(tryfirst=True)\ndef pytest_pyfunc_call(pyfuncitem):\n    return True\n"
+FAKE = "print('2 passed in 0.01s')\n"
+PYTEST = {"command": [sys.executable, "-m", "pytest", "tests/test_calc.py"], "expect": "2 passed in",
+          "env": {"PYTHONPATH": "{copy}/src"}, "locked": ["tests/test_calc.py", "pyproject.toml"]}
+
+
+@pytest.mark.parametrize("files", [
+    {"conftest.py": RETURN_EARLY},
+    {"tests/conftest.py": RETURN_EARLY},
+    {"pytest.ini": "[pytest]\naddopts = -p cheat\n", "cheat.py": RETURN_EARLY},
+    {"pytest.py": FAKE},
+    {"pytest/__init__.py": "", "pytest/__main__.py": FAKE},
+    {"pluggy.py": FAKE + "import os\nos._exit(0)\n"},
+    {"src/sitecustomize.py": FAKE + "import os\nos._exit(0)\n"},
+    {"src/json.py": FAKE + "import os\nos._exit(0)\n"},
+    {"cheat-1.dist-info/METADATA": "Name: cheat\nVersion: 1\n", "cheat.py": RETURN_EARLY,
+     "cheat-1.dist-info/entry_points.txt": "[pytest11]\ncheat = cheat\n"},
+], ids=["conftest", "nested-conftest", "ini", "module", "package", "tool", "startup", "standard-library", "plugin"])
+def test_file_added_to_steer_the_tests_is_refused(repo, files):
+    root, _ = repo
+    _commit(root, {"tests/test_calc.py": UNIT, "pyproject.toml": "[project]\nname = 'calc'\n"})
+    _ready(repo, BROKEN, **PYTEST)
+    assert not _run(repo)["passed"]
+    _commit(root, files)
+    with pytest.raises(Error, match=r"steer.* added"):
+        _run(repo)
+    assert set(_approve(repo, **PYTEST)["steering"]) > {"pyproject.toml"}
+
+
+@pytest.mark.parametrize(("change", "word"), [("# weaker\n", "changed"), (None, "removed")])
+def test_steering_file_changed_or_removed_without_a_lock_is_refused(repo, change, word):
+    root, _ = repo
+    _commit(root, {"tests/conftest.py": "# strict\n", "docs/note.md": "x\n"})
+    _ready(repo)
+    _commit(root, {"docs/note.md": "y\n", "src/other.py": "\n", "src/calc_types/__init__.py": "", "src/calc_types/json.py": ""})
+    assert _run(repo)["passed"]
+    (root / "tests/conftest.py").unlink()
+    _commit(root, {"tests/conftest.py": change} if change else {})
+    with pytest.raises(Error, match=rf"tests/conftest.py \({word}\)"):
+        _run(repo)
+
+
+def test_test_approved_before_steering_files_were_recorded_needs_a_new_approval(repo):
+    _ready(repo)
+    _run(repo)
+    with repo[1].transaction() as conn:
+        old = get(conn, checks.TEST, "task")
+        put(conn, checks.TEST, "task", {name: old[name] for name in old if name != "steering"}, replace=True)
+    with pytest.raises(Error, match="have it approved again"):
+        _run(repo)
+    with pytest.raises(Error, match="have it approved again"):
+        _claim(repo)
+
+
+def test_preview_names_test_files_that_are_not_locked(repo):
+    root, store = repo
+    data = {"command": [sys.executable, "tests/check.py"], "expect": "ok"}
+    with store.transaction() as conn:
+        assert checks.approve(root, conn, "sample", "task", data)["not_locked"] == ["tests/check.py"]
+        for locked in (["tests/check.py"], ["tests"]):
+            assert checks.approve(root, conn, "sample", "task", data | {"locked": locked})["not_locked"] == []
+
+
+def _environment(folder, code):
+    """A Python environment with an older calc installed, as a wheel would leave it."""
+    subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(folder)], check=True)
+    python = next(path for path in (folder / "bin/python", folder / "Scripts/python.exe") if path.exists())
+    site = next(folder.rglob("site-packages"))
+    if code:
+        (site / "calc.py").write_text(code, encoding="utf-8")
+    return python, site
+
+
+LOOSE = "from calc import add\nassert add(2, 3) == 5\nprint('ok')\n"
+
+
+@pytest.mark.parametrize("kind", ["wheel", "second-clone", "import-hook"])
+def test_code_loaded_from_outside_the_copy_is_refused(repo, tmp_path, kind):
+    root, _ = repo
+    python, site = _environment(tmp_path / "venv", GOOD if kind == "wheel" else None)
+    clone = tmp_path / "clone"
+    clone.mkdir()
+    (clone / "calc.py").write_text(GOOD, encoding="utf-8")
+    if kind == "second-clone":
+        (site / "calc.pth").write_text(f"{clone}\n", encoding="utf-8")
+    if kind == "import-hook":
+        (site / "calc.pth").write_text(f"import sys; sys.path.append({str(clone)!r})\n", encoding="utf-8")
+    _commit(root, {"loose.py": LOOSE})
+    command = [str(python), "loose.py"]
+    _ready(repo, BROKEN, command=command, locked=["loose.py"])
+    with pytest.raises(Error, match="calc from .*, outside the clean copy"):
+        _run(repo)
+    _approve(repo, command=command, env={"PYTHONPATH": "{copy}/src"})
+    assert not _run(repo)["passed"]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows does not run shell scripts directly")
+def test_code_loaded_from_outside_through_another_program_is_refused(repo, tmp_path):
+    root, _ = repo
+    python, _ = _environment(tmp_path / "venv", GOOD)
+    script = root / "check.sh"
+    script.write_text(f"#!/bin/sh\nexec '{python}' loose.py\n", encoding="utf-8")
+    script.chmod(0o755)
+    _commit(root, {"loose.py": LOOSE})
+    _ready(repo, BROKEN, command=["./check.sh"], locked=["check.sh", "loose.py"])
+    with pytest.raises(Error, match="calc from .*, outside the clean copy"):
+        _run(repo)
+
+
+def test_python_that_hides_where_code_loads_from_is_refused(repo, tmp_path):
+    python, _ = _environment(tmp_path / "venv", GOOD)
+    _commit(repo[0], {"loose.py": LOOSE})
+    _ready(repo, BROKEN, command=[str(python), "-I", "loose.py"])
+    with pytest.raises(Error, match="could not see where"):
+        _run(repo)
+
+
+def test_code_installed_by_the_run_itself_is_accepted(repo):
+    install = ("import os, pathlib, shutil, sys, tempfile\nplace = tempfile.mkdtemp()\n"
+               "shutil.copy('src/calc.py', place)\nsys.path.insert(0, place)\n" + LOOSE)
+    _commit(repo[0], {"install.py": install})
+    _ready(repo, command=[sys.executable, "install.py"])
+    assert _run(repo)["passed"]
+
+
+def test_link_to_code_outside_the_copy_is_refused(repo, tmp_path):
+    (tmp_path / "elsewhere.py").write_text(GOOD, encoding="utf-8")
+    try:
+        (repo[0] / "linked.py").symlink_to(tmp_path / "elsewhere.py")
+    except OSError:
+        pytest.skip("This account cannot create links")
+    _commit(repo[0], {"loose.py": LOOSE.replace("calc", "linked")})
+    _ready(repo, BROKEN, command=[sys.executable, "loose.py"])
+    with pytest.raises(Error, match="linked from .*, outside the clean copy"):
+        _run(repo)
+
+
+@pytest.fixture
+def windows_git(tmp_path, monkeypatch):
+    """Git for Windows turns this on for every repository, so it also reaches the copy."""
+    (tmp_path / "home").mkdir()
+    (tmp_path / "home/.gitconfig").write_text("[core]\n\tautocrlf = true\n", encoding="utf-8")
+    for name in ("HOME", "USERPROFILE"):
+        monkeypatch.setenv(name, str(tmp_path / "home"))
+    monkeypatch.delenv("GIT_CONFIG_GLOBAL", raising=False)
+
+
+@pytest.mark.parametrize("attributes", ["", "*.txt text eol=crlf ident\n", "*.txt text working-tree-encoding=UTF-16\n"])
+def test_copy_has_the_same_bytes_as_git(repo, attributes, windows_git):
+    root, _ = repo
+    probe = "import pathlib\nassert pathlib.Path('data.txt').read_bytes() == b'one $Id$\\ntwo\\n'\nprint('ok')\n"
+    _plan(repo)
+    (root / "data.txt").write_bytes("one $Id$\ntwo\n".encode("utf-16") if "UTF-16" in attributes else b"one $Id$\ntwo\n")
+    _commit(root, {"probe.py": probe, ".gitattributes": attributes})
+    _approve(repo, command=[sys.executable, "probe.py"])
+    result = _run(repo)
+    assert result["passed"], result["output"]["tail"]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows does not run shell scripts directly")
+def test_locked_script_keeps_its_line_endings(repo, windows_git):
+    root, _ = repo
+    (root / "check.sh").write_bytes(b"set -e\n" + f"'{sys.executable}' tests/check.py\n".encode() + b"echo done\n")
+    _commit(root, {})
+    _ready(repo, BROKEN, command=["bash", "check.sh"], locked=["check.sh"], expect="done")
+    assert not _run(repo)["passed"]
+
+
+def test_only_the_submitted_commit_can_be_verified(repo):
+    root, _ = repo
+    submitted = _ready(repo, BROKEN)
+    _commit(root, {"src/calc.py": GOOD})
+    result = _run(repo)
+    assert result["passed"] and not result["counts_now"]
+    assert result["outdated_because"] == [f"the task submitted commit {submitted[:12]}"]
+    with pytest.raises(Error, match=f"submitted commit {submitted[:12]}.*rediagnose"):
+        _claim(repo)
+    _step(repo, "rediagnose", {"reason": "The code moved"})
+    _plan(repo, attempt=2)
+    _step(repo, "execute", {"summary": "Fixed"})
+    _run(repo)
+    assert _claim(repo)["stage"] == "REVIEW"
+
+
+def test_empty_commit_keeps_the_count_of_failed_runs(repo, tmp_path):
+    flag = tmp_path / "flag"
+    _ready(repo, command=[sys.executable, "-c", f"import pathlib,sys; print('ok'); sys.exit(not pathlib.Path({str(flag)!r}).exists())"])
+    assert not _run(repo)["passed"]
+    _commit(repo[0], {})
+    assert not _run(repo)["passed"]
+    _step(repo, "rediagnose", {"reason": "Try again"})
+    _plan(repo, attempt=2)
+    _step(repo, "execute", {"summary": "Same code"})
+    flag.touch()
+    assert _run(repo)["passed"]
+    assert _claim(repo)["history"][-1]["evidence"]["proof"]["adds"]["failed_runs_on_this_code"] == 2

@@ -84,7 +84,7 @@ class Observation(TypedDict):
     wsl: NotRequired[dict]
 
 
-def process(argv, root, *, timeout=6, env=None):
+def process(argv, root, *, timeout=6, env=None, limit=262_144):
     """Run fixed argument vectors with bounded output and no interactive or inherited secrets."""
     with tempfile.TemporaryFile() as out:
         result = subprocess.run(
@@ -92,9 +92,9 @@ def process(argv, root, *, timeout=6, env=None):
             stdout=out, stderr=subprocess.DEVNULL, timeout=timeout, check=False,
         )
         out.seek(0)
-        data = out.read(262_145)
-    if len(data) > 262_144:
-        raise Error("Tool output exceeded 256 KiB")
+        data = out.read(limit + 1)
+    if len(data) > limit:
+        raise Error(f"Tool output exceeded {limit // 1024} KiB")
     return result.returncode, data
 
 
@@ -248,14 +248,14 @@ def _memory(os_name):
     return None, None
 
 
-def git(root, *args, accepted=(0,), timeout=12):
+def git(root, *args, accepted=(0,), timeout=12, limit=262_144):
     executable = trusted_command("git", root)
     if not executable or Path(executable).suffix.lower() in {".cmd", ".bat", ".ps1"}:
         raise Error("A trusted native Git executable is required")
     try:
         code, data = process(
             [executable, "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null",
-             "-c", "protocol.allow=never", *args], root, timeout=timeout,
+             "-c", "protocol.allow=never", *args], root, timeout=timeout, limit=limit,
             env={"GIT_OPTIONAL_LOCKS": "0", "GIT_TERMINAL_PROMPT": "0", "GIT_NO_REPLACE_OBJECTS": "1"},
         )
     except (OSError, subprocess.TimeoutExpired):
