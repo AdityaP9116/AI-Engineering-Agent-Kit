@@ -400,7 +400,9 @@ def test_plain_task_resumes_from_the_cli_before_and_after_completion(project, ca
     for event, evidence in steps:
         aek("workflow", "step", "plain", event, "--data", "-", data=evidence)
     stale = resume()
-    assert stale["handoff_state"] == "stale-capture" and "next_action" not in stale["handoff"]
+    assert stale["handoff_state"] == "stale-capture"
+    assert stale["handoff"]["next_action"] == "Read evidence"
+    assert stale["handoff"]["stale_note"] == workflow_continuity.STALE_NOTE
     assert stale["next_action"] == "Resolve the recorded checks before continuing"
 
     aek("handoff", "create", "recorded", "--data", "-", data=PLAIN_NOTE)
@@ -415,6 +417,44 @@ def test_plain_task_resumes_from_the_cli_before_and_after_completion(project, ca
     drifted = resume()
     assert drifted["repository"]["since_handoff"] == "changed"
     assert "Inspect Git changes since the handoff" in drifted["checks_to_resolve"]
+
+
+@pytest.mark.parametrize("module", [None, "planning"])
+def test_commit_after_a_handoff_keeps_its_next_step_visible_and_marked_as_old(project, module):
+    project_id = settings(project)["project"]["id"]
+    note = PLAIN_NOTE | {"completed": ["Parser reads minutes"], "next_action": "Parse hours"}
+    with Store(project).transaction() as conn:
+        task = new(conn, project, "plain", module) if module else workflow.create(
+            conn, "plain", "Fixture", ["correct"], {}, project=project_id)
+        knowledge.handoff(conn, "paused", note, root=project, project=project_id)
+        fresh = workflow_continuity.resume(project, conn, project_id, task)
+        assert fresh["handoff_state"] == "captured" and "stale_note" not in fresh["handoff"]
+
+        (project / "code.py").write_bytes(b"value = 2\n")
+        git(project, "-c", "user.name=Teammate", "-c", "user.email=teammate@example.invalid",
+            "commit", "-qam", "later change")
+        view = workflow_continuity.resume(project, conn, project_id, task)
+        assert view["handoff"]["next_action"] == "Parse hours"
+        assert view["handoff"]["summary"] == "Parser reads minutes Parse hours"
+        assert view["handoff"]["stale_note"].startswith("Written before the current task and Git state.")
+
+        assert view["handoff_state"] == "stale-capture"
+        assert view["repository"]["since_handoff"] == "changed"
+        assert view["checks_to_resolve"] == [
+            "The draft handoff is stale; capture a fresh handoff for the current workflow",
+            "Inspect Git changes since the handoff",
+        ]
+        assert view["next_action"] == "Resolve the recorded checks before continuing"
+        saved = required(conn, "handoff", "paused")
+        assert "stale_note" not in saved
+        put(conn, "handoff", "paused", saved | {"stale_note": "Current"}, replace=True)
+        marked = workflow_continuity.resume(project, conn, project_id, task)
+        assert marked["handoff"]["stale_note"] == workflow_continuity.STALE_NOTE
+
+        knowledge.handoff(conn, "refreshed", note, root=project, project=project_id)
+        again = workflow_continuity.resume(project, conn, project_id, task)
+        assert again["handoff"]["id"] == "refreshed" and "stale_note" not in again["handoff"]
+        assert again["next_action"] == "Parse hours" and again["checks_to_resolve"] == []
 
 
 def test_plain_task_from_another_project_is_refused(project):
@@ -453,7 +493,9 @@ def test_plain_task_completed_with_an_earlier_handoff_is_flagged(project):
         })
         done = workflow.advance(conn, project, "plain", "record", {"handoff": "early", "summary": "Done"})
         view = workflow_continuity.resume(project, conn, project_id, done)
-        assert view["handoff_state"] == "stale-capture" and "next_action" not in view["handoff"]
+        assert view["handoff_state"] == "stale-capture"
+        assert view["handoff"]["next_action"] == "Read evidence"
+        assert view["handoff"]["stale_note"] == workflow_continuity.STALE_NOTE
         assert view["checks_to_resolve"] == [
             "The recorded handoff predates later workflow steps; review the task history",
         ]

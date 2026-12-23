@@ -9,6 +9,9 @@ from aek.core import Error, get, identifier, redact, required
 from aek.scientific_evidence import EvidenceReview
 from aek.workspace import digest
 
+STALE_NOTE = ("Written before the current task and Git state. Later changes may have overtaken it, "
+              "so check next_action and summary before using them.")
+
 
 def contract_for(project, task):
     contract = task.get("contract")
@@ -270,7 +273,7 @@ def resume(root, conn, project, task):
     scope = {name: contract[name] for name in ("files", "constraints", "non_goals", "deliverables", "verification")
              if name in contract}
     if handoff and handoff_state == "stale-capture":
-        handoff = {name: value for name, value in handoff.items() if name not in {"next_action", "summary"}}
+        handoff = {"stale_note": STALE_NOTE} | handoff | {"stale_note": STALE_NOTE}
     return {
         "project": project, "task": task["id"], "objective": task["objective"], "criteria": task["criteria"],
         "module": module, "recipe": contract["recipe"], "stage": task["stage"],
