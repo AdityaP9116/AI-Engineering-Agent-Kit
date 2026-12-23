@@ -248,7 +248,7 @@ def _memory(os_name):
     return None, None
 
 
-def git(root, *args, accepted=(0,), timeout=12, limit=262_144):
+def git(root, *args, accepted=(0,), timeout=12, limit=262_144, errors="strict"):
     executable = trusted_command("git", root)
     if not executable or Path(executable).suffix.lower() in {".cmd", ".bat", ".ps1"}:
         raise Error("A trusted native Git executable is required")
@@ -263,7 +263,7 @@ def git(root, *args, accepted=(0,), timeout=12, limit=262_144):
     if code not in accepted:
         raise Error(f"Local Git {args[0]} failed (status {code}). Inspect the checkout and Git configuration")
     try:
-        return data.decode("utf-8")
+        return data.decode("utf-8", errors)
     except UnicodeError:
         raise Error("Git returned a path outside the supported UTF-8 encoding") from None
 

@@ -106,8 +106,8 @@ def approve(root, conn, project, key, data, *, approver=None, approval=None):
     preview = {
         "id": key, "command": command, "expect": _expected(data.get("expect")),
         "criteria": criteria,
-        "timeout_seconds": timeout, "env": env, "locked": locked,
-        "steering": check_sources.steering(files, command, env),
+        "timeout_seconds": timeout, "env": env, "locked": locked, "approved_commit": head,
+        "steering": check_sources.steering(root, head, files, {"command": command, "env": env, "locked": locked}),
         "replaces": previous["approval"] if previous else None,
     }
     require_public_text(preview, "Test")
@@ -473,9 +473,11 @@ def run(root, project, key, revision="HEAD"):
                         "or have the test approved again")
     if "steering" not in test:
         raise Error(NEW_APPROVAL)
-    files = check_sources.tree(root, commit)
+    if not git(root, "rev-parse", "--verify", "--quiet", f"{test['approved_commit']}^{{commit}}", accepted=(0, 1, 128)):
+        raise Error("The commit this test was approved on is gone. Preview the test and have it approved again")
+    files, approved = check_sources.tree(root, commit), check_sources.tree(root, test["approved_commit"])
     changes = check_sources.steering_changes(
-        test["steering"], check_sources.steering(files, test["command"], test["env"]))
+        test["steering"], check_sources.steering(root, commit, files, test, approved))
     if changes:
         more = f" and {len(changes) - 5} more" if len(changes) > 5 else ""
         raise Error(f"Files that steer the tests were added, changed or removed since approval: {', '.join(changes[:5])}"
@@ -490,7 +492,7 @@ def run(root, project, key, revision="HEAD"):
     with tempfile.TemporaryDirectory(prefix="aek-check-", ignore_cleanup_errors=True) as scratch:
         copy, log = Path(scratch).resolve() / "copy", Path(scratch) / "output.log"
         _copy(root, commit, copy, files)
-        watch = check_sources.Watch(copy.parent, copy, files)
+        watch = check_sources.Watch(copy.parent, copy, files, approved)
         chosen = {name: value.replace("{copy}", str(copy)) for name, value in test["env"].items()}
         environment = watch.environment(environment, chosen)
         program = _program(test["command"][0], copy, checkouts, environment["PATH"])

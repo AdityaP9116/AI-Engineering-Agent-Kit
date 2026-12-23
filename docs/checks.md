@@ -63,9 +63,10 @@ You can't lock a file that does not exist yet, and a new `conftest.py` can make 
 
 - settings and hooks that test runners and build tools read by name, in every folder, such as `conftest.py`, `pytest.ini`, `pyproject.toml`, `uv.lock`, `Makefile`, `package.json` and `Cargo.toml`
 - modules that would replace a test tool or part of Python itself, such as `pytest.py` or `json.py` in the project's root folder
-- compiled Python files and plugin metadata
+- `__init__.py` in the folders around the test files that `command` or `locked` name
+- compiled Python files, plugin metadata and a committed `node_modules`
 
-If one was added, changed or removed since approval, the run is refused and names it. Restore it, or preview and approve the test again. That also applies to an honest change, such as a new dependency. A test approved before AEK recorded these files needs one new approval.
+If one was added, changed or removed since approval, the run is refused and names it. Restore it, or preview and approve the test again. That also applies to an honest change, such as a new dependency, or work on a module that is itself called `calendar.py`. A test approved before AEK recorded these files needs one new approval.
 
 Color codes are ignored. Output must be UTF-8, and tabs can't be part of `expect`.
 
@@ -95,7 +96,9 @@ AEK makes a temporary Git repository that shares the project's stored objects, c
 
 The test receives a short list of environment variables and no credentials. Programs inside a checkout are left off its `PATH`. If a Python environment would load your project from a checkout, for example through an editable install, AEK refuses to run, because the test would not see the commit. `uv run` avoids this. So does setting `PYTHONPATH`, for example `"env": {"PYTHONPATH": "{copy}/src"}`.
 
-AEK also watches where each Python program in the run loads the project's modules from, including programs started by `make`, a script or `uv`. If one comes from outside the copy, such as an older installed version or a second clone, the run is refused and nothing is stored. To do this, AEK adds its own folder to the front of `PYTHONPATH` and gives the run its own temporary folder. Code that the run installs in either place counts as inside. Python options such as `-I` and `-E` hide this from AEK, so a passing run with them is refused.
+AEK also watches where each Python program in the run loads the project's modules from, including programs started by `make`, a script or `uv`. If one comes from outside the copy, such as an older installed version or a second clone, the run is refused and nothing is stored. To do this, AEK adds its own folder to the front of `PYTHONPATH` and gives the run its own temporary folder. Code that the run installs in either place counts as inside. A new module that takes the place of an installed one, such as a pytest plugin, is refused too.
+
+Python options such as `-I` and `-E` hide all this from AEK. So does a script or `Makefile` that replaces `PYTHONPATH`. Add to it instead, for example `PYTHONPATH=src:$PYTHONPATH`. If AEK sees no Python program at all in a passing run of `make`, a shell script or Python, it refuses the run. For a test without Python in a project that has some, name the test program itself in `command`, such as `npm test`.
 
 AEK stores the outcome, exit code, expected text, time, commit, plan, output size and hash, and the last 4,000 bytes of output with recognized credentials removed.
 
@@ -127,8 +130,8 @@ Your other settings keep their values. Their layout can change, because AEK writ
 - **Not a sandbox.** The test runs with your permissions, network and files. Approve only commands you would run yourself.
 - **Names are typed.** AEK cannot prove who approved a test. An agent with shell access could approve a weaker one or edit the local database. `aek check show` lists the approver, the stage it was approved in and every test it replaced. For Claude Code, the rule above makes this harder to miss.
 - **A test proves what it tests.** `expect` catches tests that did not run. It does not stop code that prints the expected line on purpose and then quits. Without `locked`, a change can also edit its own tests. A reviewer still has to read it.
-- **The watch covers Python modules.** It does not see code in other languages, data files, files that a program opens and runs by itself, or Python started with `-I` by another program. It looks for the names of the project's own modules, and leaves out folders such as `tests`, `docs`, `examples` and `vendor`.
-- **Helper files need a lock.** AEK records steering files by name. Lock the folder of any other file your tests load, such as a plugin or a script that your `Makefile` starts.
+- **The watch covers Python modules.** It does not see code in other languages, data files, files that a program opens and runs by itself, or one hidden Python program among others that it can see. Tools that clear the environment, such as `tox`, can hide one. It looks for the names of the project's own modules, and leaves out folders such as `tests`, `docs`, `examples` and `vendor`.
+- **Helper files need a lock.** AEK records steering files by name. Lock the whole test folder, because a new file beside a test can stand in for the real module. Also lock any other file your tests load, such as a plugin or a script that your `Makefile` starts.
 - **One command on one commit.** There are no build steps, matrices, caches or remote machines.
 - **Delegated assignments** (`aek delegate`) still take typed evidence.
 - **A separate worktree** has no record of its own. AEK names the main checkout to use with `--root`. Commit there, then run the check from the main checkout with `--commit`. Submitting and verifying still need that commit checked out in the main checkout.

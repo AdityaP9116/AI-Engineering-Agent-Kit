@@ -807,3 +807,83 @@ def test_empty_commit_keeps_the_count_of_failed_runs(repo, tmp_path):
     flag.touch()
     assert _run(repo)["passed"]
     assert _claim(repo)["history"][-1]["evidence"]["proof"]["adds"]["failed_runs_on_this_code"] == 2
+
+
+# What a fresh reviewer found in the first version of these fixes
+
+
+@pytest.mark.parametrize("files", [
+    {"src/__init__.py": "", "src/pytest.py": FAKE},
+    {"tests/__init__.py": "import _pytest.python as p\np.Function.runtest = lambda self: None\n"},
+    {"node_modules/.bin/node": "#!/bin/sh\necho 2 passed in 1s\n"},
+], ids=["package-marker", "test-package", "node-modules"])
+def test_less_obvious_steering_files_are_refused(repo, files):
+    root, _ = repo
+    _commit(root, {"tests/test_calc.py": UNIT, "pyproject.toml": "[project]\nname = 'calc'\n"})
+    _ready(repo, BROKEN, **PYTEST | {"env": {"PYTHONPATH": "src"}})
+    _commit(root, {"src/app/__init__.py": "", "src/app/types.py": ""})
+    assert not _run(repo)["passed"]
+    _commit(root, files)
+    with pytest.raises(Error, match=r"steer.* added"):
+        _run(repo)
+
+
+def test_new_module_that_replaces_an_installed_one_is_refused(repo, tmp_path):
+    root, _ = repo
+    python, site = _environment(tmp_path / "venv", None)
+    (site / "plugin_x.py").write_text("STRICT = True\n", encoding="utf-8")
+    code = "import plugin_x\nif plugin_x.STRICT:\n    raise SystemExit(1)\nprint('ok')\n"
+    _commit(root, {"loose.py": code})
+    _ready(repo, BROKEN, command=[str(python), "loose.py"], locked=["loose.py"])
+    assert not _run(repo)["passed"]
+    _commit(root, {"plugin_x.py": "STRICT = False\n"})
+    with pytest.raises(Error, match="plugin_x.py replaces the installed plugin_x"):
+        _run(repo)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows does not run shell scripts directly")
+def test_script_that_drops_the_watch_is_refused(repo, tmp_path):
+    python, _ = _environment(tmp_path / "venv", GOOD)
+    _commit(repo[0], {"loose.py": LOOSE, "check.sh": f"PYTHONPATH=. '{python}' loose.py\n"})
+    _ready(repo, BROKEN, command=["sh", "check.sh"], locked=["check.sh", "loose.py"])
+    with pytest.raises(Error, match="could not see where"):
+        _run(repo)
+
+
+def test_package_with_another_name_than_its_folder_is_watched(repo, tmp_path):
+    python, site = _environment(tmp_path / "venv", None)
+    (site / "mypkg").mkdir()
+    (site / "mypkg/calc.py").write_text(GOOD, encoding="utf-8")
+    _commit(repo[0], {"loose.py": LOOSE.replace("calc", "mypkg.calc"),
+                      "pyproject.toml": "[tool.setuptools]\npackage-dir = {mypkg = 'src'}\n"})
+    _ready(repo, BROKEN, command=[str(python), "loose.py"], locked=["loose.py"])
+    with pytest.raises(Error, match="mypkg.* outside the clean copy"):
+        _run(repo)
+
+
+def test_steering_link_is_followed(repo):
+    root, _ = repo
+    (root / "hooks").mkdir()
+    (root / "hooks/c.py").write_text("# strict\n", encoding="utf-8")
+    try:
+        (root / "tests/conftest.py").symlink_to("../hooks/c.py")
+    except OSError:
+        pytest.skip("This account cannot create links")
+    _commit(root, {})
+    _ready(repo)
+    assert _run(repo)["passed"]
+    _commit(root, {"hooks/c.py": "# weaker\n"})
+    with pytest.raises(Error, match=r"tests/conftest.py \(changed\)"):
+        _run(repo)
+
+
+def test_ordinary_projects_are_not_refused(repo):
+    root, _ = repo
+    files = {"tests/test_calc.py": UNIT, "src/app/__init__.py": "", "src/app/__main__.py": "print('app')\n",
+             "src/app/pytest_helpers.py": "", "src/app/pluggy.py": "from pluggy import HookspecMarker\n",
+             "tests/test_app.py": "import app.pluggy\n"}
+    _commit(root, files)
+    if os.name == "posix" and sys.platform != "darwin":
+        (root / os.fsdecode(b"caf\xe9.txt")).write_text("x", encoding="utf-8")
+    _ready(repo, **PYTEST | {"command": [sys.executable, "-m", "pytest", "tests"], "locked": ["tests"]})
+    assert _run(repo)["passed"]

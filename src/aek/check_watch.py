@@ -5,6 +5,7 @@ test's own Python, not in AEK's, so it uses only the standard library and change
 """
 
 import atexit
+import importlib.machinery
 import json
 import os
 import sys
@@ -25,21 +26,35 @@ def _note(kind, name="", path=""):
 class Watch:
     """A finder that looks at what the other finders answer, and answers the same."""
 
-    def __init__(self, names, inside):
-        self.names, self.inside, self.noted = names, inside, set()
+    def __init__(self, names, new, inside):
+        self.names, self.new, self.inside, self.noted = names, new, inside, set()
+
+    def within(self, place):
+        real = _real(place)
+        return any(real.startswith(folder.rstrip(os.sep) + os.sep) or real == folder for folder in self.inside)
 
     def check(self, name, places):
         for place in places:
             if not isinstance(place, str) or not os.path.isabs(place):
                 continue
             real = _real(place)
-            if (name, real) not in self.noted and not any(
-                    real.startswith(folder.rstrip(os.sep) + os.sep) for folder in self.inside):
-                self.noted.add((name, real))
-                _note("outside", name, place)
+            if (name, real) in self.noted:
+                continue
+            self.noted.add((name, real))
+            if not self.within(place):
+                if name in self.names:
+                    _note("outside", name, place)
+            elif name in self.new and self.installed(name):
+                _note("replaces", name, place)
+
+    def installed(self, name):
+        """Whether the same name would load from outside the commit if the commit did not have it."""
+        others = [entry for entry in sys.path if not self.within(entry or os.curdir)]
+        spec = importlib.machinery.PathFinder.find_spec(name, others)
+        return spec is not None and spec.origin is not None
 
     def find_spec(self, name, path=None, target=None):
-        if name not in self.names:
+        if name not in self.names and name not in self.new:
             return None
         for finder in list(sys.meta_path):
             find = None if finder is self else getattr(finder, "find_spec", None)
@@ -52,14 +67,14 @@ class Watch:
     def finish(self):
         """Look again at the end, because another finder may have answered first."""
         for name, module in list(sys.modules.items()):
-            if name in self.names:
+            if name in self.names or name in self.new:
                 self.check(name, [getattr(module, "__file__", None)])
 
 
 def start():
     with open(os.path.join(HERE, "watch.json")) as handle:
         settings = json.load(handle)
-    watch = Watch(set(settings["names"]), [_real(folder) for folder in settings["inside"]])
+    watch = Watch(set(settings["names"]), set(settings["new"]), [_real(folder) for folder in settings["inside"]])
     _note("started")
     sys.meta_path.insert(0, watch)
     atexit.register(watch.finish)
