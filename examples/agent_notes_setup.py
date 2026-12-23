@@ -4,6 +4,7 @@ Run it with the Python that has AEK installed: python examples/agent_notes_setup
 """
 
 import json
+import os
 import shlex
 import subprocess
 import sys
@@ -70,12 +71,13 @@ def main():
     tell("check", "set", TASK, "--approve", digest, "--approved-by", "Throwaway set-up", data=test)
     tell("vault", "set", str(vault))
     lead = tell("agent", "join", TASK, "--seat", "lead")["you"]
+    shown = f'& "{aek[0]}"' if os.name == "nt" else shlex.join(aek)  # PowerShell, or a POSIX shell
     head = run(repo, "git", "rev-parse", "HEAD").strip()
     note = tell("note", "send", "handoff", "--to", "builder-1", "--commit", head, "--as", lead, text=HANDOFF)
     print(json.dumps({
         "main_checkout": str(repo), "builder_copy": str(copy), "vault": str(vault), "lead": lead,
-        "handoff": note["id"], "aek": shlex.join(aek),
-        "builder_starts_with": f"{shlex.join(aek)} agent join {TASK} --seat builder-1",
+        "handoff": note["id"], "aek": shown,
+        "builder_starts_with": f"{shown} agent join {TASK} --seat builder-1",
     }, indent=2))
 
 

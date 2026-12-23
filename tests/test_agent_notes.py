@@ -4,7 +4,6 @@ import io
 import json
 import multiprocessing
 import os
-import shutil
 import subprocess
 import sys
 import time
@@ -61,7 +60,8 @@ FAIL = """"90m" gives 5340, expected 5400.
 
 
 def git(root, *args):
-    return subprocess.run(["git", "-C", str(root), *args], check=True, capture_output=True, text=True).stdout.strip()
+    return subprocess.run(["git", "-C", str(root), *args], check=True, capture_output=True, text=True,
+                          encoding="utf-8").stdout.strip()
 
 
 class Team:
@@ -538,7 +538,7 @@ def test_the_vault_stays_outside_the_repository_and_serves_one_record(team, tmp_
 
 def test_a_missing_vault_is_reported_and_loses_nothing(three):
     number = three.send("builder-1", "question", "--to", "lead", text=QUESTION)["id"]
-    shutil.rmtree(three.vault)
+    three.vault.rename(three.base / "moved")
     three.no("lead", "vault", "check", match="is missing")
     three.ok("lead", "vault", "set", str(three.vault))
     three.ok("lead", "vault", "check")
