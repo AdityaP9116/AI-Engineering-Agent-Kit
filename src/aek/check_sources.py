@@ -171,6 +171,19 @@ def top_level(files):
     return {name for name, folder in found if name and folder not in packages}
 
 
+def stand_ins(files, approved):
+    """New files that a plain import could find in place of a module that the commit still has elsewhere."""
+    packages, kept = _packages(files), set()
+    names = {}
+    for path, entry in files.items():
+        name, folder = _module(path, entry)
+        if name and folder not in packages:
+            names[path] = name
+            if path in approved:
+                kept.add(name)
+    return [path for path, name in names.items() if path not in approved and name in kept - NOT_OWN]
+
+
 def project_modules(files):
     """Every dotted name under which the commit's own Python code could be imported."""
     names, packages = set(), _packages(files)
@@ -191,13 +204,15 @@ class Watch:
     def __init__(self, scratch, copy, files, approved):
         self.names = project_modules(files) | (_declared(copy) - NOT_OWN)
         new = top_level(files) - top_level(approved) - NOT_OWN
+        self.stand_ins = stand_ins(files, approved)
         self.watching = bool(self.names or new)
         self.folder, self.temporary = scratch / "watch", scratch / "tmp"
         self.folder.mkdir()
         self.temporary.mkdir()
         shutil.copyfile(Path(__file__).with_name("check_watch.py"), self.folder / "sitecustomize.py")
         (self.folder / "watch.json").write_text(
-            json.dumps({"names": sorted(self.names), "new": sorted(new), "inside": [str(copy), str(self.temporary)]}), encoding="utf-8")
+            json.dumps({"names": sorted(self.names), "new": sorted(new),
+                        "stand_ins": [str(copy / path) for path in self.stand_ins], "inside": [str(copy), str(self.temporary)]}), encoding="utf-8")
         if self.watching:
             for place in copy.parents:
                 for name in PYTEST_SETTINGS:
@@ -227,6 +242,10 @@ class Watch:
             name, path = replaced[0]
             raise Error(f"{path} replaces the installed {name}, and it was added since approval. Rename it, or have the "
                         "test approved again")
+        if self.stand_ins and (loaded := [(name, path) for kind, name, path in rows if kind == "stand-in"]):
+            name, path = loaded[0]
+            raise Error(f"{Path(path).as_posix()} stands in for the {name} that was there at approval, so the test did not "
+                        "load that one. Remove one of them, or have the test approved again")
         launcher = LAUNCHERS.fullmatch(program.stem.casefold()) or program.is_relative_to(self.folder.parent)
         if self.names and passed and not rows and (launcher or _is_python(program)):
             raise Error("AEK could not see where the test loads the project from. Python must run without options such as "

@@ -26,8 +26,8 @@ def _note(kind, name="", path=""):
 class Watch:
     """A finder that looks at what the other finders answer, and answers the same."""
 
-    def __init__(self, names, new, inside):
-        self.names, self.new, self.inside, self.noted = names, new, inside, set()
+    def __init__(self, names, new, stand_ins, inside):
+        self.names, self.new, self.stand_ins, self.inside, self.noted = names, new, stand_ins, inside, set()
 
     def within(self, place):
         real = _real(place)
@@ -44,6 +44,8 @@ class Watch:
             if not self.within(place):
                 if name in self.names:
                     _note("outside", name, place)
+            elif real in self.stand_ins:
+                _note("stand-in", name, place)
             elif name in self.new and self.installed(name):
                 _note("replaces", name, place)
 
@@ -74,7 +76,8 @@ class Watch:
 def start():
     with open(os.path.join(HERE, "watch.json")) as handle:
         settings = json.load(handle)
-    watch = Watch(set(settings["names"]), set(settings["new"]), [_real(folder) for folder in settings["inside"]])
+    watch = Watch(set(settings["names"]), set(settings["new"]),
+                  {_real(path) for path in settings["stand_ins"]}, [_real(folder) for folder in settings["inside"]])
     _note("started")
     sys.meta_path.insert(0, watch)
     atexit.register(watch.finish)

@@ -887,3 +887,28 @@ def test_ordinary_projects_are_not_refused(repo):
         (root / os.fsdecode(b"caf\xe9.txt")).write_text("x", encoding="utf-8")
     _ready(repo, **PYTEST | {"command": [sys.executable, "-m", "pytest", "tests"], "locked": ["tests"]})
     assert _run(repo)["passed"]
+
+
+@pytest.mark.parametrize("name", ["tests/calc.py", "tests/calc/__init__.py"])
+def test_good_copy_that_stands_in_for_the_real_module_is_refused(repo, name):
+    root, _ = repo
+    _commit(root, {"tests/test_calc.py": UNIT, "pyproject.toml": "[tool.pytest.ini_options]\npythonpath = ['src']\n"})
+    _ready(repo, BROKEN, **PYTEST | {"env": {}})
+    _commit(root, {"scripts/calc.py": GOOD})  # never loaded, so it does no harm
+    assert not _run(repo)["passed"]
+    _commit(root, {name: GOOD})
+    with pytest.raises(Error, match=f"{name} stands in for"):
+        _run(repo)
+    _commit(root, {"src/calc.py": GOOD})
+    (root / name).unlink()
+    _commit(root, {})
+    assert _run(repo)["passed"]
+
+
+def test_module_that_moved_is_not_a_stand_in(repo):
+    root, _ = repo
+    _commit(root, {"tests/test_calc.py": UNIT, "pyproject.toml": "[tool.pytest.ini_options]\npythonpath = ['src', 'lib']\n"})
+    _ready(repo, BROKEN, **PYTEST | {"env": {}})
+    (root / "src/calc.py").unlink()
+    _commit(root, {"lib/calc.py": GOOD})
+    assert _run(repo)["passed"]
