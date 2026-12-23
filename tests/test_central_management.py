@@ -294,7 +294,7 @@ def test_legacy_inventory_preserves_customizations_and_rejects_stale_plan(tmp_pa
         (root / name).write_bytes(value)
     with Store(root).transaction() as conn:
         conn.execute("DELETE FROM records WHERE kind=?", (project_upgrade.MANIFEST,))
-    missing = root / ".agents/skills/aek-context-optimization/SKILL.md"
+    missing = root / ".agents/skills/aek-codebase-intelligence/SKILL.md"
     missing.unlink()
     plan = cli(root, capsys, "upgrade", "--dry-run")
     rows = {row["path"]: row["state"] for row in plan["inventory"]}
@@ -318,7 +318,7 @@ def test_legacy_inventory_preserves_customizations_and_rejects_stale_plan(tmp_pa
 def test_upgrade_interruption_resume_and_rollback(tmp_path, capsys, monkeypatch):
     root = checkout(tmp_path / "project")
     original = (root / "AGENTS.md").read_bytes()
-    missing = root / ".agents/skills/aek-context-optimization/SKILL.md"
+    missing = root / ".agents/skills/aek-codebase-intelligence/SKILL.md"
     missing.unlink()
     asset = installation.asset
     monkeypatch.setattr(installation, "asset", lambda name: asset(name) + "\nNew template.\n"

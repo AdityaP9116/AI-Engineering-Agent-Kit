@@ -51,7 +51,7 @@ def project(tmp_path):
     root = tmp_path / "repo"
     root.mkdir()
     git(root, "init", "-q")
-    installation.init(root, key=PROJECT)
+    installation.init(root, key=PROJECT, skills=["orchestration-planning"])
     (root / "fixture.txt").write_text("six is even\n", encoding="utf-8")
     git(root, "add", "fixture.txt")
     git(root, "commit", "-qm", "Fixture")
@@ -230,6 +230,19 @@ def test_specialist_requires_distinct_purpose_scope_approval_and_budget(project)
         decide(project, {"requirements": {"network": True}})
     for folder in (".agents", ".claude"):
         assert (project / folder / "skills/aek-orchestration-planning/SKILL.md").is_file()
+
+
+def test_command_that_reads_the_skill_never_puts_an_approved_packet_over_budget():
+    names = ("project", "id", "task_id", "objective", "repository", "base", "workspace_plan", "specialty", "scope",
+             "constraints", "sources", "inputs", "acceptance", "verification", "deliverables", "blockers", "review")
+    entry = dict.fromkeys(names, "x") | {
+        "orchestration": {"skill": "aek-literature-review", "purpose": "Read", "pointers": []}, "context_budget": 9_999}
+    packet = coordination._packet(entry)
+    assert packet["context"].pop("read_skill") == "aek skills read aek-literature-review"
+    tight = entry | {"context_budget": knowledge.estimated_tokens(packet)}
+    assert coordination._packet(tight)["context"] == packet["context"]
+    with pytest.raises(Error, match="exceeds its budget"):
+        coordination._packet(entry | {"context_budget": 10})
 
 
 def approved(project, capsys, key, parent_key="parent"):

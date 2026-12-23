@@ -174,7 +174,8 @@ def settings(root: Path) -> dict:
             or type(observability.get("task_utilization", False)) is not bool):
         raise Error("Set observability.task_utilization to true or false")
     project = data.get("project")
-    if not isinstance(project, dict) or set(project) != {"id", "name", "profile", "mode", "providers", "notion_mcp"}:
+    if not isinstance(project, dict) or set(project) - {"skills"} != {
+            "id", "name", "profile", "mode", "providers", "notion_mcp"}:
         raise Error("Invalid [project] keys")
     identifier(project["id"])
     line(project["name"], "Project name")
@@ -185,6 +186,9 @@ def settings(root: Path) -> dict:
         raise Error("Configure codex, claude or both providers")
     if type(project["notion_mcp"]) is not bool:
         raise Error("notion_mcp must be true or false")
+    from aek.installation import skill_names
+
+    skill_names(strings(project.get("skills", []), "Skills"))
     context = data.get("context", {})
     if not isinstance(context, dict) or set(context) - {"snapshot", "focused"}:
         raise Error("Invalid [context] keys")

@@ -51,7 +51,8 @@ _CONTEXT = {
 def catalog():
     return {
         "modules": {key: {
-            "stop": stop, "output": output, "skill": f"aek-{skill}", "role": role,
+            "stop": stop, "output": output, "skill": f"aek-{skill}",
+            "read_skill": f"aek skills read aek-{skill}", "role": role,
             "optional_integrations": tools, "required": ["local-store"],
             "activity": "scoped-code-evidence" if key == "implementation" else "local-evidence-submission",
             "inputs": "Task objective, criteria, applicable project artifacts and approvals",

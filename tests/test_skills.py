@@ -27,7 +27,7 @@ CASES = [
 def project(tmp_path):
     root = tmp_path / "project"
     root.mkdir()
-    installation.init(root, key="skill-fixture")
+    installation.init(root, key="skill-fixture", skills=["skill-management"])
     return root
 
 

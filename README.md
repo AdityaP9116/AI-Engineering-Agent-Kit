@@ -45,7 +45,7 @@ By default, the workflow, routing and research runtime runs locally. Native host
 | Balanced (default) | Standard for moderate work, advanced when warranted | Up to 1 | 500 / 1,600 |
 | Deep Research | Frontier recommendation for difficult research when available | Up to 2 | 600 / 2,000 |
 
-The mode controls routing and retrieval targets. The engineering profile controls the installed skills and domain evidence requirements. Skill and delegation guidance runs under the host's permissions.
+The mode controls routing and retrieval targets. The engineering profile controls the installed skills and domain evidence requirements. Projects start with five general skills, and agents read the others [when needed](docs/skill-management.md#what-a-project-gets). Skill and delegation guidance runs under the host's permissions.
 
 ## Try the workflow
 

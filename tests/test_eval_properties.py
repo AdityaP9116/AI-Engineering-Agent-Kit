@@ -14,7 +14,7 @@ from aek import context_selection, installation, project_upgrade
 from aek.core import Error, project_path
 
 BOUNDED = settings(max_examples=20, derandomize=True, deadline=None, database=None)
-ADAPTERS = [".agents/skills/aek-project-context/SKILL.md", ".agents/skills/aek-model-routing/SKILL.md"]
+ADAPTERS = [".agents/skills/aek-project-context/SKILL.md", ".agents/skills/aek-session-handoff/SKILL.md"]
 
 
 @BOUNDED

@@ -83,6 +83,8 @@ def parser() -> argparse.ArgumentParser:
     init.add_argument("--profile", choices=PROFILES)
     init.add_argument("--mode", choices=MODES)
     init.add_argument("--provider", dest="providers", action="append", choices=routing.PROVIDERS)
+    init.add_argument("--skill", dest="skills", action="append", metavar="NAME",
+                      help="Also install this bundled skill. Repeat for more")
     init.add_argument("--notion-mcp", action=argparse.BooleanOptionalAction, default=None)
     init.add_argument("--github-url")
     init.add_argument("--owner")
@@ -297,7 +299,7 @@ def _init(args):
         raise Error("Registry directory must already exist")
     result = management_cli.initialize(args, root, {
         name: getattr(args, name) for name in (
-            "key", "name", "profile", "mode", "providers", "notion_mcp",
+            "key", "name", "profile", "mode", "providers", "notion_mcp", "skills",
             "github_url", "owner", "dry_run", "show_file",
         )
     })
