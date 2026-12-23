@@ -21,6 +21,7 @@ permissions:
   contents: read
 env:
   RELEASE: ${{ github.event.release.tag_name || inputs.release }}
+  TAG: ${{ github.event.release.tag_name || inputs.release || (github.ref_type == 'tag' && github.ref_name) || '' }}
   PREVIOUS: v1.0.1
   GH_TOKEN: ${{ github.token }}
   GH_REPO: ${{ github.repository }}
@@ -32,6 +33,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          ref: ${{ env.RELEASE }}
       - uses: astral-sh/setup-uv@v6
         with:
           version: "0.12.6"
@@ -68,6 +70,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          ref: ${{ env.RELEASE }}
       - uses: astral-sh/setup-uv@v6
         with:
           version: "0.12.6"
@@ -78,6 +81,6 @@ jobs:
         with:
           name: release-file
       - name: New project
-        run: python examples/release_install.py files/*.whl --sums files/SHA256SUMS
+        run: python examples/release_install.py files/*.whl --sums files/SHA256SUMS --source src/aek --tag "$TAG"
       - name: Project from the earlier release
-        run: python examples/release_install.py files/*.whl --sums files/SHA256SUMS --previous previous/*.whl
+        run: python examples/release_install.py files/*.whl --sums files/SHA256SUMS --source src/aek --tag "$TAG" --previous previous/*.whl

@@ -24,6 +24,7 @@ PACKAGE = "ai-engineering-agent-kit"
 BROKEN = "def seconds(text):\n    return int(text[:-1])\n"
 FIXED = "def seconds(text):\n    return int(text[:-1]) * {'s': 1, 'm': 60}[text[-1]]\n"
 TEST = "from duration import seconds\nassert seconds('9s') == 9\nassert seconds('90m') == 5400\nprint('2 cases passed')\n"
+QUITS = "raise SystemExit(0)\n"  # the test then ends without an error and without testing anything
 CRITERION = "90m is 5400 seconds"
 SKILLS = ("project-context", "engineering-workflow", "systematic-debugging", "codebase-intelligence", "session-handoff")
 BLOCKED_BY_WINDOWS = 4551  # Smart App Control and similar policies refuse unsigned launchers
@@ -42,7 +43,13 @@ def digest(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def inspect(wheel: Path, sums: Path | None) -> str:
+def contents(folder: Path) -> dict[str, bytes]:
+    """The package's files, with line endings as Git stores them."""
+    return {f"aek/{path.relative_to(folder).as_posix()}": path.read_bytes().replace(b"\r\n", b"\n")
+            for path in folder.rglob("*") if path.is_file() and "__pycache__" not in path.parts}
+
+
+def inspect(wheel: Path, sums: Path | None = None, source: Path | None = None, tag: str | None = None) -> str:
     """Check the file itself before anything is installed, and return its version."""
     check(wheel.is_file() and wheel.suffix == ".whl", f"No wheel at {wheel}")
     if sums is not None:
@@ -55,6 +62,15 @@ def inspect(wheel: Path, sums: Path | None) -> str:
         names = [name for name in archive.namelist() if name.endswith(".dist-info/METADATA")]
         check(len(names) == 1, "The wheel has no single METADATA file")
         metadata = message_from_bytes(archive.read(names[0]))
+        packed = {name: archive.read(name).replace(b"\r\n", b"\n") for name in archive.namelist()
+                  if ".dist-info/" not in name and not name.endswith("/")}
+    if source is not None:
+        wanted = contents(source)
+        check(wanted, f"No package files in {source}")
+        wrong = sorted(name for name in wanted.keys() | packed.keys() if wanted.get(name) != packed.get(name))
+        check(not wrong, f"The wheel and {source.name} differ in {len(wrong)} files, such as {', '.join(wrong[:3])}")
+    check(tag is None or tag.removeprefix("v") == metadata["Version"],
+          f"The tag is {tag}, but the wheel is version {metadata['Version']}")
     check(metadata["Name"] == PACKAGE, f"This is {metadata['Name']}, not {PACKAGE}")
     check(not [row for row in metadata.get_all("Requires-Dist", []) if "extra ==" not in row],
           "The wheel needs other packages, but AEK promises none")
@@ -171,17 +187,42 @@ def complete_a_task(machine: Machine):
     test = {"command": [str(machine.python), "check_duration.py"], "expect": "2 cases passed",
             "locked": ["check_duration.py"]}
     preview = machine.aek("check", "set", task, data=test)
-    machine.aek("check", "set", task, "--approve", preview["digest"], "--approved-by", "Release test", data=test)
-    machine.aek("workflow", "step", task, "execute", data={"summary": "Fixed, and the tests passed"})
+    approve = ("check", "set", task, "--approved-by", "Release test", "--approve")
+    machine.aek(*approve, "0" * 64, data=test, refused="fresh preview")
+    machine.aek(*approve, preview["digest"], data=test)
+
+    locked = machine.project / "check_duration.py"
+    locked.write_text("print('2 cases passed')\n", encoding="utf-8")
+    submit = {"summary": "Fixed, and the tests passed"}
+    machine.aek("workflow", "step", task, "execute", data=submit, refused="Commit the change before submitting")
+    machine.commit(BROKEN)
+    machine.aek("check", "run", task, refused="differs from the approved version")
+    locked.write_text(TEST, encoding="utf-8")
+    machine.commit(QUITS)
+    run = machine.aek("check", "run", task, status=1)
+    check(run["outcome"] == "expected-output-missing", f"A test that quit early gave {run['outcome']}")
+    machine.commit(BROKEN)
+    machine.aek("workflow", "step", task, "execute", data=submit)
 
     claim(machine, task, refused="Run aek check run")
     run = machine.aek("check", "run", task, status=1)
     check(run["outcome"] == "failed", f"The broken code gave {run['outcome']}")
     claim(machine, task, refused="did not pass")
     machine.commit(FIXED)
-    claim(machine, task, refused="Run aek check run")
+    claim(machine, task, refused="commit changed")
+    machine.aek("workflow", "step", task, "rediagnose", data={"reason": "AEK's own run failed"})
+    machine.aek("workflow", "step", task, "diagnose", data={
+        "observation": "AEK's run failed on 90m", "hypothesis": "The first fix dropped the unit",
+        "experiment": "Read the fix", "result": "It never multiplies", "evidence": "git:duration.py",
+    })
+    machine.aek("workflow", "step", task, "plan", data={
+        "steps": ["Multiply by the unit"], "revision_reason": "The first attempt failed its test"})
+    machine.aek("workflow", "step", task, "execute", data={"summary": "Multiply by the unit"})
     run = machine.aek("check", "run", task)
     check(run["outcome"] == "passed", f"The fixed code gave {run['outcome']}: {run['output']['tail']}")
+    (machine.project / "duration.py").write_text(BROKEN, encoding="utf-8")
+    claim(machine, task, refused="Uncommitted changes")
+    (machine.project / "duration.py").write_text(FIXED, encoding="utf-8")
     proof = claim(machine, task)["history"][-1]["evidence"]["proof"]
     check("re-run-by-aek" in json.dumps(proof), f"The proof level is {proof}")
 
@@ -215,22 +256,25 @@ def open_old_record(machine: Machine):
     machine.commit(BROKEN + "\n")
 
 
-def project_is_set_up(machine: Machine):
+def project_is_set_up(machine: Machine, launcher: str):
     check(machine.aek("validate")["valid"], "aek validate finds a problem")
+    if launcher == "works":
+        check(json.loads(machine.must(machine.launcher, "validate"))["valid"], "The aek command finds a problem")
     for name in SKILLS:
         check((machine.project / f".claude/skills/aek-{name}/SKILL.md").is_file(), f"The {name} skill is missing")
     rules = json.loads((machine.project / ".claude/settings.json").read_text(encoding="utf-8"))["permissions"]["ask"]
     check(any("--approve" in rule for rule in rules), "Claude Code isn't told to ask before a test is approved")
 
 
-def test_release(wheel: Path, sums: Path | None = None, previous: Path | None = None) -> dict:
-    version = inspect(wheel, sums)
+def test_release(wheel: Path, sums: Path | None = None, previous: Path | None = None, source: Path | None = None,
+                 tag: str | None = None) -> dict:
+    version = inspect(wheel, sums, source, tag)
     report = {"file": wheel.name, "sha256": digest(wheel), "version": version, "system": sys.platform,
               "python": sys.version.split()[0]}
     with TemporaryDirectory(prefix="aek-release-", ignore_cleanup_errors=True) as directory:
         machine = Machine(Path(directory).resolve())
         if previous is not None:
-            earlier = inspect(previous, None)
+            earlier = inspect(previous)
             check(earlier != version, "Give an earlier release to upgrade from")
             machine.install(previous, earlier)
             old_record(machine)
@@ -240,7 +284,7 @@ def test_release(wheel: Path, sums: Path | None = None, previous: Path | None = 
         else:
             report["aek_command"] = machine.install(wheel, version)
             start_project(machine)
-        project_is_set_up(machine)
+        project_is_set_up(machine, report["aek_command"])
         complete_a_task(machine)
         machine.must(machine.uv, "tool", "uninstall", PACKAGE)
         check(not machine.launcher.exists(), "Uninstalling left the aek command behind")
@@ -251,12 +295,16 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("wheel", type=Path)
     parser.add_argument("--sums", type=Path, help="SHA256SUMS file that must list the wheel")
+    parser.add_argument("--source", type=Path, help="Package folder that the wheel must match, such as src/aek")
+    parser.add_argument("--tag", help="Release tag that must match the wheel's version, such as v1.1.0")
     parser.add_argument("--previous", type=Path, help="Earlier release to set the project up with first")
     args = parser.parse_args()
     try:
-        report = test_release(args.wheel.resolve(), args.sums, args.previous and args.previous.resolve())
-    except (Failed, subprocess.TimeoutExpired) as exc:
-        print(json.dumps({"file": args.wheel.name, "passed": False, "problem": str(exc)}, indent=2))
+        report = test_release(args.wheel.resolve(), args.sums, args.previous and args.previous.resolve(),
+                              args.source and args.source.resolve(), args.tag or None)
+    except (Failed, subprocess.SubprocessError, OSError, ValueError, LookupError, TypeError, zipfile.BadZipFile) as exc:
+        problem = str(exc) if isinstance(exc, Failed) else f"{type(exc).__name__}: {exc}"
+        print(json.dumps({"file": args.wheel.name, "passed": False, "problem": problem}, indent=2))
         return 1
     print(json.dumps(report, indent=2))
     return 0

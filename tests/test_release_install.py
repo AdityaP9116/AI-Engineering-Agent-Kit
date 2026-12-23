@@ -3,6 +3,7 @@
 import hashlib
 import importlib.util
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -50,7 +51,8 @@ def problem(wheel, **options):
 def test_the_real_wheel_completes_a_task(wheel, tmp_path):
     sums = tmp_path / "SHA256SUMS"
     sums.write_text(f"{hashlib.sha256(wheel.read_bytes()).hexdigest()}  {wheel.name}\n", encoding="utf-8")
-    done = subprocess.run([sys.executable, str(SCRIPT), str(wheel), "--sums", str(sums)], cwd=tmp_path,
+    done = subprocess.run([sys.executable, str(SCRIPT), str(wheel), "--sums", str(sums),
+                           "--source", str(ROOT / "src/aek")], cwd=tmp_path,
                           check=False, capture_output=True, text=True)
     assert done.returncode == 0, done.stdout + done.stderr
     assert json.loads(done.stdout)["passed"] is True
@@ -75,12 +77,40 @@ def test_a_missing_skill_file_is_noticed(wheel, tmp_path):
     assert "aek init" in problem(bad)
 
 
-def test_an_aek_that_accepts_a_typed_claim_is_noticed(wheel, tmp_path):
-    def edit(name, raw):
-        if name != "aek/checks.py":
+def test_a_wheel_that_is_not_this_source_or_version_is_noticed(wheel, tmp_path):
+    source = ROOT / "src/aek"
+    assert release_install.inspect(wheel, source=source, tag="v1.1.0") == "1.1.0"
+    with pytest.raises(release_install.Failed, match="tag is v1.2.0, but the wheel is version 1.1.0"):
+        release_install.inspect(wheel, tag="v1.2.0")
+    for edit in (lambda name, raw: None if name == "aek/notes.py" else raw,
+                 lambda name, raw: raw + b"# old\n" if name == "aek/notes.py" else raw):
+        with pytest.raises(release_install.Failed, match=r"differ in 1 files, such as aek/notes.py"):
+            release_install.inspect(changed(wheel, tmp_path, edit), source=source)
+
+
+def test_a_damaged_file_still_gives_a_report(tmp_path):
+    (tmp_path / "bad.whl").write_bytes(b"not a wheel")
+    done = subprocess.run([sys.executable, str(SCRIPT), str(tmp_path / "bad.whl")], check=False, capture_output=True, text=True)
+    assert done.returncode == 1 and json.loads(done.stdout)["passed"] is False and not done.stderr
+
+
+SAFEGUARDS = {
+    "typed-claim": ("def proof(root, conn, task, results):\n", "    return {key: RERUN for key in results}\n"),
+    "made-up-approval": ("    if approval != token:\n", "        approval = token\n    if approval != token:\n"),
+    "changed-lock": ("def _entry(root, commit, path):\n", "    return 'same'\n"),
+    "no-expected-text": ("def _printed(log, expect):\n", "    return True\n"),
+    "uncommitted": ("    status = git(root, \"status\", \"--porcelain\", \"--untracked-files=normal\")\n", "    status = ''\n"),
+}
+
+
+@pytest.mark.parametrize("name", SAFEGUARDS)
+def test_an_aek_without_one_of_its_safeguards_is_noticed(wheel, tmp_path, name):
+    line, added = SAFEGUARDS[name]
+
+    def edit(path, raw):
+        if path != "aek/checks.py":
             return raw
-        text = raw.decode()
-        assert text.count("\ndef proof(") == 1
-        return text.replace("\ndef proof(", "\ndef _old_proof(").encode() + (
-            b"\n\ndef proof(root, conn, task, results):\n    return {key: 're-run-by-aek' for key in results}\n")
-    assert "should have been refused" in problem(changed(wheel, tmp_path, edit))
+        text = raw.decode().replace("\r\n", "\n")
+        assert text.count(line) == 1
+        return text.replace(line, line + added).encode()
+    assert re.search("should have been refused|gave exit code 0|quit early gave", problem(changed(wheel, tmp_path, edit)))

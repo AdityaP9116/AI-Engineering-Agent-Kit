@@ -36,14 +36,14 @@ PATH assignments above apply to the current shell. For persistent setup, review 
 
 ### Test a release file
 
-`examples/release_install.py` installs one wheel with a separate home and tool folder, then completes a task with it: AEK has to refuse a broken change that comes with "tests passed", and accept the fix after running the approved test itself. It needs uv, Git and Python 3.11 or newer, and leaves your own installation alone.
+`examples/release_install.py` installs one wheel with a separate home and tool folder, then completes a task with it. AEK has to refuse a broken change that comes with "tests passed", a weakened test, a test that quits early, an uncommitted change and a made-up approval, and accept the fix after running the approved test itself. It needs uv, Git and Python 3.11 or newer, and leaves your own installation alone.
 
 ~~~sh
 python examples/release_install.py PATH_TO_WHEEL --sums SHA256SUMS
 python examples/release_install.py PATH_TO_WHEEL --previous PATH_TO_EARLIER_WHEEL
 ~~~
 
-`--previous` sets the project up with an earlier release first, so it also tests the upgrade and the older records. The `Install test` workflow runs both on Windows and Ubuntu for version tags, published releases and packaging changes, or when started by hand. The wheel needs `aek check`, so 1.0.1 and older can only be the earlier file.
+`--previous` sets the project up with an earlier release first, so it also tests the upgrade and the older records. `--source src/aek` checks that the wheel holds exactly that folder's files, and `--tag v1.1.0` that it has that version. The `Install test` workflow runs both on Windows and Ubuntu for version tags, published releases and packaging changes, or when started by hand. A release starts it only once it is public, so run it by hand or push the tag first. A commit message with `[skip ci]` stops it for pushes, tags and pull requests. The wheel needs `aek check`, so 1.0.1 and older can only be the earlier file.
 
 ## Start a local Git project
 
