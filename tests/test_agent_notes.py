@@ -306,8 +306,9 @@ def test_a_replacement_takes_over_and_the_old_agent_is_refused(three):
     team.note("builder-1", "read", answer)
     progress = team.send("builder-1", "progress", text=PROGRESS)["id"]
     old = team.who["builder-1"]
-    team.no("builder-1", "agent", "join", TASK, "--seat", "builder-1", match="holds this seat")
-    team.ok("lead", "agent", "release", TASK, "--seat", "builder-1", "--reason", "session died", "--as", team.who["lead"])
+    refusal = team.no("builder-1", "agent", "join", TASK, "--seat", "builder-1", match="holds this seat")
+    assert str(team.root) in refusal
+    team.ok("lead", *refusal.split(": aek ")[1].split())  # the suggested command works as printed
     team.no("builder-1", "note", "list", "--as", old, match="no longer holds")
     joined = team.join("builder-1")
     assert joined["you"] == "parse/builder-1.2" and joined["last_progress"] == progress and joined["handoff"] == 1

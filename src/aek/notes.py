@@ -222,10 +222,12 @@ def join(conn, task: str, seat: str, checkout: str, main: str, *, take_over: str
     held = entry["seats"].get(seat)
     if held and not held["released"]:
         if seat != "lead" or not take_over:
+            lead = entry["seats"]["lead"]
             raise Error(
                 f"{seat}.{held['turn']} holds this seat. " + (
                     "If its session is gone, take it over with --take-over REASON" if seat == "lead" else
-                    f"If its session is gone, the lead can run aek agent release {task} --seat {seat}"
+                    f"If its session is gone, the lead can run this from {lead['checkout']}: aek agent release {task} "
+                    f"--seat {seat} --reason gone --as {task}/lead.{lead['turn']}"
                 )
             )
         if checkout not in {main, held["checkout"]}:
