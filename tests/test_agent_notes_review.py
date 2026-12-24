@@ -317,7 +317,7 @@ def test_the_send_help_lists_the_parts_each_note_needs(capsys):
 
 
 @pytest.mark.parametrize("command", [
-    ("context", "brief", "--level", "1"), ("workflow", "show", TASK), ("check", "show", TASK),
+    ("context", "snapshot", "--data", "x.json"), ("workflow", "show", TASK), ("check", "show", TASK),
 ])
 def test_other_commands_in_a_worktree_point_at_the_main_checkout(three, capsys, command):
     capsys.readouterr()
@@ -325,6 +325,26 @@ def test_other_commands_in_a_worktree_point_at_the_main_checkout(three, capsys, 
     assert main(["--root", copy, *command]) == 2
     err = capsys.readouterr().err
     assert f'--root "{three.root}"' in err and "Don't run aek init here" in err
+
+
+def test_the_brief_that_every_agent_starts_with_works_in_a_worktree(three):
+    home, copy = (three.ok(seat, "context", "brief", "--level", "1") for seat in ("lead", "builder-1"))
+    assert copy.pop("read_from") == str(three.root) and copy == home
+    assert not (three.copies["builder-1"] / ".aek/local/state.sqlite3").exists()
+
+
+def test_a_check_of_a_submitted_version_says_where_it_counts(three):
+    code, _ = three.submit()
+    number = three.check(code)
+    seen = three.ok("lead", "check", "show", TASK, "--id", number)
+    assert seen["counts_now"] is False
+    reason, = seen["outdated_because"]
+    assert "changed" not in reason and f"has {code[:12]} checked out" in reason and "verifier's copy" in reason
+    three.view(code)
+    three.send("verifier", "review", "--verdict", "pass", "--check", number, text=PASS)
+    three.view(code, "lead")
+    shown = three.ok("lead", "check", "show", TASK, "--id", number)
+    assert shown["counts_now"] and shown["outdated_because"] == []
 
 
 def test_a_checkout_without_a_record_anywhere_is_still_told_to_init(tmp_path, capsys):

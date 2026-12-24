@@ -87,7 +87,7 @@ A question the plan, spec, code or a test can't settle goes to the owner. The le
 
 1. The builder commits everything and hands off with `--commit HEAD`. On a plain task this also records `execute`. For a task with modules, run `aek workflow step TASK execute` or `submit` with its outputs first.
 2. The verifier accepts the handoff and checks out that commit in its own copy.
-3. Anyone runs the approved test: `aek --root MAIN_CHECKOUT check run TASK --commit ID`. The main checkout holds the record.
+3. Anyone runs the approved test: `aek --root MAIN_CHECKOUT check run TASK --commit ID`. The main checkout holds the record. Until the lead brings the commit in, the result there reads `counts_now: false`. The verifier's review still accepts it.
 4. The verifier sends the review with `--verdict` and `--check`. This records `verify` and, when every criterion passed, `review`. A criterion that the test covers can't be marked passed after a failed run.
 5. After a failure, the lead records `diagnose` and `plan` again, and the builder hands off a new version. To replace a version that is waiting for its review, the lead records `rediagnose` first.
 6. After a pass, the lead brings the reviewed commit into the lead's checkout, creates the final handoff there, and records the task.
