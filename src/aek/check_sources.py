@@ -262,8 +262,8 @@ class Watch:
         replaced = [(name, path) for kind, name, path in rows if kind == "replaces"]
         if replaced:
             name, path = replaced[0]
-            raise Error(f"{path} replaces the installed {name}, and it was added since approval. Rename it, or have the "
-                        "test approved again")
+            raise Error(f"{Path(path).as_posix()} replaces the installed {name}, and it was added since approval. "
+                        "Rename it, or have the test approved again")
         if loaded := [(name, path) for kind, name, path in rows if kind == "stand-in"]:
             name, path = loaded[0]
             raise Error(f"{Path(path).as_posix()} stands in for another {name} in this commit, so the test did not "
