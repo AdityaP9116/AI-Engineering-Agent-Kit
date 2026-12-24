@@ -38,7 +38,7 @@ TOOLS = {
 }
 REPLACEABLE = (set(sys.stdlib_module_names) | TOOLS) - {"test"}
 NOT_OWN = REPLACEABLE | {"setup", "conftest", "__main__"}
-MODULE = re.compile(r"([^.]+)(?:\.[\w-]+)*\.(?:py|pyc|so|pyd)")
+MODULE = re.compile(r"([^.]+)(?:\.[\w-]+)*\.(?:pyw?|pyc|so|pyd)")
 # Folders whose modules are not the project's own code, or have names that other packages use too.
 BORROWED = {"vendor", "_vendor", "vendored", "third_party", "third-party", "external", "node_modules", "site-packages",
             "test", "tests", "testing", "example", "examples", "docs", "doc", "benchmarks"}
@@ -164,24 +164,41 @@ def _declared(copy):
     return {re.sub(r"[-.]+", "_", name) if "-" in name else name for name in names if isinstance(name, str) and name}
 
 
-def top_level(files):
-    """Names that a plain import could find in some folder of the commit."""
-    packages = _packages(files)
-    found = (_module(path, entry) for path, entry in files.items())
+def added_modules(files, approved):
+    """Python files that the commit has and the approved one did not, and links that are new or changed, as {path: name}."""
+    found = {path: _module(path, entry)[0] for path, entry in files.items()
+             if path not in approved or (entry.startswith(LINK) and entry != approved[path])}
+    return {path: name for path, name in found.items() if name}
+
+
+def changed_packages(files, approved):
+    """Names of the folders whose __init__.py came or went. It decides which of several such folders Python loads."""
+    return {folder.name for folder in _packages(files) ^ _packages(approved)}
+
+
+def _plain(files, approved):
+    """Names that a plain import could find at approval in the project's folders without __init__.py, and still can."""
+    packages = _packages(approved)
+    found = (_module(path, entry) for path, entry in files.items()
+             if path in approved and BORROWED.isdisjoint(path.casefold().split("/")[:-1]))
     return {name for name, folder in found if name and folder not in packages}
 
 
+def new_names(files, approved):
+    """Names that an added file could give to a plain import, unless the module only moved.
+
+    A folder with __init__.py can still be a place to import from, for example beside the script that Python runs.
+    """
+    return set(added_modules(files, approved).values()) - (_plain(approved, approved) - _plain(files, approved))
+
+
 def stand_ins(files, approved):
-    """New files that a plain import could find in place of a module that the commit still has elsewhere."""
-    packages, kept = _packages(files), set()
-    names = {}
-    for path, entry in files.items():
-        name, folder = _module(path, entry)
-        if name and folder not in packages:
-            names[path] = name
-            if path in approved:
-                kept.add(name)
-    return [path for path, name in names.items() if path not in approved and name in kept - NOT_OWN]
+    """Added files with the name of a module that was there at approval, in a folder without __init__.py, and still is.
+
+    The watch refuses one that a plain import loads, even if the test looks for the other module only after that.
+    """
+    kept = _plain(files, approved) - NOT_OWN
+    return [path for path, name in added_modules(files, approved).items() if name in kept]
 
 
 def project_modules(files):
@@ -203,16 +220,21 @@ class Watch:
 
     def __init__(self, scratch, copy, files, approved):
         self.names = project_modules(files) | (_declared(copy) - NOT_OWN)
-        new = top_level(files) - top_level(approved) - NOT_OWN
-        self.stand_ins = stand_ins(files, approved)
-        self.watching = bool(self.names or new)
+        added, new = added_modules(files, approved), new_names(files, approved)
+        links = any(files[path].startswith(LINK) and (copy / path).is_dir() for path in added)
+        changed = changed_packages(files, approved)
+        self.watching = bool(self.names or added)
         self.folder, self.temporary = scratch / "watch", scratch / "tmp"
         self.folder.mkdir()
         self.temporary.mkdir()
         shutil.copyfile(Path(__file__).with_name("check_watch.py"), self.folder / "sitecustomize.py")
         (self.folder / "watch.json").write_text(
             json.dumps({"names": sorted(self.names), "new": sorted(new),
-                        "stand_ins": [str(copy / path) for path in self.stand_ins], "inside": [str(copy), str(self.temporary)]}), encoding="utf-8")
+                        "stand_ins": [str(copy / path) for path in stand_ins(files, approved)],
+                        "added": [str(copy / path) for path in added],
+                        "added_names": None if links else sorted(set(added.values())),
+                        "changed": sorted(changed), "borrowed": sorted(BORROWED - {"site-packages"}),
+                        "inside": [str(copy), str(self.temporary)]}), encoding="utf-8")
         if self.watching:
             for place in copy.parents:
                 for name in PYTEST_SETTINGS:
@@ -228,7 +250,7 @@ class Watch:
         temporary = {name: str(self.temporary) for name in ("TMPDIR", "TEMP", "TMP")}
         return inherited | temporary | chosen | {"PYTHONPATH": path}
 
-    def require_inside(self, program, passed):
+    def require_inside(self, program, passed, uses_python=True):
         """Refuse a run that loaded the project's code from anywhere but the commit."""
         report = self.folder / "loaded.jsonl"
         rows = [json.loads(row) for row in report.read_text(encoding="utf-8").splitlines()] if report.is_file() else []
@@ -240,21 +262,32 @@ class Watch:
         replaced = [(name, path) for kind, name, path in rows if kind == "replaces"]
         if replaced:
             name, path = replaced[0]
-            raise Error(f"{path} replaces the installed {name}, and it was added since approval. Rename it, or have the "
-                        "test approved again")
-        if self.stand_ins and (loaded := [(name, path) for kind, name, path in rows if kind == "stand-in"]):
+            raise Error(f"{Path(path).as_posix()} replaces the installed {name}, and it was added since approval. "
+                        "Rename it, or have the test approved again")
+        if loaded := [(name, path) for kind, name, path in rows if kind == "stand-in"]:
             name, path = loaded[0]
-            raise Error(f"{Path(path).as_posix()} stands in for the {name} that was there at approval, so the test did not "
-                        "load that one. Remove one of them, or have the test approved again")
+            raise Error(f"{Path(path).as_posix()} stands in for another {name} in this commit, so the test did not "
+                        "load that one. Remove or rename one of them, or have the test approved again")
         launcher = LAUNCHERS.fullmatch(program.stem.casefold()) or program.is_relative_to(self.folder.parent)
-        if self.names and passed and not rows and (launcher or _is_python(program)):
+        if self.names and passed and not rows and (_is_python(program) or launcher and uses_python):
             raise Error("AEK could not see where the test loads the project from. Python must run without options such as "
                         "-I and -E, and a script or Makefile must add to PYTHONPATH and not replace it. If the test "
-                        "uses no Python, name its program in the command")
+                        "runs none of the project's Python code, have it approved again with \"uses_python\": false")
+
+
+PYTHON = re.compile(r"(python|pypy|pytest|py(\.exe)?$)")
+
+
+def starts_python(command):
+    """Whether the program that a command names, directly or after env, is Python."""
+    names = [part.replace("\\", "/").rpartition("/")[2].casefold() for part in command]
+    if names[0] in {"env", "env.exe"}:  # Its options can come first, and one can hold the whole command.
+        return any(PYTHON.match(word.rpartition("/")[2]) for name in names[1:] for word in name.split())
+    return bool(PYTHON.match(names[0]))
 
 
 def _is_python(program):
-    if re.match(r"(python|pypy|pytest|py(\.exe)?$)", program.name.casefold()):
+    if PYTHON.match(program.name.casefold()):
         return True
     try:
         with program.open("rb") as handle:

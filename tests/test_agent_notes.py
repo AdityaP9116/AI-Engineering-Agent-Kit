@@ -869,3 +869,21 @@ def test_example_locks_the_test_it_approves(tmp_path):
     shown = subprocess.run([sys.executable, "-m", "aek", "--root", facts["main_checkout"], "check", "show", "parse-minutes"],
                            capture_output=True, text=True, check=True)
     assert set(json.loads(shown.stdout)["test"]["locked"]) == {"check.py"}
+
+
+def test_a_handoff_after_a_late_test_approval_needs_a_new_submission(tmp_path, capsys, monkeypatch):
+    with monkeypatch.context() as patch:
+        patch.setattr(Team, "approve_test", lambda *_: None)
+        team = Team(tmp_path, capsys, patch)
+    team.step("execute", {"summary": "Done"})
+    team.approve_test(TASK)
+    team.join("lead", "builder-1", "verifier")
+    code = team.commit("builder-1", 2)
+    team.view(code, "builder-1")
+    submit = ("handoff", "--to", "verifier", "--commit", code)
+    team.send("builder-1", *submit, text=HANDOFF, match="before a test was approved")
+    lead = ("--as", team.who["lead"])
+    team.step("rediagnose", {"reason": "A test was approved"}, *lead)
+    team.diagnose(["Again"], *lead, mark="two")
+    team.send("builder-1", *submit, text=HANDOFF)
+    assert team.task()["history"][-1]["evidence"]["commit"] == code
