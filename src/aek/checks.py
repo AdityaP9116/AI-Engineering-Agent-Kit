@@ -212,14 +212,19 @@ def _outdated(root, conn, task, test, row, here):
         reasons.append("the plan or attempt changed")
     if row["approval"] != test["approval"]:
         reasons.append("the approved test changed")
-    if row["commit"] != here["commit"]:
+    elsewhere = row["commit"] != here["commit"] and row["commit"] == submitted_commit(task)
+    if row["commit"] != here["commit"] and not elsewhere:
         reasons.append("the commit changed")
-    elif not here["clean"]:
+    elif not elsewhere and not here["clean"]:
         reasons.append("the checkout has uncommitted changes")
     if (named := submitted_commit(task)) and named != row["commit"]:
         reasons.append(f"the task submitted commit {named[:12]}")
     if gate(conn, task) and submitted_without_commit(task):
         reasons.append("the work was submitted before a test was approved")
+    if elsewhere:
+        code = row["commit"][:12]
+        applies = "" if reasons else f". The result applies in a copy that has {code} checked out, such as the verifier's copy"
+        reasons.append(f"this checkout is on {here['commit'][:12]} and not on the submitted {code}{applies}")
     return reasons
 
 

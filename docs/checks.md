@@ -85,7 +85,7 @@ AEK sets the level. A result that brings its own `proof` field is refused. A rev
 
 ## When a result stops counting
 
-A result counts for one plan, one attempt, one approved test and one commit, and that commit must be the one you submitted with `execute`. If any of them changes, `aek check show` says which, and the task needs a new run. Uncommitted changes also stop it, because no check covers them. The old result stays in the record.
+A result counts for one plan, one attempt, one approved test and one commit, and that commit must be the one you submitted with `execute`. If any of them changes, `aek check show` says which, and the task needs a new run. Uncommitted changes also stop it, because no check covers them. `counts_now` answers for the checkout you ask from. If that one is on another commit than the submitted one, it is `false`, and `outdated_because` says that the result applies in a copy that has the submitted commit checked out. The old result stays in the record.
 
 AEK records the submitted commit only when the task has an approved test. If you approve the first test after `execute`, record `rediagnose`, then plan and submit the work again. Until then no result counts.
 
@@ -149,4 +149,4 @@ Your other settings keep their values. Their layout can change, because AEK writ
 - **Helper files need a lock.** AEK records steering files by name. Lock the test folder and any other file your tests load, such as a plugin or a script that your `Makefile` starts, and links that lead to code.
 - **One command on one commit.** There are no build steps, matrices, caches or remote machines.
 - **Delegated assignments** (`aek delegate`) still take typed evidence.
-- **A separate worktree** has no record of its own. AEK names the main checkout to use with `--root`. Commit there, then run the check from the main checkout with `--commit`. Submitting and verifying still need that commit checked out in the main checkout.
+- **A separate worktree** has no record of its own. AEK names the main checkout to use with `--root`. Commit there, then run the check from the main checkout with `--commit`. `aek context brief` reads the main checkout's record by itself. Submitting and verifying with `aek workflow step` still need that commit checked out in the main checkout. With [agent notes](agent-notes.md), the builder's and verifier's own copies are enough.

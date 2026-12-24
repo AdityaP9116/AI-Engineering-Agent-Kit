@@ -144,18 +144,27 @@ def strings(values, label: str) -> list[str]:
     return [line(value, label) for value in values]
 
 
-def missing(root: Path, location: str, otherwise: str) -> str:
-    """Say where the project's files are when this is a linked worktree of a checkout that has them."""
+def main_with(root: Path, location: str) -> Path | None:
+    """The main checkout, when this is a linked worktree of it and only the main checkout has this file."""
     from aek.notes_vault import checkout, main_checkout
 
     try:
         main = main_checkout(root)
-        if main != checkout(root) and project_path(main, location).is_file():
-            return ("This is a worktree, and AEK's record is in the main checkout. Don't run aek init here. "
-                    f'Put --root "{main}" right after aek and run the command again')
+        if (main != checkout(root) and not project_path(root, location).is_file()
+                and project_path(main, location).is_file()):
+            return main
     except Error:
         pass  # not a Git checkout, or one without its own .git folder
-    return otherwise
+    return None
+
+
+def missing(root: Path, location: str, otherwise: str) -> str:
+    """Say where the project's files are when they are in the main checkout."""
+    main = main_with(root, location)
+    if main is None:
+        return otherwise
+    return ("This is a worktree, and AEK's record is in the main checkout. Don't run aek init here. "
+            f'Put --root "{main}" right after aek and run the command again')
 
 
 def settings(root: Path) -> dict:

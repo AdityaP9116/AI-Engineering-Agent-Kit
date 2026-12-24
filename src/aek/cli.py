@@ -28,6 +28,7 @@ from aek.core import (
     Store,
     get,
     identifier,
+    main_with,
     now,
     put,
     records,
@@ -541,6 +542,9 @@ def run(args):
         from aek import codebase_understanding
 
         return codebase_understanding.run(root, args)
+    if name == "context" and args.action == "brief" and (main := main_with(root, f"{LOCAL}/state.sqlite3")):
+        # Every agent is told to start with this, and it only reads the record.
+        return _state_command(args, main, settings(main)) | {"read_from": str(main)}
     cfg = settings(root)
     if name == "check":
         from aek import checks
