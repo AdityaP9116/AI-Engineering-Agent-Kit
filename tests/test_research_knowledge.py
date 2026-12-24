@@ -1,7 +1,7 @@
 import pytest
 
 from aek import knowledge, research
-from aek.core import Error, required, settings
+from aek.core import Error, get, required, settings
 
 
 def test_research_evidence_experiments_and_resume(project):
@@ -78,6 +78,18 @@ def test_context_limit_duplicates_critical_and_conflicts(project):
         assert len(compact["potential_conflicts"]["mask"]) == 2
         assert knowledge.brief(cfg, conn, level=1)["records"] == []
         assert required(conn, "knowledge", "large")["summary"].startswith("Large constraint")
+
+
+def test_a_handoff_refuses_a_field_it_would_drop(project):
+    _, store = project
+    lists = ("sources", "completed", "modified_files", "tests", "decisions", "issues", "findings", "questions")
+    data = {"objective": "Parse durations", "next_action": "Merge"} | {name: ["git:HEAD"] for name in lists}
+    with store.transaction() as conn:
+        with pytest.raises(Error, match='Nothing was saved.*called "Issues", "not_proven".*lists completed, '):
+            knowledge.handoff(conn, "final", data | {"not_proven": ["Windows"], "Issues": []})
+        assert get(conn, "handoff", "final") is None
+        saved = knowledge.handoff(conn, "final", data)
+    assert {name: saved[name] for name in data} == data
 
 
 def test_secret_redaction_and_untrusted_artifacts(project):

@@ -107,6 +107,10 @@ def knowledge(conn, key: str, data: dict) -> dict:
 
 def handoff(conn, key: str, data: dict, *, root=None, project=None) -> dict:
     fields = ("completed", "modified_files", "tests", "decisions", "issues", "findings", "questions")
+    if unknown := sorted(set(data) - {"task_id", "objective", "next_action", "sources", *fields}):
+        names = ", ".join(json.dumps(name[:60]) for name in unknown)
+        raise Error(f"Nothing was saved. A handoff has no field called {names}. Put each detail in one of the lists "
+                    f"{', '.join(fields)}. The other fields are task_id, objective, next_action and sources")
     value = {
         "id": identifier(key), "kind": "handoff",
         "objective": line(data.get("objective"), "Objective"),
