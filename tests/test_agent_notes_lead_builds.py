@@ -8,7 +8,7 @@ import pytest
 from test_agent_notes import FAIL, HANDOFF, PASS, PROGRESS, TASK, git, team, three
 
 from aek import notes
-from aek.core import Store, get, put
+from aek.core import Error, Store, get, put
 
 SUBMIT = ("handoff", "--to", "verifier", "--commit", "HEAD")
 
@@ -139,11 +139,23 @@ def test_a_builders_copy_stays_closed_to_verifiers_after_a_release(three):
     three.no("builder-1", "agent", "join", TASK, "--seat", "verifier-2", match="separate copies")
 
 
-def test_a_lead_cannot_take_over_in_a_verifiers_copy(team):
+def test_a_builder_cannot_join_in_a_verifiers_copy(pair):
+    pair.no("verifier", "agent", "join", TASK, "--seat", "builder-1", match="separate copies")
+
+
+def test_a_lead_can_always_take_over_but_then_the_verifier_has_to_move(team):
     add_copy(team, "desk")
     team.ok("desk", "agent", "join", TASK, "--seat", "lead")
-    team.ok("lead", "agent", "join", TASK, "--seat", "verifier")
-    team.no("lead", "agent", "join", TASK, "--seat", "lead", "--take-over", "gone", match="separate copies")
+    old = team.ok("lead", "agent", "join", TASK, "--seat", "verifier")["you"]
+    team.who["lead"] = team.ok("lead", "agent", "join", TASK, "--seat", "lead", "--take-over", "desk is gone")["you"]
+    team.commit("lead", 2)
+    team.send("lead", *SUBMIT, text=HANDOFF, match="separate copies")
+    team.ok("lead", "agent", "release", TASK, "--seat", "verifier", "--reason", "moves", "--as", team.who["lead"])
+    team.no("lead", "note", "list", "--as", old, match="no longer holds")
+    team.send("lead", *SUBMIT, text=HANDOFF)
+    team.no("lead", "agent", "join", TASK, "--seat", "verifier", match="separate copies")
+    team.join("verifier")
+    assert team.note("verifier", "list")["waiting"] == 1
 
 
 def test_tasks_from_before_the_upgrade_close_the_leads_copy_too(team):
@@ -182,6 +194,14 @@ def test_the_verifier_sees_the_leads_progress_only_after_its_verdict(pair):
     assert "minutes come next" in pair.note("verifier", "read", progress)["text"]
 
 
+def test_a_verdict_on_one_version_does_not_open_progress_on_the_next(pair):
+    review(pair, lead_submits(pair, 1), "fail")
+    progress = pair.send("lead", "progress", text=PROGRESS)["id"]
+    pair.note("verifier", "read", progress, match="Record your verdict")
+    helper = pair.ok("verifier", "agent", "join", TASK, "--seat", "helper-1")["you"]
+    pair.no("verifier", "note", "read", progress, "--as", helper, match="Record your verdict")
+
+
 def test_the_lead_reads_a_copy_of_the_review_of_a_builders_version(three):
     code, _ = three.submit(2)
     passed = review(three, code)
@@ -190,6 +210,37 @@ def test_the_lead_reads_a_copy_of_the_review_of_a_builders_version(three):
     finish(three, code, match="lead still has to read review")
     three.note("lead", "read", passed["id"])
     assert finish(three, code) == "COMPLETE"
+
+
+@pytest.mark.parametrize("read_first", [True, False])
+def test_a_released_builder_does_not_block_the_finish(three, read_first):
+    code, _ = three.submit(2)
+    passed = review(three, code)["id"]
+    if read_first:
+        three.note("lead", "read", passed)
+    three.ok("lead", "agent", "release", TASK, "--seat", "builder-1", "--reason", "gone", "--as", three.who["lead"])
+    if not read_first:
+        finish(three, code, match="lead still has to read review")
+        three.note("lead", "read", passed)
+    assert finish(three, code) == "COMPLETE"
+    assert "has to" not in (three.vault / "Board.md").read_text()
+
+
+def test_the_same_handoff_text_submits_when_the_first_note_did_not(pair):
+    pair.commit("lead", 2)
+    first = pair.send("lead", *SUBMIT, text=HANDOFF)["id"]
+    assert pair.send("lead", *SUBMIT, text=HANDOFF)["id"] == first
+    edit_seats(pair, lambda entry: entry.update(version=None))  # a lead's handoff submitted nothing before
+    second = pair.send("lead", *SUBMIT, text=HANDOFF)["id"]
+    assert second != first and seats(pair)["version"]["note"] == second
+    assert [row["id"] for row in pair.note("verifier", "list")["notes"]] == [second]
+
+
+def test_an_assignment_nobody_returned_is_refused_without_a_crash(pair):
+    review(pair, lead_submits(pair))
+    entry = {"id": "a1", "task_id": TASK, "state": "confirmed"}
+    with Store(pair.root).transaction(write=False) as conn, pytest.raises(Error, match="no passing review"):
+        notes.guard_assignment(conn, entry, "verify", {}, pair.who["verifier"], str(pair.copies["verifier"]))
 
 
 def test_a_join_stores_the_hosts_session_when_there_is_one(team):
@@ -207,4 +258,6 @@ def test_a_join_stores_the_hosts_session_when_there_is_one(team):
 def test_a_missing_review_asks_for_a_new_session(pair):
     code = pair.commit("lead", 2)
     pair.send("lead", *SUBMIT, text=HANDOFF)
+    finish(pair, code, match="verifier.1 has not reviewed it yet")
+    pair.ok("lead", "agent", "release", TASK, "--seat", "verifier", "--reason", "gone", "--as", pair.who["lead"])
     finish(pair, code, match="Have a new session review it")

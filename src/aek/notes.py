@@ -52,6 +52,10 @@ def role(seat: str) -> str:
     return seat.partition("-")[0]
 
 
+def _is_verifier(seat: str) -> bool:
+    return role(seat) == "verifier"
+
+
 def seat_name(value: str) -> str:
     if not isinstance(value, str) or not SEAT.fullmatch(value):
         raise Error("Name the seat lead, builder-1, verifier or helper-1")
@@ -228,8 +232,11 @@ def _remember_lead(entry):
 
 
 def _separate(entry, seat, checkout):
-    """Keep every verifier out of the copies that a lead or builder of this task has used."""
-    others = {"verifier": ("lead", "builder"), "lead": ("verifier",), "builder": ("verifier",)}
+    """Keep every verifier out of the copies that a lead or builder of this task has used.
+
+    A lead may take over anywhere it is allowed to. A verifier there then has to move.
+    """
+    others = {"verifier": ("lead", "builder"), "builder": ("verifier",)}
     for other in others.get(role(seat), ()):
         if checkout in entry["places"].get(other, []):
             raise Error(f"A {other} of this task has worked in {checkout}. "
@@ -279,6 +286,16 @@ def join(conn, task: str, seat: str, checkout: str, main: str, *, take_over: str
     return f"{task}/{seat}.{turn}"
 
 
+def _settle_gone(me: Turn, note) -> bool:
+    """A review the lead has read needs nothing more from a builder whose seat is released."""
+    if note["kind"] != "review" or not note["due"].get("lead", {}).get("done"):
+        return False
+    gone = [row for seat, row in note["due"].items() if not row["done"] and me.seats["seats"][seat]["released"]]
+    for row in gone:
+        row["done"] = "released"
+    return bool(gone)
+
+
 def release(me: Turn, seat: str, reason: str) -> dict:
     me.need("lead")
     held = me.seats["seats"].get(seat_name(seat))
@@ -287,6 +304,9 @@ def release(me: Turn, seat: str, reason: str) -> dict:
     require_public_text(reason, "Reason")
     held.update(released=True, reason=reason, released_at=now())
     me.save_seats()
+    for note in me.notes:
+        if _settle_gone(me, note):
+            save(me.conn, note)
     return {"seat": seat, "released": True, "next": f"The replacement runs aek agent join {me.task} --seat {seat}"}
 
 
@@ -364,6 +384,9 @@ def _ask_for_review(me: Turn) -> str:
     version = me.seats["version"]
     if not version or any(note["kind"] == "review" and note["id"] > version["note"] for note in me.notes):
         return ""
+    held = me.seats["seats"].get(version["to"])
+    if held and not held["released"]:
+        return f". {version['to']}.{held['turn']} has not reviewed it yet"
     return (f". Have a new session review it. In a copy no lead or builder used, it runs "
             f"aek agent join {me.task} --seat {version['to']}")
 
@@ -534,6 +557,9 @@ def _same(me: Turn, kind, said, reply_to, replaces, verdict, check, code, to):
                 raise Error(f"Note {note['id']} hands over another commit and is only half sent. "
                             "Run aek vault check, then send this one")
             return note
+        if (kind == "handoff" and role(me.seat) in {"lead", "builder"} and any(map(_is_verifier, note["due"]))
+                and (me.seats["version"] or {}).get("note") != note["id"]):
+            continue  # that note doesn't hand over the version under review
         if kind == "review":
             if me.seats["version"] and note["id"] > me.seats["version"]["note"]:
                 return note
@@ -618,7 +644,7 @@ def record(me: Turn, root, vault, kind, raw, *, to=None, reply_to=None, replaces
     number = _number(me.conn)
     if kind == "handoff" and role(me.seat) in {"lead", "builder"} and role(to) == "verifier":
         gate(me)
-        if target:
+        if target and not target["released"]:
             _separate(me.seats, to, target["checkout"])
         events = _submit(me, root, gist, code)
         me.workflow = required(me.conn, "workflow", me.task)
@@ -713,11 +739,12 @@ def read(me: Turn, number: int) -> dict:
     note = find(me.conn, me.task, number)
     if note["state"] != "sent":
         raise Error(f"Note {number} is only half sent. Run aek vault check")
-    if note["kind"] == "progress" and role(note["from"]) in {"lead", "builder"} and role(me.seat) == "verifier":
-        version = me.seats["version"]
-        judged = version and any(row["kind"] == "review" and row["from"] == me.seat
-                                 and row["code"] == version["code"] for row in me.notes)
-        if not judged:
+    reviewing = role(me.seat) == "verifier" or (
+        role(me.seat) == "helper"
+        and me.seats["seats"][me.seat]["checkout"] in me.seats["places"].get("verifier", []))
+    if note["kind"] == "progress" and role(note["from"]) in {"lead", "builder"} and reviewing:
+        since = max(number, (me.seats["version"] or {"note": 0})["note"])
+        if not any(row["kind"] == "review" and row["id"] > since for row in me.notes):
             raise Error("Record your verdict before reading the progress notes of a lead or builder")
     due = note["due"].get(me.seat)
     changed = False
@@ -729,6 +756,8 @@ def read(me: Turn, number: int) -> dict:
         for row in note["due"].values():
             if row["done"] in {"refused", "waived"} and not row.get("told"):
                 row["told"] = changed = True
+    if me.seat == "lead" and _settle_gone(me, note):
+        changed = True
     if changed:
         save(me.conn, note)
     result = {"id": number, "from": f"{note['from']}.{note['turn']}", "warnings": me.flags(note),
@@ -877,7 +906,7 @@ def guard_assignment(conn, entry: dict, event: str, data: dict, who: str | None,
     else:
         me.need("verifier" if event == "verify" else "lead")
         review = finish_gate(me) if event == "integrate" else passing_review(me)
-        if review is None or review["code"] != entry["result"]["commit"]:
+        if review is None or review["code"] != (entry.get("result") or {}).get("commit"):
             raise Error("The returned commit has no passing review")
 
 
