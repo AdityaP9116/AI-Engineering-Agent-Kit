@@ -220,7 +220,7 @@ def test_a_team_works_from_first_handoff_to_the_finish_from_separate_copies(thre
     code_, failing = team.cli("lead", "check", "run", TASK, "--commit", code)
     assert code_ == 1 and failing["outcome"] == "failed"
     review = team.send("verifier", "review", "--verdict", "fail", "--check", failing["id"], text=FAIL)
-    assert review["to"] == ["builder-1"] and review["stage"] == "DIAGNOSE_OR_RESEARCH"
+    assert review["to"] == ["builder-1", "lead"] and review["stage"] == "DIAGNOSE_OR_RESEARCH"
     shown = team.note("builder-1", "read", review["id"])
     assert shown["warnings"] == []
     team.note("builder-1", "done", review["id"], "--outcome", "confirmed")
@@ -239,6 +239,8 @@ def test_a_team_works_from_first_handoff_to_the_finish_from_separate_copies(thre
     team.no("lead", *record, text=data, match="builder-1 still has to confirm review")
     team.note("builder-1", "read", review["id"])
     team.note("builder-1", "done", review["id"], "--outcome", "confirmed")
+    team.no("lead", *record, text=data, match="lead still has to read review")
+    team.note("lead", "read", review["id"])
     team.view(code, "lead")
     assert team.ok("lead", *record, text=data)["stage"] == "COMPLETE"
     team.send("builder-1", "progress", text=PROGRESS, match="is finished")
@@ -849,6 +851,7 @@ def test_an_approved_spec_task_works_across_separate_copies(team):
     review_id = team.ok("verifier", *review, text=text)["id"]
     team.ok("builder-1", "note", "read", review_id, "--as", who["builder-1"])
     team.ok("builder-1", "note", "done", review_id, "--outcome", "confirmed", "--as", who["builder-1"])
+    team.ok("lead", "note", "read", review_id, "--as", who["lead"])
     team.view(code, "lead")
     team.ok("lead", "handoff", "create", "final", "--data", "-", text=json.dumps(
         {"task_id": "module", "objective": "Parse", "next_action": "Merge"}))

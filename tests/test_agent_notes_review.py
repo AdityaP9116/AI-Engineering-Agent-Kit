@@ -77,6 +77,7 @@ def test_an_assignment_goes_from_the_builders_copy_to_integration(team):
     delegate("lead", "integrate", approve, match="still has to confirm review")
     team.note("builder-1", "read", passed)
     team.note("builder-1", "done", passed, "--outcome", "confirmed")
+    team.note("lead", "read", passed)
     assert delegate("lead", "integrate", approve) == "integration-approved"
     team.no("lead", "delegate", "step", "a1", "cancel", "--data", "-", text="{}", match="say who you are")
 
@@ -274,6 +275,7 @@ def test_a_finish_repairs_the_vault_first(three):
     second = team.send("verifier", "review", "--verdict", "pass", "--check", team.check(code), text=PASS)["id"]
     team.note("builder-1", "read", second)
     team.note("builder-1", "done", second, "--outcome", "confirmed")
+    team.note("lead", "read", second)
     team.ok("lead", "handoff", "create", "final", "--data", "-", text=json.dumps(
         {"task_id": TASK, "objective": "Parse", "next_action": "Merge"}))
     path = team.file(second)

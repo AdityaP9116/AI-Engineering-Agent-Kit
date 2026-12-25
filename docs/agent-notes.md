@@ -18,14 +18,16 @@ To try it first, `python examples/agent_notes_setup.py NEW_FOLDER` makes a throw
 
 ## Join a task
 
-Create and plan the task with `aek workflow` as usual, and approve its test with [`aek check set`](checks.md). A review needs a stored run of that test. The lead joins first, then the others join from their own Git worktrees.
+Create and plan the task with `aek workflow` as usual, and approve its test with [`aek check set`](checks.md). A review needs a stored run of that test. The lead joins first and builds. A verifier then joins in a new session, from its own Git worktree.
 
 ```text
 aek agent join parse-duration --seat lead
-aek agent join parse-duration --seat builder-1
+aek agent join parse-duration --seat verifier
 ```
 
-Seats are `lead`, `builder-1`, `verifier` and `helper-1`. Joining prints a name such as `parse-duration/builder-1.1`. Pass it as `--as` with every note command. A builder and a verifier can't work in the same checkout. Joining also shows the numbered acceptance criteria and, for a replacement, the last progress note, handoff and review.
+For a separate builder, add `aek agent join parse-duration --seat builder-1` from a third worktree. While a builder holds a seat, only the builder can submit work. To build it yourself after that, release the builder's seat first.
+
+Seats are `lead`, `builder-1`, `verifier` and `helper-1`. Joining prints a name such as `parse-duration/builder-1.1`. Pass it as `--as` with every note command. AEK also stores Claude Code's session ID when there is one. Nothing shows it yet. A verifier can't join in a checkout that a lead or builder of the task has used, also after that seat was released or taken over. A lead or builder can't join in a verifier's checkout either. Joining also shows the numbered acceptance criteria and, for a replacement, the last progress note, handoff and review.
 
 Once an agent has joined, `aek workflow step` and `aek delegate step` for that task also need `--as`, and they accept only the seat that may take that step.
 
@@ -74,25 +76,29 @@ A question the plan, spec, code or a test can't settle goes to the owner. The le
 
 ## What AEK refuses
 
-- A handoff to the verifier while the builder owes a reply, has an unread answer or has an open question.
-- A handoff to the verifier with uncommitted files or a commit that isn't the builder's current one.
+- A handoff to the verifier from the lead while a builder holds a seat.
+- A handoff to the verifier while its sender owes a reply, has an unread answer or has an open question.
+- A handoff to the verifier with uncommitted files or a commit that isn't the sender's current one.
 - A handoff to another checkout without a commit, or one that claims proof without a passing stored check of that commit and plan.
 - Accepting a handoff made for an older plan, attempt or version.
 - A review without a stored check of the exact version, plan and attempt, or from anyone but the verifier who accepted that version.
+- A verifier reading the progress notes of a lead or builder before its verdict.
 - A first join once a task is already verified, or when a criterion's wording looks like a credential to AEK's filter.
 - Finishing while anybody owes anything, a note is half sent, or the latest review doesn't pass the current version.
 - Common credential formats, notes over 4,000 characters, and anything sent after the task is finished.
 
 ## From a finished change to a finished task
 
+The builder here is the lead, unless a separate builder holds a seat.
+
 1. The builder commits everything and hands off with `--commit HEAD`. On a plain task this also records `execute`. For a task with modules, run `aek workflow step TASK execute` or `submit` with its outputs first.
 2. The verifier accepts the handoff and checks out that commit in its own copy.
 3. Anyone runs the approved test: `aek --root MAIN_CHECKOUT check run TASK --commit ID`. The main checkout holds the record. Until the lead brings the commit in, the result there reads `counts_now: false`. The verifier's review still accepts it.
-4. The verifier sends the review with `--verdict` and `--check`. This records `verify` and, when every criterion passed, `review`. A criterion that the test covers can't be marked passed after a failed run.
+4. The verifier sends the review with `--verdict` and `--check`. This records `verify` and, when every criterion passed, `review`. A criterion that the test covers can't be marked passed after a failed run. The review goes to whoever built the version. If that was a separate builder, the lead gets a copy and has to read it before the task can finish.
 5. After a failure, the lead records `diagnose` and `plan` again, and the builder hands off a new version. To replace a version that is waiting for its review, the lead records `rediagnose` first.
 6. After a pass, the lead brings the reviewed commit into the lead's checkout, creates the final handoff there, and records the task.
 
-If the task has an [assignment](environment-coordination.md), the same seats take its steps: the builder `return`, the verifier `verify`, the lead `integrate`.
+If the task has an [assignment](environment-coordination.md), a separate builder is still needed: the builder takes `return`, the verifier `verify` and the lead `integrate`.
 
 ## Keep the vault healthy
 
@@ -106,5 +112,8 @@ If the disk is full or the vault is read-only, a send says the note is recorded 
 
 - One machine and one operating system. Windows and WSL count as two.
 - Every agent runs as the same user. An agent that edits the local record, or uses another seat's name from that seat's checkout, isn't stopped. These rules catch mistakes and old notes while someone supervises. They aren't a security boundary for unattended work.
+- **AEK can't tell whether the verifier is a different agent.** It compares folders. One session can make a second worktree, join there as the verifier and review its own work. Subagents share their parent's session ID, so a matching ID isn't refused. Start a new session for the review.
+- AEK knows only the checkouts that agents joined from. It doesn't notice files edited in another folder, a helper that builds, or a verifier that opens a progress note as a file in the vault.
+- For a task from before the lead could build, AEK adds the lead's current checkout to its list. It can't add one that an earlier lead used before a take-over.
 - Nothing wakes an idle agent. Session hooks, finding, change, blocked and redirect notes, and archiving come later.
 - The reviewed final handoff in `handoffs/` still follows the [vault handoff example](../examples/vault-normal-handoff/README.md).

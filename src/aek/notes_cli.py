@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 import time
 from pathlib import Path
@@ -135,7 +136,9 @@ def _join(root, store, args, place, main):
     # The repair check runs first, so a new agent never starts from half a note.
     checked = vault.check(root)
     with store.transaction() as conn:
-        me = notes.Turn(conn, notes.join(conn, args.task, args.seat, place, main, take_over=args.take_over), place)
+        who = notes.join(conn, args.task, args.seat, place, main, take_over=args.take_over,
+                         session=os.environ.get("CLAUDE_CODE_SESSION_ID"))
+        me = notes.Turn(conn, who, place)
         rows = notes.waiting(conn, me.task, me.seat, me.turn, notes=me.notes)
         sent = [note for note in me.notes if note["state"] == "sent" and not note.get("replaced_by")]
 
