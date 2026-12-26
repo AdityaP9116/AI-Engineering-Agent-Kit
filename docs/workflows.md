@@ -46,13 +46,29 @@ After failed verification, read the recorded criterion evidence, diagnose the ca
 
 1. Start with `workflow context KEY` for the current contract, project orientation, relevant role and skill, and task-specific artifact pointers. Follow the returned reader command for an exact artifact. Use `aek context retrieve` for focused retrieval and `aek intelligence query TERM --backend native` for source. Broaden only when the result leaves a concrete gap.
 2. Record understand, diagnose and plan with the normal `workflow step` commands. Use existing exact OpenSpec approval via `--change` where required. To prepare for a later standalone implementation, give the planning contract `planned_files`. An implementation contract names its exact writable `files`, starts from a clean committed Git checkout, and uses either current OpenSpec approval or a completed planning task with corresponding objective, criteria and file scope. An explicit composed recipe can reuse its own reviewed planning stage.
-3. Submit local research or other non-code work with `workflow step KEY submit --data INPUT.json`. Provide a `summary` and `outputs`, for example `["phase:my-research"]`. Research and experimentation require a completed, source-linked synthesis via the existing research commands. Other modules use reviewed `knowledge:ID` records. A completed `workflow:ID` can link prior reviewed work. Implementation uses `execute` with source scope and outputs. AEK records evidence and checks the submitted Git snapshot. The engineer or authorized native host makes edits and runs tests.
+3. Only `implementation` and a plain `workflow start` take code. `aek workflow catalog` shows this as `takes_code`. Submit local research or other non-code work with `workflow step KEY submit --data INPUT.json`. Provide a `summary` and `outputs`, for example `["phase:my-research"]`. Research and experimentation require a completed, source-linked synthesis via the existing research commands. Other modules use reviewed `knowledge:ID` records. A completed `workflow:ID` can link prior reviewed work. Implementation uses `execute` with source scope and outputs. AEK records evidence and checks the submitted Git snapshot. The engineer or authorized native host makes edits and runs tests.
 4. Verify every criterion, record the review, and create a task-bound `handoff`. Record it with the existing `record` step. An accepted standalone module then stops at `COMPLETE`. A recipe stops at `MODULE_COMPLETE` before each subsequent module. Run `workflow step KEY next --data next.json` with an empty JSON object only when the next activity is wanted. The last module ends at `COMPLETE`.
 5. Changed inputs, incomplete dependencies, stale approvals, off-scope changes or a changed submitted Git snapshot prevent progression. Failed criteria return the task to diagnosis. An accepted handoff carries the pinned module output references and original task identity in the workflow record. Record unresolved gaps in the handoff. Open the same project and run `aek workflow context KEY --resume` to compare current state with the handoff. Read exact linked evidence with `aek workflow artifact REF --task KEY`. [Knowledge and session continuity](knowledge-continuity.md)
 
 Core proposes only local fallback. Full and Custom inspect relevant catalog entries without activating them. An installed executable is still subject to configuration, authorization and qualification. Prefer local source, existing decisions and reviewed evidence for offline work. A role is a responsibility and may be performed by the primary agent. Use existing authorization for manual specialist assignments.
 
 The Git submission guard covers changes visible in index, worktree, committed history relative to the baseline and unignored files. It is a point-in-time check. Native permissions and independent review remain responsible for reads, ignored data, and temporary filesystem effects. Non-implementation module operations record local evidence only and cannot use the modular implementation event. [Canonical module model](release-v1.md#product-configuration-and-workflow-model)
+
+### Tasks that take no code
+
+The other modules, such as `optimization`, `debugging` and `documentation`, hand in a record. Nobody approves a plan, runs a test or reviews code there. So AEK refuses `submit`, a passing `verify`, an accepted `review` and `record` if files changed since the task began, and names them. In a recipe with `implementation`, only that module may change files.
+
+These don't count:
+
+- `.md`, `.rst` and `.adoc` files, `.gitignore` and `.openspec.yaml`. Instructions for agents, such as `AGENTS.md` and everything in `.claude` or `.github`, do count.
+- Commits on `origin/main`, merges that [`aek merge`](merging.md) made, and commits of a code task whose review passed. AEK knows such a commit only if that task had an [approved test](checks.md).
+- Files that are as they were when the task began, including edits that nobody had committed yet.
+
+Put logs and measurements that a run writes in `.gitignore`.
+
+If the change belongs to this work, start a plain task for it with `aek workflow start`. If it doesn't, check out the starting commit that the message names and submit the record from there. Bring along any report that you committed after it.
+
+**What this doesn't stop.** AEK looks at the checkout that `--root` names, from the moment the task began. It doesn't notice code that stays on another branch or in another worktree, or code committed before the task was started. A plain `git merge` can still bring that in. Ignored files, edits inside a submodule that already had some, and tasks started before this version aren't noticed either. Folders without a Git commit aren't checked.
 
 ## OpenSpec and Superpowers
 

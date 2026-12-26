@@ -59,6 +59,7 @@ def old_project(root):
     """What a project that an earlier AEK set up has on disk."""
     path = root / "AGENTS.md"
     text = path.read_text(encoding="utf-8")
+    text = "\n\n".join(part for part in text.split("\n\n") if not part.startswith("The owner approves"))
     start, _, rest = text.partition("Use Superpowers only")
     path.write_text(start + OLD + rest[rest.index(" After a failure"):], encoding="utf-8", newline="\n")
     assert OLD in path.read_text(encoding="utf-8")
