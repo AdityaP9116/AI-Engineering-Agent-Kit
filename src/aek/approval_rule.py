@@ -16,7 +16,8 @@ from aek.intelligence_source import digest
 
 SETTINGS = ".claude/settings.json"
 RULES = tuple(f"{shell}(* {command}*)" for command in ("check set *--approve", "workflow approve *--approve",
-                                                        "merge *--approve", "merge *--override")
+                                                        "merge *--approve", "merge *--override",
+                                                        "merge protect *--off", "merge protect *--restart", "core.hooksPath")
               for shell in ("Bash", "PowerShell"))
 MAX_FILE = 1_000_000
 

@@ -131,7 +131,7 @@ def _plain(path):
 def settings(root, tip):
     """Read the owner's limits from main, so that a branch can't loosen its own check."""
     cfg = {"small_lines": SMALL_LINES, "verifier_paths": [], "branch": None, "github": True, "style": "merge",
-           "message_suffix": "", "test": None}
+           "message_suffix": "", "test": None, "protect": False}
     if not git(root, "ls-tree", "--full-tree", tip, "--", SETTINGS):
         return cfg
     try:
@@ -152,8 +152,8 @@ def settings(root, tip):
     branch, suffix = cfg["branch"], cfg["message_suffix"]
     if branch is not None and (not isinstance(branch, str) or not re.fullmatch(r"\w[\w./-]{0,199}", branch)):
         raise Error(f"branch in {SETTINGS} on main must be a branch name")
-    if type(cfg["github"]) is not bool or cfg["style"] not in ("merge", "squash"):
-        raise Error(f"In {SETTINGS} on main, github is true or false, and style is merge or squash")
+    if any(type(cfg[name]) is not bool for name in ("github", "protect")) or cfg["style"] not in ("merge", "squash"):
+        raise Error(f"In {SETTINGS} on main, github and protect are true or false, and style is merge or squash")
     if not isinstance(suffix, str) or len(suffix) > 100 or not (suffix.isprintable() or not suffix):
         raise Error(f"message_suffix in {SETTINGS} on main must be one line of at most 100 characters")
     if cfg["test"] is not None:

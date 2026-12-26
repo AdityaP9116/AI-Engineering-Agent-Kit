@@ -567,7 +567,9 @@ def run(args):
         return codebase_understanding.run(root, args)
     if name == "context" and args.action == "brief" and (main := main_with(root, f"{LOCAL}/state.sqlite3")):
         # Every agent is told to start with this, and it only reads the record.
-        return _state_command(args, main, settings(main)) | {"read_from": str(main)}
+        from aek import protect
+
+        return _state_command(args, main, settings(main)) | protect.look(main, Store(main)) | {"read_from": str(main)}
     cfg = settings(root)
     if name == "check":
         from aek import checks
@@ -640,6 +642,10 @@ def run(args):
                     "mode": cfg["project"]["mode"], "decision": result,
                 })
         return result
+    if name == "context" and args.action == "brief":
+        from aek import protect
+
+        return _state_command(args, root, cfg) | protect.look(root, Store(root))
     return _state_command(args, root, cfg)
 
 

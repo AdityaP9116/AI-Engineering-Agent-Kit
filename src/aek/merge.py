@@ -15,7 +15,7 @@ from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 
-from aek import checks, notes, plan_yes
+from aek import checks, notes, plan_yes, protect
 from aek.core import (
     Error,
     Store,
@@ -634,6 +634,7 @@ def history(root, store):
     ref, _, cfg = plan_yes.main_branch(root)
     with store.transaction(write=False) as conn:
         rows = sorted(records(conn, MERGE), key=lambda row: int(row["id"]))
+        protected = get(conn, protect.PROTECT, "main")
     branch = plan_yes.short(ref) if ref else "main"
     names = [f"refs/heads/{branch}", *([f"refs/remotes/origin/{branch}"] if cfg and cfg["github"] else [])]
     tips = [tip for tip in (_commit(root, name) for name in names) if tip]
@@ -644,9 +645,12 @@ def history(root, store):
     # A push that seemed to fail can still arrive later, so main has the last word.
     merges = [row for row in rows if row["state"] in LANDED or on_main(row)]
     cancelled = len([row for row in rows if row["state"] == "cancelled" and row not in merges])
-    found = {"since": merges[0]["base"] if merges else None, "merges": [], "overrides": sum(bool(row["override"]) for row in merges),
+    starts = protected["starts"] if protected else [row["base"] for row in merges[:1]]
+    found = {"since": starts[0] if starts else None, "merges": [], "overrides": sum(bool(row["override"]) for row in merges),
              "cancelled": cancelled, "not_through_aek": [], "no_longer_on_main": []}
-    if not merges:
+    if protected and protected["earlier"]:
+        found["restarts"] = len(protected["earlier"])
+    if not starts:
         return found | {"note": "AEK has not merged anything here yet"}
     for row in merges:
         shown = {name: row[name] for name in ("task", "result", "submitted", "approved_by", "approved_at", "override", "missing")}
@@ -657,8 +661,8 @@ def history(root, store):
     for row in merges:
         if not row["going_back"] and _commit(root, row["submitted"]) and _commit(root, row["base"]):
             known |= set(git(root, "rev-list", row["submitted"], f"^{row['base']}", limit=5_000_000).split())
-    start = [f"^{found['since']}"] if _commit(root, found["since"]) else []
-    log = git(root, "log", "--no-show-signature", "--format=%H%x09%cI%x09%s", *tips, *start, "--", limit=20_000_000, timeout=60, errors="replace")
+    start = [f"^{code}" for code in starts if _commit(root, code)]
+    log = tips and git(root, "log", "--no-show-signature", "--format=%H%x09%cI%x09%s", *tips, *start, "--", limit=20_000_000, timeout=60, errors="replace")
     around = [row.split("\t", 2) for row in log.split("\n") if row and row[:row.index("\t")] not in known]
     found["not_through_aek"] = [{"commit": code, "when": when, "subject": redact(subject)[:200]}
                                 for code, when, subject in around[:50]]
@@ -682,12 +686,15 @@ def waiting_cards(conn):
 
 def add_parser(commands):
     start = commands.add_parser("merge", help="Show the owner one merge into main, and carry it out after their yes")
-    start.add_argument("key", nargs="?", metavar="TASK|history", help="Task to merge, or history to compare main with AEK's merges")
+    start.add_argument("key", nargs="?", metavar="TASK|history|protect",
+                       help="Task to merge, history to compare main with AEK's merges, or protect to refuse other ways into main")
     start.add_argument("--commit", metavar="ID", help="Merge a commit without a task, or go back to an earlier one. Needs --override")
     start.add_argument("--override", metavar="REASON", help="Merge although something is missing")
     start.add_argument("--approve", metavar="DIGEST")
     start.add_argument("--approved-by")
     start.add_argument("--continue", dest="resume", action="store_true", help="Finish or cancel a merge that was cut off")
+    start.add_argument("--off", action="store_true", help="With protect: remove the hook")
+    start.add_argument("--restart", action="store_true", help="With protect: let the history start from here")
 
 
 def command(root, project, args):
@@ -695,6 +702,12 @@ def command(root, project, args):
 
     store, _ = notes_vault.open_store(root)
     given = [args.commit, args.override, args.approve, args.approved_by]
+    if args.key == "protect":
+        if args.resume or any(value is not None for value in given) or (args.off and args.restart):
+            raise Error("protect takes --off or --restart, and no other option")
+        return protect.protect(root, store, off=args.off, restart=args.restart)
+    if args.off or args.restart:
+        raise Error("--off and --restart go with aek merge protect")
     if args.key == "history" or args.resume:
         if any(value is not None for value in given) or (args.key == "history" and args.resume):
             raise Error("history and --continue take no other options")
@@ -717,6 +730,8 @@ def command(root, project, args):
     shown = {"card": _words(card), "code": card["digest"][:8]}
     with store.transaction() as conn:
         put(conn, CARD, args.key or "commit", shown | {"id": args.key or "commit", "at": now()}, replace=True)
+    if warning := protect.open_main(root):
+        shown["warning"] = warning
     return shown | card | {"to_approve": f"aek merge {target}{reason} --approve {card['digest']} --approved-by NAME"} | _board(store)
 
 
