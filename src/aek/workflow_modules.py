@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import hashlib
+from datetime import datetime
+from pathlib import PurePosixPath
 
 from aek import intelligence_source as git
 from aek.core import Error, identifier, project_path, required, settings, strings
@@ -43,6 +45,8 @@ PREFERENCES = {
     "autonomy": ("collaborative", "guided", "autonomous"),
     "resources": ("balanced", "economical", "maximum"),
 }
+PROSE = {".md", ".rst", ".adoc"}  # Reports. A kind that takes no code may still write them.
+SHOWN = 5
 _CONTEXT = {
     "phase": ("research show", "Source-linked findings and limitations"),
     "knowledge": ("context show knowledge", "Scoped decisions or artifact references"),
@@ -57,7 +61,7 @@ def catalog():
             "read_skill": f"aek skills read aek-{skill}", "role": role,
             "optional_integrations": [name for name in tools if name not in ONLY_WHEN_NAMED],
             "integrations_only_when_named": [name for name in tools if name in ONLY_WHEN_NAMED],
-            "required": ["local-store"],
+            "required": ["local-store"], "takes_code": key == "implementation",
             "activity": "scoped-code-evidence" if key == "implementation" else "local-evidence-submission",
             "inputs": "Task objective, criteria, applicable project artifacts and approvals",
             "context": "Task contract first, then related artifact references and scoped source",
@@ -175,6 +179,7 @@ def create_contract(root, conn, project, module, recipe, data):
     return {
         "project": project, "recipe": recipe, "modules": list(chain), "index": 0, "completed": [],
         "preferences": preferences, "integrations": integrations, "files": paths, "base": head,
+        "started": None if paths else _starting_point(root),
         "planned_files": planned,
         **fields, "inputs": [artifact(root, conn, ref) for ref in fields["inputs"]],
     }
@@ -193,6 +198,87 @@ def check_inputs(root, conn, contract):
     for key in contract["dependencies"]:
         if required(conn, "workflow", key)["stage"] != "COMPLETE":
             raise Error(f"Dependency is incomplete: {key}")
+
+
+def _unfinished(root):
+    """Files that differ from the last commit, with a mark for what is in them now."""
+    from aek.environment_registry import git as run
+
+    found = {}
+    rows = iter(run(root, "status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all", "--ignore-submodules=none",
+                    timeout=60, limit=5_000_000, errors="surrogateescape").split("\0"))
+    for row in rows:
+        if not row:
+            continue
+        name = row[3:]
+        file = root / name
+        try:
+            with file.open("rb") as stream:
+                found[_shown(name)] = hashlib.file_digest(stream, "sha256").hexdigest()
+        except OSError:  # deleted, a folder or a link that leads nowhere
+            found[_shown(name)] = row[:2]
+    return found
+
+
+def _shown(name):
+    return name.encode("utf-8", "backslashreplace").decode()
+
+
+def _starting_point(root):
+    """What a task without a file scope found when it started. None where there is no commit to compare with."""
+    from aek.environment_registry import git as run
+
+    try:
+        head = run(root, "rev-parse", "--verify", "--quiet", "HEAD^{commit}", accepted=(0, 1, 128)).strip()
+    except Error:
+        return None
+    return {"commit": head, "unfinished": _unfinished(root)} if head else None
+
+
+def _is_code(name):
+    """Anything but a report. Instructions that agents follow count as code, whatever their format."""
+    from aek.plan_yes import OWN_FILES, OWN_FOLDERS
+
+    path = PurePosixPath(name.casefold())
+    return (path.suffix not in PROSE or path.name in OWN_FILES or path.name == "skill.md"
+            or not OWN_FOLDERS.isdisjoint(path.parts[:-1]))
+
+
+def refuse_code(root, conn, task):
+    """A task of a kind that takes no code can't carry any, because nobody approves or tests it there."""
+    contract = task["contract"]
+    start = contract.get("started")
+    if not start:
+        return
+    from aek import checks
+    from aek.core import records
+    from aek.environment_registry import git as run
+    from aek.plan_yes import _main
+
+    # Commits that reached GitHub's main, or that another task handed in, went through steps of their own.
+    ref, tip = _main(root)
+    known = [tip] if ref and ref.startswith("refs/remotes/") else []
+    known += [code for row in records(conn, "workflow") if row["id"] != task["id"] and (code := checks.submitted_commit(row))]
+    known = [f"^{code}" for code in dict.fromkeys([start["commit"], *known])
+             if run(root, "rev-parse", "--verify", "--quiet", f"{code}^{{commit}}", accepted=(0, 1, 128)).strip()]
+    since = int(datetime.fromisoformat(task["created_at"]).timestamp())
+    log = run(root, "log", "--no-show-signature", "--no-merges", "--no-renames", "--format=%x01%H %ct", "--name-only", "-z",
+              "HEAD", *known, "--", timeout=60, limit=20_000_000, errors="surrogateescape")
+    found = {}
+    for block in log.split("\1")[1:]:
+        head, *names = block.replace("\n", "\0").split("\0")
+        code, when = head.split()
+        if int(when) >= since:
+            found |= {_shown(name): f"in commit {code[:12]}" for name in names if name}
+    found |= {name: "not committed" for name, mark in _unfinished(root).items() if start["unfinished"].get(name) != mark}
+    files = [f"{name} ({where})" for name, where in sorted(found.items()) if _is_code(name)]
+    if files:
+        more = f" and {len(files) - SHOWN} more" if len(files) > SHOWN else ""
+        raise Error(
+            f"{', '.join(files[:SHOWN])}{more} changed since this {current(contract)} task began. This kind hands in a record and "
+            "takes no code, so nobody would approve, test or review it. For the code, start a task without a module: "
+            "aek workflow start NAME --objective TEXT --criterion TEXT. Hand in this record from the starting commit "
+            f"{start['commit'][:12]}, with those files out of the way")
 
 
 def code_evidence(root, contract, *, allow_empty=False):

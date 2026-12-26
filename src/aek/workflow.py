@@ -137,6 +137,11 @@ def create_small(conn, root: Path, key: str, objective: str, criteria: list[str]
     return put(conn, "workflow", value["id"], value, replace=True)
 
 
+def _all_passed(evidence):
+    results = evidence.get("results")
+    return isinstance(results, dict) and all(isinstance(row, dict) and row.get("passed") is True for row in results.values())
+
+
 def _same_hypothesis(first: str, second: str) -> bool:
     return " ".join(first.casefold().split()) == " ".join(second.casefold().split())
 
@@ -186,6 +191,9 @@ def advance(conn, root: Path, key: str, event: str, evidence: dict, *, verifier=
             accepted = next((row["code"] for row in contract["completed"] if row.get("code")), None)
             if (accepted and current != accepted) or (not accepted and current["paths"]):
                 raise Error("Unexpected Git changes outside the implementation stage")
+        elif (event in {"submit", "record"} or (event == "review" and evidence.get("disposition") == "accepted")
+                or (event == "verify" and _all_passed(evidence))):
+            modular.refuse_code(root, conn, task)
         if (event == "next" and module == "implementation" and stage == "MODULE_COMPLETE"
                 and modular.code_evidence(root, contract) != contract["completed"][-1]["code"]):
             raise Error("Implementation changed after module review")

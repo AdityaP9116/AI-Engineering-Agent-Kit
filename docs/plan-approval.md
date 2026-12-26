@@ -11,7 +11,7 @@ The first command shows what the owner would approve and stores nothing: the obj
 
 AEK compares the plan's content. Planning the same steps again after a failed attempt needs no new yes. A step that was changed, added, removed or moved does, and so do other criteria or an edited OpenSpec change (its proposal, design, tasks and `specs/*/spec.md`). An approved OpenSpec change needs this yes as well, because that approval doesn't cover the criteria or the reviewer.
 
-A task that was open before you updated AEK needs one yes before its next `execute`. Work already submitted goes on without one. Modules that don't change code, such as research and planning, use `submit` and need no yes.
+A task that was open before you updated AEK needs one yes before its next `execute`. Work already submitted goes on without one. Modules that take no code, such as research, planning and optimization, use `submit` and need no yes. AEK [refuses their record](workflows.md#tasks-that-take-no-code) if code changed since the task began.
 
 ## Small jobs
 
