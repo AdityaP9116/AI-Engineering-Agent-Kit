@@ -1,5 +1,6 @@
 """Model-free evidence assessment; never a dispatch authorization."""
 
+import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -72,14 +73,120 @@ def assess_fixture(
     checkout must be a detached pilot checkout with no scaffold overlays. Callers must pass
     the independently pinned expectation, not one derived from these receipts.
     """
+    return _assess_fixture(
+        expected,
+        lifecycle,
+        review,
+        stopped_checkout=stopped_checkout,
+        trusted_starter_repo=trusted_starter_repo,
+        patch=patch,
+        commit=commit,
+    )
+
+
+def assess_simulated_pilot_fixture(
+    store,
+    pilot_id: str,
+    plan_digest: str,
+    expected: Attempt,
+    lifecycle: LifecycleObservation | None,
+    review: ReviewObservation | None,
+    *,
+    patch: bytes,
+    commit: bytes,
+) -> Assessment:
+    """Use only sealed arm-A simulated-pilot scaffold pins; no state changes.
+
+    The caller selects a previously approved digest independently of reports.
+    Both checkout paths and the scaffold pins come from the sealed plan, not
+    observations. Only the legacy no-overlay and this exact one-file format
+    are supported. This never authenticates or advances an attempt.
+    """
+    from aek import eval_pilot_spec, eval_pilots
+    from aek.core import identifier, required
+
+    try:
+        with store.transaction(write=False) as conn:
+            pilot_id = identifier(pilot_id)
+            plan = eval_pilots.plan_for(conn, pilot_id)
+            prep = required(conn, eval_pilots.PREP, pilot_id)
+            controls = prep["controls"]
+            if (
+                plan["id"] != pilot_id
+                or prep["id"] != pilot_id
+                or plan["digest"] != plan_digest
+                or plan["preparation"] != prep
+                or plan["state"] != "simulated-plan"
+                or type(plan["model_calls"]) is not int
+                or plan["model_calls"] != 0
+                or prep["arm"] != "a"
+                or (
+                    controls["evidence_class"],
+                    controls["resource_use"],
+                    controls["network_profile"],
+                )
+                != ("simulated", "none", "offline")
+            ):
+                raise Error("Require the exact sealed arm-A offline simulated pilot plan")
+
+            name = "PILOT-TASK.md"
+            pins = prep["worktree_baseline"]
+            modes = pins["scaffold_modes"]
+            if (
+                set(prep["files"]) != {name}
+                or set(modes) != {name}
+                or prep["files"][name]
+                != digest(eval_pilot_spec.prompt(prep["task"], controls["study"]).encode())
+            ):
+                raise Error("The sealed pilot must have exactly the original arm-A scaffold")
+            mode = modes[name]
+            if not (mode is None if os.name == "nt" else type(mode) is int and 0 <= mode <= 0o7777):
+                raise Error("Malformed sealed scaffold mode")
+            if (
+                expected.starter != prep["task"]["revision"]
+                or expected.write_paths != tuple(prep["task"]["scope"])
+                or expected.checkout_identity != tuple(pins["identity"])
+                or expected.protected_fingerprint != pins["git_protected"]
+            ):
+                raise Error("Expectation does not bind to the sealed preparation")
+            return _assess_fixture(
+                expected,
+                lifecycle,
+                review,
+                stopped_checkout=prep["workspace"],
+                trusted_starter_repo=prep["source_cache"],
+                patch=patch,
+                commit=commit,
+                scaffold=(prep["files"][name], mode),
+            )
+    except (OSError, KeyError, TypeError, ValueError):
+        return Assessment(False, "sealed simulated pilot or scaffold pins do not match")
+
+
+def _assess_fixture(
+    expected,
+    lifecycle,
+    review,
+    *,
+    stopped_checkout,
+    trusted_starter_repo,
+    patch,
+    commit,
+    scaffold=None,
+):
     if (
         not re.fullmatch(r"[0-9a-f]{40}", expected.aek_revision)
         or not expected.attempt_id.strip()
         or not expected.process_scope_id.strip()
-        or any(not re.fullmatch(r"[0-9a-f]{64}", value) for value in (
-            expected.runtime_sha256, expected.protected_fingerprint,
-            expected.patch_sha256, expected.commit_sha256,
-        ))
+        or any(
+            not re.fullmatch(r"[0-9a-f]{64}", value)
+            for value in (
+                expected.runtime_sha256,
+                expected.protected_fingerprint,
+                expected.patch_sha256,
+                expected.commit_sha256,
+            )
+        )
     ):
         return Assessment(False, "incomplete or malformed pins")
     if lifecycle is None or review is None:
@@ -124,18 +231,24 @@ def assess_fixture(
                     "worktree_baseline": {
                         "identity": list(expected.checkout_identity),
                         "git_protected": expected.protected_fingerprint,
-                        "scaffold_modes": {},
+                        "scaffold_modes": {}
+                        if scaffold is None
+                        else {"PILOT-TASK.md": scaffold[1]},
                     },
                     "task": task,
                     "arm": "offline-no-overlays",
-                    "files": {},
+                    "files": {} if scaffold is None else {"PILOT-TASK.md": scaffold[0]},
                 },
                 result,
                 commit,
             )
     except (Error, OSError, UnicodeError, ValueError):
-        return Assessment(False, "protected checkout, exact-patch replay, or stopped-worktree inspection failed")
+        return Assessment(
+            False, "protected checkout, exact-patch replay, or stopped-worktree inspection failed"
+        )
     return Assessment(
-        True, "fixture observations agree; no host authority", result["final_commit"],
+        True,
+        "fixture observations agree; no host authority",
+        result["final_commit"],
         inspection["worktree_sha256"],
     )
