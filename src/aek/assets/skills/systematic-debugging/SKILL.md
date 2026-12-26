@@ -15,7 +15,7 @@ Actual symptom, expected result, environment and smallest available reproduction
 
 ## Procedure
 
-Use Superpowers only when the task names it, even if it is installed. Trace the first failing boundary, write one falsifiable hypothesis and run the smallest discriminating test. Record the observation and result in aek workflow step diagnose.
+Use Superpowers only when the task names it, even if it is installed. Trace the first failing boundary, write one falsifiable hypothesis and run the smallest discriminating test. Record the observation and result in aek workflow step diagnose. A task of `--module debugging` hands in the diagnosis and takes no code. Make the fix in a task without a module, after the owner approved its plan and test.
 
 ## Output
 

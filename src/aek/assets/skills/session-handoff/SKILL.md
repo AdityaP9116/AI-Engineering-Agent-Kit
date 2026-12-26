@@ -15,7 +15,7 @@ Objective, completed work, modified files, tests, decisions, issues, questions a
 
 ## Procedure
 
-Create a JSON record with aek handoff create. Include the workflow task_id, evidence links and one concrete next action.
+Create a JSON record with aek handoff create. Include the workflow task_id, evidence links and one concrete next action. Say which yes from the owner is still open, such as the plan, the test or the merge. To pass a commit to the verifier or a builder of the same task, use `aek note send handoff` instead.
 
 ## Output
 
