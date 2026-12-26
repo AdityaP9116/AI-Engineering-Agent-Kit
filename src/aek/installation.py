@@ -84,15 +84,25 @@ SUPERPOWERS_RULE = (
 )
 
 
+# Instructions from before they said what the owner and a verifier decide.
+BEFORE_APPROVALS = {
+    "aek-engineering-workflow": "68084f0ceb5e2e4e5d3ce445f1d210147d41b8a498d4d8cb7756f932c2b74d54",
+    "aek-systematic-debugging": "c200db8ae5c7f44cb151b4eb92e97bb06d764e0d908c1bf971d596969f3b46ca",
+    "aek-session-handoff": "eeda12bda1451f5ee8da775ce01d170680a536bc98e74df0ac213cb4a9f3414c",
+}
+OWNER_RULE = "The owner approves, and you ask."
+
+
 def prior_agents(generated):
-    """The AGENTS.md that earlier versions wrote."""
+    """Each AGENTS.md that earlier versions wrote, newest first."""
     before, after = SUPERPOWERS_RULE
-    return generated.replace(after, before)
+    quiet = "\n\n".join(part for part in generated.split("\n\n") if not part.startswith(OWNER_RULE))
+    return quiet, quiet.replace(after, before)
 
 
 def recognized_skill_hashes(key):
     return {item for item in (
-        V1_SKILLS.get(key), SUPERPOWERS_SKILLS.get(key),
+        V1_SKILLS.get(key), SUPERPOWERS_SKILLS.get(key), BEFORE_APPROVALS.get(key),
         LEGACY_SKILLS.get(key), PHASE2_SKILLS.get(key),
         PRIOR_WORKFLOW_SKILL if key == "aek-engineering-workflow" else None,
         RELEASE_WORKFLOW_SKILL if key == "aek-engineering-workflow" else None,
@@ -199,7 +209,7 @@ def _matches(name: str, contents: bytes, generated: str) -> bool:
             return True
     try:
         existing = contents.decode("utf-8")
-        if name == "AGENTS.md" and prior_agents(generated).rstrip() in existing:
+        if name == "AGENTS.md" and any(text.rstrip() in existing for text in prior_agents(generated)):
             return True
         if name in {"AGENTS.md", "CLAUDE.md"}:
             return generated.rstrip() in existing
