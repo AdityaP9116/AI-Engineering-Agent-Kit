@@ -33,7 +33,7 @@ Choose a module or recipe with `aek workflow start`. After saving a task-bound h
 | Codebase intelligence | `aek intelligence` | Scoped source search, optional Graphify relationships, Serena host navigation, and existing knowledge retrieval |
 | Research | `aek research` | Linked phases, sources, hypotheses, experiments, measured and theoretical findings, cited synthesis |
 | Notion | `aek notion` | Six linked V2 databases, approved sync, scoped queries, offline schema previews and official hosted MCP setup |
-| OpenSpec and Superpowers | `aek openspec` and agent skills | Reuse an approved artifact fingerprint. Use installed OpenSpec for strict validation and Superpowers for execution practices |
+| OpenSpec and Superpowers | `aek openspec` and agent skills | Reuse an approved artifact fingerprint. Use installed OpenSpec for strict validation. Agents use Superpowers only when the task names it |
 
 By default, the workflow, routing and research runtime runs locally. Native hosts control model selection and agent permissions. Paid API requests and Notion writes require explicit setup and approval. Live integration behavior needs verification with authorized credentials.
 

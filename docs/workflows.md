@@ -54,7 +54,13 @@ The Git submission guard covers changes visible in index, worktree, committed hi
 
 Significant changes require an approved OpenSpec change. Create the proposal, design, task list and spec deltas with OpenSpec's native workflow. When the 2.x CLI is installed, `aek openspec check change-id` runs `openspec validate change-id --strict`. After actual review, use `aek openspec approve change-id --approved-by reviewer`, then pass `--change change-id` to workflow start. A same-ID approved plan is picked up automatically. Task checkbox completion does not change the approved fingerprint. An edited requirement, task description or design needs reapproval.
 
-Use OpenSpec to sync specifications and archive completed changes. Use Superpowers for brainstorming, systematic diagnosis, TDD, execution, verification and review within the approved plan. The local transition engine reflects evidence documented through the CLI. Native agent work outside it remains governed by repository instructions and host permissions. [OpenSpec workflow](https://github.com/Fission-AI/OpenSpec/blob/main/docs/workflows.md), [Superpowers](https://github.com/obra/superpowers).
+Use OpenSpec to sync specifications and archive completed changes. Superpowers is off by default, because its planning, debugging and review steps overlap with AEK's own. An agent uses it only when the task names it, also if the plugin is installed. Name it in the objective, or select it when you start the task:
+
+~~~sh
+echo '{"contract": {"capability": "custom", "integrations": ["superpowers"]}}' | aek workflow start my-task --module planning --objective "Plan the change" --criterion "Plan reviewed" --data -
+~~~
+
+`aek workflow catalog` lists it under `integrations_only_when_named`. The Full capability no longer includes it. `aek workflow context` shows its readiness only if you select it this way, in a planning or implementation module. With a name in the objective alone, the agent reads it there. AEK can't stop a host from loading an installed plugin. To rule it out, turn the plugin off in Claude Code or Codex. The local transition engine reflects evidence documented through the CLI. Native agent work outside it remains governed by repository instructions and host permissions. [OpenSpec workflow](https://github.com/Fission-AI/OpenSpec/blob/main/docs/workflows.md), [Superpowers](https://github.com/obra/superpowers).
 
 ## Research
 

@@ -2,7 +2,7 @@
 
 **Goal:** Make AEK useful as an engineering lead for bounded, authorized project work. It should take a request through scoping, planning, implementation, independent verification and handoff, while keeping the operator in control of consequential actions.
 
-**Design rule:** Keep the full tool library, but pick one primary workflow per task. Add specialists only when the task needs them. For example, an RTL change might use OpenSpec for an approved scope, Superpowers for implementation, a simulator for evidence, and AEK for review and handoff. Add Graphify only when tracing the change across modules is difficult.
+**Design rule:** Keep the full tool library, but pick one primary workflow per task. Add specialists only when the task needs them. For example, an RTL change might use OpenSpec for an approved scope, Superpowers for implementation if the task names it, a simulator for evidence, and AEK for review and handoff. Add Graphify only when tracing the change across modules is difficult.
 
 ## Status
 

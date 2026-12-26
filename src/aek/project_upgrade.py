@@ -89,6 +89,8 @@ def checksum(raw):
 
 
 def from_legacy(name, raw):
+    if name == "AGENTS.md":
+        return raw.replace(b"\r\n", b"\n") == installation.prior_agents(installation.asset(name)).encode()
     if not name.endswith("/SKILL.md"):
         return False
     key = name.split("/")[-2]

@@ -135,6 +135,7 @@ def files_for(task, arm, host, study):
         paths[".aek/project.toml"] = installation.render_config(project)
         paths["AEK-PILOT.md"] = (
             "Use the project-local AEK skills and engineering profile as relevant. "
+            "This trial names Superpowers, so its procedures may be used inside the plan. "
             "Keep recommendations within the fixed model, scope, and permissions. "
             "Use AEK context and verification on permitted evidence. For continuity, "
             "record only this trial's observations and handoff. Preserve the pilot's OpenSpec "

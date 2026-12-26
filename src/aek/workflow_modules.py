@@ -23,6 +23,8 @@ MODULES = {
     "documentation": ("Reviewed documentation record", "knowledge", "knowledge-sync", "Research Synthesizer", ()),
     "delivery": ("Reviewed deliverables and retrospective", "knowledge", "session-handoff", "Critical Reviewer", ()),
 }
+# Overlaps with AEK's own workflow, so agents use it only when the task names it.
+ONLY_WHEN_NAMED = frozenset({"superpowers"})
 RECIPES = {
     "deep-research": ("research",),
     "project-planning": ("architecture", "planning"),
@@ -53,7 +55,9 @@ def catalog():
         "modules": {key: {
             "stop": stop, "output": output, "skill": f"aek-{skill}",
             "read_skill": f"aek skills read aek-{skill}", "role": role,
-            "optional_integrations": tools, "required": ["local-store"],
+            "optional_integrations": [name for name in tools if name not in ONLY_WHEN_NAMED],
+            "integrations_only_when_named": [name for name in tools if name in ONLY_WHEN_NAMED],
+            "required": ["local-store"],
             "activity": "scoped-code-evidence" if key == "implementation" else "local-evidence-submission",
             "inputs": "Task objective, criteria, applicable project artifacts and approvals",
             "context": "Task contract first, then related artifact references and scoped source",
@@ -277,6 +281,7 @@ def task_context(root, cfg, conn, task):
     preference = contract["preferences"]["capability"]
     relevant = set(policy["optional_integrations"]) if preference != "core" else set()
     if preference == "custom":
+        relevant |= set(policy["integrations_only_when_named"])
         relevant &= set(contract["integrations"])
     readiness = []
     if relevant:
