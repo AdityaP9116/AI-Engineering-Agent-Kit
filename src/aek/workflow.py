@@ -7,7 +7,7 @@ import re
 import subprocess
 from pathlib import Path
 
-from aek import checks
+from aek import checks, plan_yes
 from aek import workflow_modules as modular
 from aek.core import (
     Error,
@@ -117,6 +117,26 @@ def create(conn, key: str, objective: str, criteria: list[str], task: dict, chan
     return put(conn, "workflow", key, value)
 
 
+def create_small(conn, root: Path, key: str, objective: str, criteria: list[str], steps: list[str], task: dict, *,
+                 project=None) -> dict:
+    """Start a small job with its plan, so that the owner's yes comes next."""
+    profile = task_profile({"complexity": 1} | task)
+    steps = strings(steps, "Implementation steps")
+    if len(criteria) != 1 or not 1 <= len(steps) <= plan_yes.SMALL_STEPS or max(profile["complexity"], profile["risk"]) > 1:
+        raise Error(f"A small job has one criterion, one to {plan_yes.SMALL_STEPS} steps, and complexity and risk 1. "
+                    "Start this one without --small")
+    checks.version(root)
+    value = create(conn, key, objective, criteria, {"complexity": 1} | task, project=project)
+    if value["change"]:
+        raise Error("This task has an approved OpenSpec change. Start it without --small")
+    plan = {"steps": steps}
+    value |= {
+        "small_job": True, "stage": "EXECUTE", "plan": plan, "diagnosis": {"hypothesis": "The planned steps are enough"},
+        "history": [{"event": "plan", "from": "UNDERSTAND", "to": "EXECUTE", "evidence": plan, "at": now()}],
+    }
+    return put(conn, "workflow", value["id"], value, replace=True)
+
+
 def _same_hypothesis(first: str, second: str) -> bool:
     return " ".join(first.casefold().split()) == " ".join(second.casefold().split())
 
@@ -147,7 +167,7 @@ def _plan(conn, root, task, evidence):
     return payload
 
 
-def advance(conn, root: Path, key: str, event: str, evidence: dict) -> dict:
+def advance(conn, root: Path, key: str, event: str, evidence: dict, *, verifier=False) -> dict:
     task = required(conn, "workflow", identifier(key))
     stage = task["stage"]
     before = stage
@@ -207,6 +227,8 @@ def advance(conn, root: Path, key: str, event: str, evidence: dict) -> dict:
     elif (event, stage) == ("plan", "PLAN"):
         details = _plan(conn, root, task, evidence)
         task["plan"] = details
+        if task.get("small_job") and len(details["steps"]) > plan_yes.SMALL_STEPS:
+            task["small_job"] = False
         stage = "EXECUTE"
     elif event in {"execute", "submit"} and stage == "EXECUTE":
         if task["change"]:
@@ -215,11 +237,15 @@ def advance(conn, root: Path, key: str, event: str, evidence: dict) -> dict:
                 openspec_fingerprint(root, task["change"]) != approved["fingerprint"]
             ):
                 raise Error("Plan changed after acceptance. Return to diagnosis and plan again")
+        if event == "execute":
+            plan_yes.require(conn, task)
         details = {
             "summary": line(evidence.get("summary"), "Implementation summary"),
             "artifacts": strings(evidence.get("artifacts", []), "Artifacts"),
             **checks.submitted(root, conn, task),
         }
+        if task.get("small_job"):
+            details |= plan_yes.measure(root, details["commit"])
         if contract:
             details["outputs"] = modular.submitted_artifacts(root, conn, contract, evidence)
             if module == "implementation":
@@ -241,6 +267,8 @@ def advance(conn, root: Path, key: str, event: str, evidence: dict) -> dict:
                 raise Error(f"Verification result for {criterion} needs a boolean passed field")
             line(result.get("evidence"), "Verification evidence")
             passed &= result["passed"]
+        if passed and not verifier:
+            plan_yes.require_verifier(root, conn, task)
         details = {"results": results, "proof": checks.proof(root, conn, task, results)}
         if passed:
             stage = "REVIEW"
@@ -254,6 +282,8 @@ def advance(conn, root: Path, key: str, event: str, evidence: dict) -> dict:
             raise Error("Review disposition must be accepted or changes-required")
         if disposition == "accepted":
             checks.require_verified(root, conn, task)
+            if not verifier:
+                plan_yes.require_verifier(root, conn, task)
         findings = strings(evidence.get("findings", []), "Findings")
         if disposition == "changes-required" and not findings:
             raise Error("Record findings before returning to diagnosis")

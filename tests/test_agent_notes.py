@@ -127,10 +127,16 @@ class Team:
             self.step("understand", {"scope": "One file"})
         self.diagnose(steps, *extra)
 
-    def diagnose(self, steps, *extra, mark="one"):
+    def approve_plan(self, task=TASK):
+        preview = self.ok("lead", "workflow", "approve", task)
+        return self.ok("lead", "workflow", "approve", task, "--approve", preview["digest"], "--approved-by", "owner")
+
+    def diagnose(self, steps, *extra, mark="one", approve=True):
         self.step("diagnose", {"observation": mark, "hypothesis": mark, "experiment": mark,
                                "result": mark, "evidence": mark}, *extra)
         self.step("plan", {"steps": list(steps), "revision_reason": "changed"}, *extra)
+        if approve:
+            self.approve_plan()
 
     def join(self, *seats):
         for seat in seats:
@@ -836,6 +842,7 @@ def test_an_approved_spec_task_works_across_separate_copies(team):
     step("lead", "diagnose", dict.fromkeys(("observation", "hypothesis", "experiment", "result", "evidence"), "one"))
     step("lead", "plan", {})
     team.approve_test("module")
+    team.approve_plan("module")
     code = team.commit("builder-1", 5)
     handoff = ("note", "send", "handoff", "--to", "verifier", "--commit", code, "--as", who["builder-1"])
     team.no("builder-1", *handoff, text=HANDOFF, match="with aek workflow step and its outputs first")

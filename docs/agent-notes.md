@@ -18,7 +18,7 @@ To try it first, `python examples/agent_notes_setup.py NEW_FOLDER` makes a throw
 
 ## Join a task
 
-Create and plan the task with `aek workflow` as usual, and approve its test with [`aek check set`](checks.md). A review needs a stored run of that test. The lead joins first and builds. A verifier then joins in a new session, from its own Git worktree.
+Create and plan the task with `aek workflow` as usual, and have the owner approve its [plan](plan-approval.md) and its [test](checks.md). A review needs a stored run of that test. The lead joins first and builds. A verifier then joins in a new session, from its own Git worktree.
 
 ```text
 aek agent join parse-duration --seat lead
@@ -91,7 +91,7 @@ A question the plan, spec, code or a test can't settle goes to the owner. The le
 
 The builder here is the lead, unless a separate builder holds a seat.
 
-1. The builder commits everything and hands off with `--commit HEAD`. On a plain task this also records `execute`. For a task with modules, run `aek workflow step TASK execute` or `submit` with its outputs first.
+1. The builder commits everything and hands off with `--commit HEAD`. On a plain task this also records `execute`, which needs the owner's yes to the current plan. For a task with modules, run `aek workflow step TASK execute` or `submit` with its outputs first.
 2. The verifier accepts the handoff and checks out that commit in its own copy.
 3. Anyone runs the approved test: `aek --root MAIN_CHECKOUT check run TASK --commit ID`. The main checkout holds the record. Until the lead brings the commit in, the result there reads `counts_now: false`. The verifier's review still accepts it.
 4. The verifier sends the review with `--verdict` and `--check`. This records `verify` and, when every criterion passed, `review`. A criterion that the test covers can't be marked passed after a failed run. The review goes to the seat that handed the version over. If that was a separate builder, the lead gets a copy and has to read it before the task can finish. Once the lead has read it, a released builder no longer has to confirm it.

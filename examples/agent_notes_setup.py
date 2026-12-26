@@ -66,6 +66,8 @@ def main():
         "observation": "Every input gives 0", "hypothesis": "The function was never written",
         "experiment": "Read the file", "result": "It returns 0", "evidence": "src/duration.py"})
     tell("workflow", "step", TASK, "plan", data={"steps": ["Parse whole minutes"]})
+    digest = tell("workflow", "approve", TASK)["digest"]
+    tell("workflow", "approve", TASK, "--approve", digest, "--approved-by", "Throwaway set-up")
     test = {"command": [sys.executable, "check.py"], "expect": "2 cases passed", "locked": ["check.py"]}
     digest = tell("check", "set", TASK, data=test)["digest"]
     tell("check", "set", TASK, "--approve", digest, "--approved-by", "Throwaway set-up", data=test)

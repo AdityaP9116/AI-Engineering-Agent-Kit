@@ -275,11 +275,12 @@ def gate(conn, task):
 
 def submitted(root, conn, task):
     """Name the commit being submitted, so uncommitted work is caught before verification."""
-    if not gate(conn, task):
+    if not gate(conn, task) and not task.get("small_job"):
         return {}
     here = version(root)
     if not here["clean"]:
-        raise Error("This task has an approved test. Commit the change before submitting it")
+        raise Error("This task has an approved test. Commit the change before submitting it" if gate(conn, task) else
+                    "Commit the change before submitting a small job, so that AEK can measure it")
     return {"commit": here["commit"]}
 
 

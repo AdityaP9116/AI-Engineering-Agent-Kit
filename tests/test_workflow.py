@@ -1,6 +1,7 @@
 import subprocess
 
 import pytest
+from plans import owner_approves
 
 from aek import knowledge, workflow
 from aek.core import Error, required
@@ -19,6 +20,7 @@ def _execute(conn, root, attempt, hypothesis="Index bounds"):
     workflow.advance(conn, root, "task", "plan", {
         "steps": ["fix boundaries"], "revision_reason": "new bounds evidence",
     })
+    owner_approves(root, conn, "task")
     return workflow.advance(conn, root, "task", "execute", {"summary": "Changed guard"})
 
 

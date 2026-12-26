@@ -422,6 +422,8 @@ def test_manual_reviewer_packet(checkout):
         return cli("delegate", "plan", key, "--approve", preview["digest"], data=request)
 
     def advance_to_review(task):
+        preview = cli("workflow", "approve", task)
+        cli("workflow", "approve", task, "--approve", preview["digest"], "--approved-by", "owner")
         cli("workflow", "step", task, "execute", data={"summary": "Synthetic fixture"})
         cli("workflow", "step", task, "verify", data={
             "results": {"verified": {"passed": True, "evidence": "Fixture text"}},

@@ -129,6 +129,14 @@ def parser() -> argparse.ArgumentParser:
     workflow_selection = start.add_mutually_exclusive_group()
     workflow_selection.add_argument("--module", choices=workflow_modules.MODULES)
     workflow_selection.add_argument("--recipe", choices=workflow_modules.RECIPES)
+    workflow_selection.add_argument("--small", action="store_true",
+                                    help="Start a small job with its plan: one criterion and one to three --step")
+    start.add_argument("--step", dest="steps", action="append", metavar="STEP", help="Planned step of a small job")
+    approve = work.add_parser("approve", help="Preview the plan, or store the owner's yes to it")
+    approve.add_argument("key")
+    approve.add_argument("--reviewer", action="store_true", help="Also ask for a separate verifier on a small job")
+    approve.add_argument("--approve", metavar="DIGEST")
+    approve.add_argument("--approved-by")
     work.add_parser("catalog", help="List module contracts and recipes")
     work.add_parser("list", help="List project tasks and their current state")
     work_context = work.add_parser("context", help="Show scoped context and capability guidance")
@@ -424,6 +432,13 @@ def _state_command(args, root, cfg):
 
             if action == "start":
                 contract = None
+                if args.small:
+                    if args.change:
+                        raise Error("A small job has no OpenSpec change. Start it without --small")
+                    return workflow.create_small(conn, root, args.key, args.objective, args.criterion, args.steps or [],
+                                                 data, project=project)
+                if args.steps:
+                    raise Error("Only a small job names its steps at the start. Add --small, or plan with workflow step")
                 if args.module or args.recipe:
                     contract = workflow_modules.create_contract(
                         root, conn, project, args.module, args.recipe, data.pop("contract", {}),
@@ -432,6 +447,11 @@ def _state_command(args, root, cfg):
                     conn, args.key, args.objective, args.criterion, data, args.change, contract=contract,
                     project=project,
                 )
+            if action == "approve":
+                from aek import plan_yes
+
+                return plan_yes.approve(root, conn, project, args.key, reviewer=args.reviewer,
+                                        approver=args.approved_by, approval=args.approve)
             if action == "list":
                 return [{key: row[key] for key in ("id", "objective", "stage", "change")} | {
                     "module": workflow_modules.current(row["contract"]) if "contract" in row else None,

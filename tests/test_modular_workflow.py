@@ -3,6 +3,7 @@ import json
 import subprocess
 
 import pytest
+from plans import owner_approves
 
 from aek import cli, installation, knowledge, scholarly, workflow, workflow_continuity
 from aek import workflow_modules as modules
@@ -113,6 +114,7 @@ def test_stale_spec_and_out_of_scope_staging_are_refused(project):
             "files": ["code.py"], "depth": "comprehensive", "resources": "maximum",
         }, change="example")
         prepare(conn, project, "implementation")
+        owner_approves(project, conn, "implementation")
         (project / "code.py").write_bytes(b"value = 2\n")
         draft = {"summary": "Changed value", "outputs": ["knowledge:result"]}
         knowledge.knowledge(conn, "result", {"kind": "knowledge", "title": "Result", "summary": "Fixture"})
@@ -328,6 +330,7 @@ def test_completed_resume_refuses_drift_in_reviewed_untracked_bytes(project):
         workflow.approve_plan(conn, project, "example", "reviewer")
         new(conn, project, task_id, "implementation", {"files": ["candidate.py"]}, change="example")
         prepare(conn, project, task_id)
+        owner_approves(project, conn, task_id)
         candidate.write_bytes(b"value = 2\n")
         knowledge.knowledge(conn, "implementation-output", {
             "kind": "knowledge", "title": "Candidate", "summary": "Fixture passed",
@@ -358,6 +361,7 @@ def test_completed_resume_refuses_drift_in_reviewed_untracked_bytes(project):
 def plain_task_at_record(conn, root, **identity):
     workflow.create(conn, "plain", "Fixture", ["correct"], {}, **identity)
     prepare(conn, root, "plain")
+    owner_approves(root, conn, "plain")
     workflow.advance(conn, root, "plain", "execute", {"summary": "Changed value"})
     workflow.advance(conn, root, "plain", "verify", {
         "results": {"correct": {"passed": True, "evidence": "Verified fixture"}},
@@ -399,6 +403,9 @@ def test_plain_task_resumes_from_the_cli_before_and_after_completion(project, ca
     ]
     for event, evidence in steps:
         aek("workflow", "step", "plain", event, "--data", "-", data=evidence)
+        if event == "plan":
+            preview = aek("workflow", "approve", "plain")
+            aek("workflow", "approve", "plain", "--approve", preview["digest"], "--approved-by", "owner")
     stale = resume()
     assert stale["handoff_state"] == "stale-capture"
     assert stale["handoff"]["next_action"] == "Read evidence"
@@ -484,6 +491,7 @@ def test_plain_task_completed_with_an_earlier_handoff_is_flagged(project):
         workflow.create(conn, "plain", "Fixture", ["correct"], {}, project=project_id)
         knowledge.handoff(conn, "early", PLAIN_NOTE, root=project, project=project_id)
         prepare(conn, project, "plain")
+        owner_approves(project, conn, "plain")
         workflow.advance(conn, project, "plain", "execute", {"summary": "Changed value"})
         workflow.advance(conn, project, "plain", "verify", {
             "results": {"correct": {"passed": True, "evidence": "Verified fixture"}},

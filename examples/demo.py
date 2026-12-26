@@ -40,6 +40,9 @@ def main():
         ]
         for event, payload in events:
             command(root, "workflow", "step", "tail-mask", event, data=payload)
+            if event == "plan":
+                preview = command(root, "workflow", "approve", "tail-mask")
+                command(root, "workflow", "approve", "tail-mask", "--approve", preview["digest"], "--approved-by", "demo")
         command(root, "handoff", "create", "tail-handoff", data={
             "objective": "Diagnose a simulated CUDA tail", "next_action": "Try authorized GPU bench",
             "task_id": "tail-mask", "tests": ["Simulated reference result"],

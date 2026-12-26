@@ -73,6 +73,8 @@ def walkthrough(root):
             "experiment": "Review the current fixture", "result": "Evidence available", "evidence": "git:fixture.py",
         })
         step(key, "plan", {"steps": ["Follow the selected module contract"]})
+        preview = aek("workflow", "approve", key)
+        aek("workflow", "approve", key, "--approve", preview["digest"], "--approved-by", "fixture")
 
     def output(key):
         aek("knowledge", "add", key, data={
