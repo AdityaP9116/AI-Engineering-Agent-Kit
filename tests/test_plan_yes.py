@@ -324,12 +324,12 @@ def test_submodules_links_and_new_permissions_need_a_verifier(repo):
 def test_the_owners_settings_come_from_main_and_not_from_the_branch(repo):
     root = repo[0]
     git(root, "switch", "-q", "main")
-    commit(root, {".aek/merge.toml": 'small_lines = 3\nverifier_paths = ["src/login", "*.sql"]\n'})
+    commit(root, {".aek/merge.toml": 'small_lines = 3\nverifier_paths = ["SRC/Login", "*.sql"]\n'})
     git(root, "switch", "-q", "-c", "task/two")
     assert plan_yes.measure(root, commit(root, {"a.txt": "1\n2\n3\n"}))["needs_verifier"] == []
-    code = commit(root, {"a.txt": "1\n2\n3\n4\n", "SRC/Login/check.py": "A\n", "db/new.sql": "A\n"})
+    code = commit(root, {"a.txt": "1\n2\n3\n4\n", "src/login/check.py": "A\n", "db/new.sql": "A\n"})
     reasons = " ".join(plan_yes.measure(root, code)["needs_verifier"])
-    assert "6 changed lines" in reasons and "SRC/Login/check.py" in reasons and "db/new.sql" in reasons
+    assert "6 changed lines" in reasons and "src/login/check.py" in reasons and "db/new.sql" in reasons
     loosened = commit(root, {".aek/merge.toml": "small_lines = 1000\n"})
     assert "more than 3" in " ".join(plan_yes.measure(root, loosened)["needs_verifier"])
 
