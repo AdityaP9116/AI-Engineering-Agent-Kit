@@ -138,13 +138,28 @@ def test_work_that_others_merged_into_main_does_not_count(project, tmp_path_fact
     assert submit(project)["stage"] == "VERIFY"
 
 
-def test_commits_that_another_task_submitted_do_not_count(project):
+def other_task(root, code, stage, module=None):
+    submitted = {"event": "submit" if module else "execute", "evidence": {"commit": code}}
+    row = {"id": "builder", "stage": stage, "history": [submitted]}
+    if module:
+        row["contract"] = {"completed": [{"module": module, "commit": code}]}
+    with Store(root).transaction() as conn:
+        put(conn, "workflow", "builder", row, replace=True)
+
+
+def test_only_code_that_passed_another_tasks_review_does_not_count(project):
     start(project)
     code = commit(project, {"code.py": "value = 2\n"})
-    with Store(project).transaction() as conn:
-        put(conn, "workflow", "builder", {"id": "builder", "stage": "VERIFY", "history": [
-            {"event": "execute", "evidence": {"commit": code}}]})
+    for stage, module in (("VERIFY", None), ("DIAGNOSE_OR_RESEARCH", None), ("COMPLETE", "optimization")):
+        other_task(project, code, stage, module)
+        with pytest.raises(Error, match="code.py"):
+            submit(project)
+    other_task(project, code, "COMPLETE", "implementation")
     assert submit(project)["stage"] == "VERIFY"
+    start(project, key="second")
+    code = commit(project, {"code.py": "value = 3\n"})
+    other_task(project, code, "RECORD")
+    assert submit(project, "second")["stage"] == "VERIFY"
 
 
 def test_the_starting_commit_is_a_way_out_for_code_that_belongs_elsewhere(project):
@@ -157,16 +172,81 @@ def test_the_starting_commit_is_a_way_out_for_code_that_belongs_elsewhere(projec
     assert submit(project)["stage"] == "VERIFY"
 
 
-def test_older_branches_do_not_count(project):
+@pytest.mark.parametrize("how", ["--ff-only", "--no-ff"])
+def test_merging_an_older_branch_counts(project, how):
     git(project, "switch", "-q", "-c", "old")
-    git(project, "commit", "-q", "--allow-empty", "-m", "x")
-    (project / "code.py").write_text("value = 4\n")
-    subprocess.run(["git", "-C", str(project), "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qam", "old"],
-                   check=True, env=os.environ | {"GIT_COMMITTER_DATE": "2020-01-01T00:00:00Z"})
+    commit(project, {"code.py": "value = 4\n"})
     git(project, "switch", "-q", "-")
     start(project)
-    git(project, "switch", "-q", "old")
+    git(project, "merge", "-q", how, "old")
+    with pytest.raises(Error, match="code.py"):
+        submit(project)
+
+
+def test_code_written_inside_a_merge_counts(project):
+    git(project, "switch", "-q", "-c", "old")
+    commit(project, {"docs/a.md": "a\n"})
+    git(project, "switch", "-q", "-")
+    start(project)
+    git(project, "merge", "-q", "--no-ff", "--no-commit", "old")
+    commit(project, {"code.py": "value = 4\n"}, "merge")
+    with pytest.raises(Error, match="code.py"):
+        submit(project)
+
+
+def test_history_edits_that_leave_the_code_as_it_was_do_not_count(project):
+    (project / "code.py").write_text("value = 5\n")
+    start(project)
+    commit(project, {"docs/a.md": "a\n"}, "also commits the edit from before")
+    git(project, "commit", "-q", "--amend", "-m", "other words")
+    commit(project, {"fresh.py": "x = 1\n"})
+    git(project, "revert", "--no-edit", "HEAD")
     assert submit(project)["stage"] == "VERIFY"
+    commit(project, {"code.py": "value = 6\n"})
+    (project / "code.py").write_text("value = 5\n")
+    with pytest.raises(Error, match="code.py"):
+        step(project, "verify", {"results": {"correct": {"passed": True, "evidence": "read"}}})
+
+
+def test_ignore_rules_openspec_metadata_and_claudes_own_files_do_not_count(project):
+    start(project, "planning")
+    commit(project, {".gitignore": "*.log\n", "openspec/changes/x/.openspec.yaml": "schema: spec-driven\n"})
+    (project / ".claude").mkdir(exist_ok=True)
+    (project / ".claude/settings.local.json").write_text("{}")
+    git(project, "worktree", "add", "-q", "--detach", ".claude/worktrees/x")
+    with Store(project).transaction(write=False) as conn:
+        modules.refuse_code(project, conn, get(conn, "workflow", "job"))
+    commit(project, {".claude/settings.json": "{}"})
+    with Store(project).transaction(write=False) as conn, pytest.raises(Error, match="settings.json"):
+        modules.refuse_code(project, conn, get(conn, "workflow", "job"))
+
+
+@pytest.mark.skipif(os.name == "nt", reason="needs links and a device file")
+def test_a_link_is_not_followed(project):
+    (project / "endless").symlink_to("/dev/zero")
+    start(project)
+    assert submit(project)["stage"] == "VERIFY"
+    (project / "endless").unlink()
+    (project / "endless").symlink_to("code.py")
+    start(project, key="later")
+    (project / "endless").unlink()
+    (project / "endless").symlink_to("other.py")
+    with pytest.raises(Error, match="endless"):
+        submit(project, "later")
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows has no such file names")
+def test_odd_file_names_are_named(project):
+    start(project)
+    commit(project, {"a\x01b\n.py": "x\n"})
+    with pytest.raises(Error, match="takes no code"):
+        submit(project)
+
+
+def test_a_repository_that_git_refuses_is_an_error_and_not_a_pass(project):
+    (project / ".git/config").write_text("[broken\n")
+    with pytest.raises(Error, match="Git"):
+        modules._starting_point(project)
 
 
 def test_a_folder_without_git_still_works(tmp_path):

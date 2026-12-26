@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import hashlib
-from datetime import datetime
+import os
+import re
 from pathlib import PurePosixPath
 
 from aek import intelligence_source as git
@@ -46,6 +47,7 @@ PREFERENCES = {
     "resources": ("balanced", "economical", "maximum"),
 }
 PROSE = {".md", ".rst", ".adoc"}  # Reports. A kind that takes no code may still write them.
+RECORDS = {".gitignore", ".openspec.yaml"}
 SHOWN = 5
 _CONTEXT = {
     "phase": ("research show", "Source-linked findings and limitations"),
@@ -200,24 +202,31 @@ def check_inputs(root, conn, contract):
             raise Error(f"Dependency is incomplete: {key}")
 
 
+def _mark(file, status="folder"):
+    """What is in a file now, without following a link."""
+    if file.is_symlink():
+        return f"link to {_shown(os.readlink(file))}"
+    if not file.exists():
+        return "missing"
+    if not file.is_file():
+        return status
+    with file.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
 def _unfinished(root):
     """Files that differ from the last commit, with a mark for what is in them now."""
     from aek.environment_registry import git as run
 
-    found = {}
-    rows = iter(run(root, "status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all", "--ignore-submodules=none",
-                    timeout=60, limit=5_000_000, errors="surrogateescape").split("\0"))
-    for row in rows:
-        if not row:
-            continue
-        name = row[3:]
-        file = root / name
-        try:
-            with file.open("rb") as stream:
-                found[_shown(name)] = hashlib.file_digest(stream, "sha256").hexdigest()
-        except OSError:  # deleted, a folder or a link that leads nowhere
-            found[_shown(name)] = row[:2]
-    return found
+    rows = run(root, "status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all", "--ignore-submodules=none",
+               timeout=60, limit=50_000_000, errors="surrogateescape").split("\0")
+    # Claude Code keeps its own copies and one person's permissions here. They reach nobody else until committed.
+    own = ("?? .claude/worktrees/", "?? .claude/settings.local.json")
+    try:
+        return {_shown(row[3:]): _mark(root / row[3:], row[:2]) for row in rows if row and not row.startswith(own)}
+    except OSError as exc:
+        raise Error(f"AEK can't read {_shown(str(exc.filename))}, which isn't committed. Check its permissions, or put it in "
+                    ".gitignore") from None
 
 
 def _shown(name):
@@ -228,10 +237,9 @@ def _starting_point(root):
     """What a task without a file scope found when it started. None where there is no commit to compare with."""
     from aek.environment_registry import git as run
 
-    try:
-        head = run(root, "rev-parse", "--verify", "--quiet", "HEAD^{commit}", accepted=(0, 1, 128)).strip()
-    except Error:
+    if not any((folder / ".git").exists() for folder in (root, *root.parents)):
         return None
+    head = run(root, "rev-parse", "--verify", "--quiet", "HEAD^{commit}", accepted=(0, 1)).strip()
     return {"commit": head, "unfinished": _unfinished(root)} if head else None
 
 
@@ -240,8 +248,45 @@ def _is_code(name):
     from aek.plan_yes import OWN_FILES, OWN_FOLDERS
 
     path = PurePosixPath(name.casefold())
-    return (path.suffix not in PROSE or path.name in OWN_FILES or path.name == "skill.md"
-            or not OWN_FOLDERS.isdisjoint(path.parts[:-1]))
+    if path.name in OWN_FILES or path.name == "skill.md" or not OWN_FOLDERS.isdisjoint(path.parts[:-1]):
+        return True
+    return path.suffix not in PROSE and path.name not in RECORDS
+
+
+def _approved_code(task):
+    """Commits of a task that takes code, once its review passed."""
+    from aek import checks
+
+    if contract := task.get("contract"):
+        return [row.get("commit") for row in contract["completed"] if row["module"] == "implementation"]
+    return [checks.submitted_commit(task)] if task["stage"] in {"RECORD", "COMPLETE"} else []
+
+
+def _committed(root, start, known):
+    """Files that commits since the start changed, and that are not as they were then."""
+    from aek.environment_registry import git as run
+
+    def exists(code):
+        return run(root, "rev-parse", "--verify", "--quiet", f"{code}^{{commit}}", accepted=(0, 1, 128)).strip()
+
+    options = ("--no-renames", "--ignore-submodules=none", "--name-only", "-z")
+    base = [start["commit"]] if exists(start["commit"]) else []
+    known = [f"^{code}" for code in dict.fromkeys([*base, *known]) if code and exists(code)]
+    # For a merge, -c lists only files that differ from both sides.
+    log = run(root, "-c", "log.showRoot=true", "log", "--no-show-signature", "-c", *options, "--format=%x01%H", "HEAD", *known,
+              "--", timeout=60, limit=50_000_000, errors="surrogateescape")
+    found, commit = {}, None
+    for part in log.split("\0"):
+        part = part.removeprefix("\n")
+        if head := re.fullmatch(r"\x01([0-9a-f]{40,64})", part):
+            commit = head[1]
+        elif part:
+            found.setdefault(part, commit)
+    if base:
+        differs = set(run(root, "diff", *options, *base, "HEAD", "--", timeout=60, limit=50_000_000,
+                          errors="surrogateescape").split("\0"))
+        found = {name: commit for name, commit in found.items() if name in differs}
+    return found
 
 
 def refuse_code(root, conn, task):
@@ -250,27 +295,20 @@ def refuse_code(root, conn, task):
     start = contract.get("started")
     if not start:
         return
-    from aek import checks
     from aek.core import records
-    from aek.environment_registry import git as run
     from aek.plan_yes import _main
 
-    # Commits that reached GitHub's main, or that another task handed in, went through steps of their own.
     ref, tip = _main(root)
     known = [tip] if ref and ref.startswith("refs/remotes/") else []
-    known += [code for row in records(conn, "workflow") if row["id"] != task["id"] and (code := checks.submitted_commit(row))]
-    known = [f"^{code}" for code in dict.fromkeys([start["commit"], *known])
-             if run(root, "rev-parse", "--verify", "--quiet", f"{code}^{{commit}}", accepted=(0, 1, 128)).strip()]
-    since = int(datetime.fromisoformat(task["created_at"]).timestamp())
-    log = run(root, "log", "--no-show-signature", "--no-merges", "--no-renames", "--format=%x01%H %ct", "--name-only", "-z",
-              "HEAD", *known, "--", timeout=60, limit=20_000_000, errors="surrogateescape")
+    known += [code for row in records(conn, "workflow") if row["id"] != task["id"] for code in _approved_code(row)]
+    before, now = start["unfinished"], _unfinished(root)
     found = {}
-    for block in log.split("\1")[1:]:
-        head, *names = block.replace("\n", "\0").split("\0")
-        code, when = head.split()
-        if int(when) >= since:
-            found |= {_shown(name): f"in commit {code[:12]}" for name in names if name}
-    found |= {name: "not committed" for name, mark in _unfinished(root).items() if start["unfinished"].get(name) != mark}
+    for name, commit in _committed(root, start, known).items():
+        shown = _shown(name)
+        # Someone may commit an edit that was there before the task. It is still the same edit.
+        if shown in now or shown not in before or _mark(root / name) != before[shown]:
+            found[shown] = f"in commit {commit[:12]}"
+    found |= {name: "not committed" for name, mark in now.items() if before.get(name) != mark}
     files = [f"{name} ({where})" for name, where in sorted(found.items()) if _is_code(name)]
     if files:
         more = f" and {len(files) - SHOWN} more" if len(files) > SHOWN else ""

@@ -56,11 +56,18 @@ The Git submission guard covers changes visible in index, worktree, committed hi
 
 The other modules, such as `optimization`, `debugging` and `documentation`, hand in a record. Nobody approves a plan, runs a test or reviews code there. So AEK refuses `submit`, a passing `verify`, an accepted `review` and `record` if files changed since the task began, and names them. In a recipe with `implementation`, only that module may change files.
 
-Reports are fine: `.md`, `.rst` and `.adoc` files count as records, except instructions for agents such as `AGENTS.md` and everything in `.claude` or `.github`. These don't count either: commits on `origin/main`, commits that another task submitted, and edits that were already there. Put logs and measurements that a run writes in `.gitignore`.
+These don't count:
 
-If the change belongs to this work, start a plain task for it with `aek workflow start`. If it doesn't, check out the starting commit that the message names and submit the record from there.
+- `.md`, `.rst` and `.adoc` files, `.gitignore` and `.openspec.yaml`. Instructions for agents, such as `AGENTS.md` and everything in `.claude` or `.github`, do count.
+- Commits on `origin/main`, and commits of a code task whose review passed. AEK knows such a commit only if that task had an [approved test](checks.md).
+- Files that are as they were when the task began, including edits that nobody had committed yet.
 
-**What this doesn't stop.** Moving the code to another branch also satisfies the check. It then stays out of this record, but nothing here stops a plain `git merge`. Faked commit dates, a change made only inside a merge commit, ignored files and tasks started before this version aren't noticed. Folders without a Git commit aren't checked.
+Put logs and measurements that a run writes in `.gitignore`.
+
+If the change belongs to this work, start a plain task for it with `aek workflow start`. If it doesn't, check out the starting commit that the message names and submit the record from there. Bring along any report that you committed after it.
+
+**What this doesn't stop.** AEK looks at the checkout that `--root` names, from the moment the task began. It doesn't notice code that stays on another branch or in another worktree, or code committed before the task was started. A plain `git merge` can still bring that in. Ignored files, edits inside a submodule that already had some, and tasks started before this version aren't noticed either. Folders without a Git commit aren't checked.
+
 ## OpenSpec and Superpowers
 
 Significant changes require an approved OpenSpec change. Create the proposal, design, task list and spec deltas with OpenSpec's native workflow. When the 2.x CLI is installed, `aek openspec check change-id` runs `openspec validate change-id --strict`. After actual review, use `aek openspec approve change-id --approved-by reviewer`, then pass `--change change-id` to workflow start. A same-ID approved plan is picked up automatically. Task checkbox completion does not change the approved fingerprint. An edited requirement, task description or design needs reapproval.
