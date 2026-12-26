@@ -164,6 +164,9 @@ def parser() -> argparse.ArgumentParser:
     from aek import checks
 
     checks.add_parsers(commands, _data)
+    from aek import merge
+
+    merge.add_parser(commands)
 
     context = _commands(commands.add_parser("context"))
     brief = context.add_parser("brief")
@@ -570,6 +573,10 @@ def run(args):
         from aek import checks
 
         return checks.command(root, cfg["project"]["id"], args, document(root, getattr(args, "data", None)))
+    if name == "merge":
+        from aek import merge
+
+        return merge.command(root, cfg["project"]["id"], args)
     if name == "context":
         from aek import context_cli
 
