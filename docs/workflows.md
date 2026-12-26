@@ -20,6 +20,8 @@ Run `aek workflow step task-id EVENT --data INPUT.json`. Inputs are project-rela
 
 The owner approves the plan with `aek workflow approve TASK`, and `aek workflow start TASK --small` starts a small job that needs no separate verifier. [Plan approval and small jobs](plan-approval.md)
 
+When the task reaches RECORD, `aek merge TASK` tests the exact result and asks the owner for one yes to merge it. [Merging into main](merging.md)
+
 Failed verification reopens diagnosis. Repeating the same hypothesis requires new evidence and a new diagnostic experiment or result. After two unsuccessful attempts under a normalized hypothesis, a different evidence-backed hypothesis is required. Evidence validity and reviewer identity depend on the people and tools recording them. Every verification result carries a proof level. Typed evidence is `self-reported`. If you approve a test for the task, AEK runs it on a clean copy of the commit and refuses a pass that its own run does not support. The workflow runs no other command. [Approved tests and proof levels](checks.md)
 
 ## Standalone modules and recipes
@@ -59,7 +61,7 @@ The other modules, such as `optimization`, `debugging` and `documentation`, hand
 These don't count:
 
 - `.md`, `.rst` and `.adoc` files, `.gitignore` and `.openspec.yaml`. Instructions for agents, such as `AGENTS.md` and everything in `.claude` or `.github`, do count.
-- Commits on `origin/main`, and commits of a code task whose review passed. AEK knows such a commit only if that task had an [approved test](checks.md).
+- Commits on `origin/main`, merges that [`aek merge`](merging.md) made, and commits of a code task whose review passed. AEK knows such a commit only if that task had an [approved test](checks.md).
 - Files that are as they were when the task began, including edits that nobody had committed yet.
 
 Put logs and measurements that a run writes in `.gitignore`.

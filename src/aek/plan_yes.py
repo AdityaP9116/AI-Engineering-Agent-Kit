@@ -128,23 +128,57 @@ def _plain(path):
     return unicodedata.normalize("NFC", posixpath.normpath(path.replace("\\", "/"))).strip("/").casefold()
 
 
-def _settings(root, tip):
+def settings(root, tip):
     """Read the owner's limits from main, so that a branch can't loosen its own check."""
+    cfg = {"small_lines": SMALL_LINES, "verifier_paths": [], "branch": None, "github": True, "style": "merge",
+           "message_suffix": "", "test": None}
     if not git(root, "ls-tree", "--full-tree", tip, "--", SETTINGS):
-        return SMALL_LINES, []
+        return cfg
     try:
         data = tomllib.loads(git(root, "cat-file", "blob", f"{tip}:{SETTINGS}"))
     except (Error, ValueError):
         raise Error(f"{SETTINGS} on main can't be read") from None
-    lines, paths = data.pop("small_lines", SMALL_LINES), data.pop("verifier_paths", [])
-    if data or type(lines) is not int or not 0 <= lines <= 10_000:
-        raise Error(f"{SETTINGS} on main accepts small_lines, from 0 to 10000, and verifier_paths")
+    if unknown := sorted(set(data) - set(cfg)):
+        raise Error(f"{SETTINGS} on main has an unknown setting: {unknown[0]}. It accepts {', '.join(cfg)}")
+    cfg |= data
+    lines, paths = cfg["small_lines"], cfg["verifier_paths"]
+    if type(lines) is not int or not 0 <= lines <= 10_000:
+        raise Error(f"small_lines in {SETTINGS} on main must be a whole number from 0 to 10000")
     if not isinstance(paths, list) or any(not isinstance(path, str) or not path.strip() for path in paths):
         raise Error(f"verifier_paths in {SETTINGS} on main must be a list of paths")
     paths = [_plain(path.strip()) for path in paths]
     if any(path in {"", ".", ".."} or path.startswith("../") for path in paths):
         raise Error(f"verifier_paths in {SETTINGS} on main must name paths inside the project. Use * for all of it")
-    return lines, [path.replace("[", "[[]") for path in paths]
+    branch, suffix = cfg["branch"], cfg["message_suffix"]
+    if branch is not None and (not isinstance(branch, str) or not re.fullmatch(r"\w[\w./-]{0,199}", branch)):
+        raise Error(f"branch in {SETTINGS} on main must be a branch name")
+    if type(cfg["github"]) is not bool or cfg["style"] not in ("merge", "squash"):
+        raise Error(f"In {SETTINGS} on main, github is true or false, and style is merge or squash")
+    if not isinstance(suffix, str) or len(suffix) > 100 or not (suffix.isprintable() or not suffix):
+        raise Error(f"message_suffix in {SETTINGS} on main must be one line of at most 100 characters")
+    if cfg["test"] is not None:
+        cfg["test"] = checks.project_test(cfg["test"], f"[test] in {SETTINGS} on main")
+    return cfg | {"verifier_paths": [path.replace("[", "[[]") for path in paths]}
+
+
+def main_branch(root):
+    """Main as (name, commit, settings). The settings on it can name another branch, or keep GitHub out."""
+    name, tip = _main(root)
+    if tip is None:
+        return None, None, None
+    cfg = settings(root, tip)
+    if cfg["branch"] or not cfg["github"]:
+        branch = cfg["branch"] or short(name)
+        for place in ("remotes/origin", "heads") if cfg["github"] else ("heads",):
+            name = f"refs/{place}/{branch}"
+            if tip := git(root, "rev-parse", "--verify", "--quiet", f"{name}^{{commit}}", accepted=(0, 1, 128)).strip():
+                return name, tip, settings(root, tip)
+        raise Error(f"{SETTINGS} names the branch {branch}, and it is not here")
+    return name, tip, cfg
+
+
+def short(ref):
+    return ref.removeprefix("refs/remotes/origin/").removeprefix("refs/heads/")
 
 
 def _matches(name, patterns):
@@ -178,7 +212,7 @@ def _always(path, listed):
     return "files that steer tests" if _steers(path) else None
 
 
-def _changes(root, base, commit):
+def changes(root, base, commit):
     """Every changed file: old mode, new mode, added and removed lines. A rename is a removal and an addition."""
     call = ("-r", "-z", "--no-renames", "--no-ext-diff", "--no-textconv", "--ignore-submodules=none")
     raw = git(root, "diff-tree", *call, "--raw", base, commit, limit=MAX_PATCH, errors="surrogateescape").split("\0")
@@ -196,15 +230,15 @@ def _patch(root, base, commit, path):
     return [row for row in text.partition("\n@@")[2].split("\n")[1:] if row[:1] in {"+", "-"}]
 
 
-def _reasons(root, base, commit, limit, listed):
-    changes = _changes(root, base, commit)
-    total = sum(int(count) for row in changes.values() for count in row[2:] if count != "-")
+def reasons(root, base, commit, limit, listed):
+    changed = changes(root, base, commit)
+    total = sum(int(count) for row in changed.values() for count in row[2:] if count != "-")
     found = {}
 
     def add(reason, path):
         found.setdefault(reason, []).append(path.encode("utf-8", "backslashreplace").decode())
 
-    for path, (old, new, added, removed) in changes.items():
+    for path, (old, new, added, removed) in changed.items():
         if rule := _always(path, listed):
             add(f"It changes {rule}", path)
         if (new not in {"100644", "000000"} and new != old or old not in {"000000", new} and new != "000000"
@@ -225,18 +259,18 @@ def _reasons(root, base, commit, limit, listed):
             add("It has a very long line", path)
         if _is_test(path) and any(row[0] == "+" and SKIPS.search(row) for row in rows):
             add("It may skip a test", path)
-    reasons = [f"{reason}: {', '.join(paths[:SHOWN])}" + (f" and {len(paths) - SHOWN} more" if len(paths) > SHOWN else "")
+    why = [f"{reason}: {', '.join(paths[:SHOWN])}" + (f" and {len(paths) - SHOWN} more" if len(paths) > SHOWN else "")
                for reason, paths in found.items()]
     if total > limit or not limit:
-        reasons.insert(0, f"It has {total} changed lines, more than {limit}")
-    return total, reasons
+        why.insert(0, f"It has {total} changed lines, more than {limit}")
+    return total, why
 
 
 def measure(root, commit):
     """Count a commit's changes against main, and say why they need a verifier. No reason means small."""
     total = name = None
     try:
-        name, tip = _main(root)
+        name, tip, cfg = main_branch(root)
         if tip is None:
             raise Error("There is no main branch to compare it with")
         base = git(root, "merge-base", tip, commit, accepted=(0, 1)).strip()
@@ -244,25 +278,25 @@ def measure(root, commit):
             raise Error("It and main share no history")
         if base == git(root, "rev-parse", f"{commit}^{{commit}}").strip():
             raise Error("It is already on main, so there is no change to measure. Build small jobs on a branch")
-        total, reasons = _reasons(root, base, commit, *_settings(root, tip))
+        total, why = reasons(root, base, commit, cfg["small_lines"], cfg["verifier_paths"])
     except Error as exc:
-        reasons = [str(exc)]
-    return {"changed_lines": total, "needs_verifier": reasons, "measured": f"{commit[:12]} against {name or 'nothing'}"}
+        why = [str(exc)]
+    return {"changed_lines": total, "needs_verifier": why, "measured": f"{commit[:12]} against {name or 'nothing'}"}
 
 
 def require_verifier(root, conn, task):
     """Refuse to pass work without a verifier when the owner asked for one, or a small job's change calls for one."""
-    given, reasons = get(conn, YES, task["id"]), []
+    given, why = get(conn, YES, task["id"]), []
     if given and given["asked_for_reviewer"]:
-        reasons.append("the owner asked for one")
+        why.append("the owner asked for one")
     elif task.get("small_job") is False:
-        reasons.append(f"It started as a small job, and its plan now has more than {SMALL_STEPS} steps")
+        why.append(f"It started as a small job, and its plan now has more than {SMALL_STEPS} steps")
     elif task.get("small_job"):
-        reasons += _outgrown(root, conn, task)
-    if reasons:
+        why += _outgrown(root, conn, task)
+    if why:
         how = (f"Join with aek agent join {task['id']} --seat lead and hand it to a verifier" if task["stage"] == "VERIFY"
                else "Record the review as changes-required, plan and submit again, and hand it to a verifier")
-        raise Error(f"This job needs a separate verifier. {'. '.join(reasons)}. {how}")
+        raise Error(f"This job needs a separate verifier. {'. '.join(why)}. {how}")
 
 
 def _outgrown(root, conn, task):

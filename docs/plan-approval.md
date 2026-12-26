@@ -44,15 +44,15 @@ small_lines = 60
 verifier_paths = ["src/login", "*.sql"]
 ~~~
 
-A path covers a file, or a folder and everything in it. `*` also crosses folders. Capitals don't matter. `small_lines = 0` sends every change to a verifier.
+These two and the other [merge settings](merging.md#settings) share the file. A path covers a file, or a folder and everything in it. `*` also crosses folders. Capitals don't matter. `small_lines = 0` sends every change to a verifier.
 
 ## What this doesn't stop
 
 - **Names are typed.** AEK can't prove who approved a plan. An agent with shell access could approve its own, or edit the local database. In Claude Code, [a rule](checks.md#ask-before-an-agent-approves-a-test) makes the app ask you first. It matches the command's text, so an unusual spelling gets past it.
 - **The work can differ from the plan.** AEK checks that you approved the plan, not that the code follows it.
-- **Nothing is refused at the merge yet.** Until `aek merge` exists, Git still merges work that skipped all this.
-- **Other normal tasks still accept a typed review.** Only small jobs, and tasks where you asked for a reviewer, are refused here without one.
+- **Git still merges work that skipped all this.** [`aek merge`](merging.md) checks it. A plain `git merge` or `git push` doesn't.
+- **Other normal tasks still accept a typed review** at this point. [`aek merge`](merging.md) never counts one.
 - **Size isn't risk.** One line can switch off a login check. List such paths, or ask for a reviewer.
-- **One big job can be split into several small ones.** Nothing shows that yet.
+- **One big job can be split into several small ones.** The merge card lists the last three.
 - **It goes by names and words.** A test in a file or folder that doesn't look like one, or a test that is switched off in the code it calls, isn't noticed. Neither are lines added to an existing test that disarm it another way, such as quotes around the whole file or a second test with the same name. The check for weakened tests comes later.
 - **An agent can move main or `origin/main` on this computer,** and the measured change shrinks with it.

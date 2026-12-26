@@ -13,6 +13,7 @@ from aek import knowledge, workflow
 from aek import workflow_modules as modules
 from aek.cli import main
 from aek.core import Error, Store, get, put
+from aek.merge import MERGE
 
 RECORDS_ONLY = [name for name in modules.MODULES if name not in {"implementation", "research", "experimentation"}]
 
@@ -160,6 +161,19 @@ def test_only_code_that_passed_another_tasks_review_does_not_count(project):
     code = commit(project, {"code.py": "value = 3\n"})
     other_task(project, code, "RECORD")
     assert submit(project, "second")["stage"] == "VERIFY"
+
+
+@pytest.mark.parametrize("state", ["cancelled", "done"])
+def test_what_aek_merge_put_into_main_does_not_count(project, state):
+    start(project)
+    code = commit(project, {"code.py": "value = 2\n"}, "squashed")
+    with Store(project).transaction() as conn:
+        put(conn, MERGE, "1", {"id": "1", "state": state, "result": code})
+    if state == "done":
+        assert submit(project)["stage"] == "VERIFY"
+    else:
+        with pytest.raises(Error, match="code.py"):
+            submit(project)
 
 
 def test_the_starting_commit_is_a_way_out_for_code_that_belongs_elsewhere(project):

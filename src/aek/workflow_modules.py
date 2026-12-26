@@ -296,11 +296,13 @@ def refuse_code(root, conn, task):
     if not start:
         return
     from aek.core import records
-    from aek.plan_yes import _main
+    from aek.merge import LANDED, MERGE
+    from aek.plan_yes import main_branch
 
-    ref, tip = _main(root)
+    ref, tip, _ = main_branch(root)
     known = [tip] if ref and ref.startswith("refs/remotes/") else []
     known += [code for row in records(conn, "workflow") if row["id"] != task["id"] for code in _approved_code(row)]
+    known += [row["result"] for row in records(conn, MERGE) if row["state"] in LANDED]
     before, now = start["unfinished"], _unfinished(root)
     found = {}
     for name, commit in _committed(root, start, known).items():

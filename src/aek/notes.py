@@ -663,6 +663,7 @@ def record(me: Turn, root, vault, kind, raw, *, to=None, reply_to=None, replaces
         gate(me)
         _separate(me.seats, me.seat, me.seats["seats"][me.seat]["checkout"])
         extra["module"], extra["plan"], extra["attempt"] = (me.stamp[n] for n in ("module", "plan", "attempt"))
+        extra["session"] = me.seats["seats"][me.seat].get("session")
         events = _review(me, root, gist, found, verdict, _stored_check(me, check, code), number)
 
     note = me.stamp | {
