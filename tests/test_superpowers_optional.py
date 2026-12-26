@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from aek import installation, project_upgrade
+from aek import eval_pilot_spec, installation, project_upgrade
 from aek import workflow_modules as modules
 from aek.cli import main
 from aek.core import Store, project_path, settings
@@ -87,9 +87,20 @@ def test_upgrade_replaces_the_old_instructions_but_not_an_edited_copy(project, c
         return json.loads(capsys.readouterr().out)["changes"]
 
     assert "AGENTS.md" in plan()
+    path = root / "AGENTS.md"
+    path.write_bytes(path.read_bytes().replace(b"\n", b"\r\n"))  # as Git may check it out on Windows
+    assert "AGENTS.md" in plan()
     with project_path(root, "AGENTS.md").open("a", encoding="utf-8") as handle:
         handle.write("\nMy own rule.\n")
     assert "AGENTS.md" not in plan()
+
+
+def test_a_pilot_that_compares_superpowers_names_it():
+    task = {"id": "t", "profile": "general", "objective": "o", "requirements": ["r"]}
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(eval_pilot_spec, "prompt", lambda *_: "")
+        files = eval_pilot_spec.files_for(task, "d", "claude", None)
+    assert "This trial names Superpowers" in files["AEK-PILOT.md"]
 
 
 @pytest.mark.parametrize(("name", "sha"), [
