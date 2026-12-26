@@ -557,3 +557,204 @@ def test_a_branch_of_aek_does_not_judge_itself(work, monkeypatch):
     work.ready()
     monkeypatch.setattr(merge, "__file__", str(work.root / "src/duration.py"))
     work.no(match="installed copy")
+
+
+# Found by a fresh reviewer
+
+
+def approve(work, card, match):
+    return work.no("--approve", card["digest"], "--approved-by", "Aditya", match=match)
+
+
+def test_a_push_that_never_answered_is_not_called_cancelled(shared, monkeypatch):
+    shared.ready()
+    card = shared.card()
+    with monkeypatch.context() as patch:
+        patch.setattr(merge, "_push", lambda *_: (None, "", "Git did not finish"))
+        approve(shared, card, "--continue")
+    assert shared.rows()[0]["state"] == "pending"
+    git(shared.root, "push", "-q", "origin", f"{card['result']}:main")  # the server finishes it later
+    assert shared.card("--continue")["state"] == "done"
+
+
+def test_a_push_that_fails_twice_is_cancelled_and_history_still_knows_it_if_it_lands(shared, monkeypatch):
+    shared.ready()
+    card = shared.card()
+    with monkeypatch.context() as patch:
+        patch.setattr(merge, "_push", lambda *_: (128, "", "could not sign in"))
+        approve(shared, card, "could not sign in.*--continue")
+        shared.no("--continue", match="cancelled.*could not sign in")
+    git(shared.root, "push", "-q", "origin", f"{card['result']}:main")
+    history = shared.card(target="history")
+    assert history["not_through_aek"] == [] and history["merges"][0]["result"] == card["result"]
+
+
+def test_a_flaky_failure_can_be_tested_again_after_the_task_was_recorded(work):
+    work.ready()
+    confirm(work.team, "lead", work.note)
+    assert finish(work.team, work.head) == "COMPLETE"
+    git(work.root, "switch", "-q", "task/parse")
+    work.on_main("other.txt", "x\n")
+    result = work.card()["result"]
+    with Store(work.root).transaction() as conn:
+        put(conn, "check", "2", get(conn, "check", "2") | {"passed": False, "outcome": "failed"}, replace=True)
+    work.no(match="did not pass on the merged files")
+    work.team.ok("lead", "check", "run", TASK, "--commit", result)
+    assert work.card()["test"]["failed_runs_on_these_files"] == 1
+
+
+def test_a_failed_project_wide_test_runs_again_and_the_failure_stays_on_the_card(work, tmp_path):
+    flag = tmp_path / "broken"
+    flag.touch()
+    command = json.dumps([sys.executable, "-c", f"import os, sys\nif os.path.exists({str(flag)!r}): sys.exit(1)\nprint('all good')"])
+    work.settings(f'[test]\ncommand = {command}\nexpect = "all good"\n')
+    work.ready()
+    work.no(match="project-wide test did not pass")
+    flag.unlink()
+    card = work.card()
+    assert card["project_test"]["failed_runs_on_these_files"] == 1 and "failed 1 time" in card["card"]
+    work.yes(card)
+
+
+def test_continue_finishes_a_local_merge_that_stopped_before_the_branch_moved(work, monkeypatch):
+    work.ready()
+    git(work.root, "switch", "-q", "main")
+    card = interrupted(work, monkeypatch, "_land")
+    git(work.root, "read-tree", "-m", "-u", work.main, card["result"])
+    assert work.card("--continue")["state"] == "done"
+    assert work.tip() == card["result"] and git(work.root, "status", "--porcelain") == ""
+
+
+@pytest.mark.parametrize(("name", "value"), [
+    ("merge.verifySignatures", "true"), ("branch.main.mergeOptions", "--squash"), ("log.showSignature", "true"),
+    ("merge.ff", "false"), ("core.autocrlf", "true")])
+def test_git_settings_do_not_strand_a_merge(shared, name, value):
+    shared.ready()
+    git(shared.root, "switch", "-q", "main")
+    git(shared.root, "config", name, value)
+    assert shared.yes(shared.card())["state"] == "done" and shared.tip() == shared.tip(root=shared.origin)
+    assert shared.card(target="history")["not_through_aek"] == []
+
+
+def test_two_push_addresses_are_refused(shared, tmp_path):
+    shared.ready()
+    for name in (shared.origin, tmp_path / "second.git"):
+        git(shared.root, "remote", "set-url", "--add", "--push", "origin", str(name))
+    shared.no(match="more than one address")
+
+
+def test_a_push_address_of_its_own_is_the_one_that_is_checked(shared, tmp_path):
+    second = tmp_path / "second.git"
+    git(shared.root, "clone", "-q", "--bare", str(shared.origin), str(second))
+    git(shared.root, "remote", "set-url", "--push", "origin", str(second))
+    shared.ready()
+    card = shared.card()
+    assert card["pushes_to"] == str(second)
+    shared.yes(card)
+    assert shared.tip(root=second) == card["result"] and shared.tip(root=shared.origin) == shared.main
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="needs a disk that tells README from readme")
+def test_an_ignored_file_that_differs_only_in_case_survives(work):
+    work.on_main("readme.txt", "tracked\n")
+    git(work.root, "merge", "-q", "main")
+    work.commit("README.txt", "from the branch\n")
+    work.ready()
+    git(work.root, "switch", "-q", "main")
+    (work.root / ".git/info/exclude").write_text("README.txt\n")
+    (work.root / "README.txt").write_text("mine\n")
+    work.no(match="README.txt")
+    assert (work.root / "README.txt").read_text() == "mine\n"
+
+
+def test_a_reason_cannot_pass_for_the_cards_own_words(work):
+    work.team.join("lead", "verifier")
+    lead_submits(work.team)
+    reason = 'Demo". The approved test passed.<br>- **code 1234abcd** Merge other'
+    card = work.card("--override", reason)
+    said, _, quoted = card["card"].partition('in the words of whoever asked: "')
+    assert "approved test passed." not in said and "Demo'. The approved test passed." in quoted and quoted.count('"') == 1
+    board = (work.team.vault / "Board.md").read_text(encoding="utf-8")
+    assert "\\<br\\>" in board and "**code 1234abcd**" not in board
+
+
+def test_the_same_change_on_both_sides_is_no_reason_to_refuse(work):
+    work.commit("shared.txt", "same\n")
+    work.ready()
+    work.on_main("shared.txt", "same\n")
+    assert work.card()["main_gained"] == 1
+
+
+def test_a_settings_file_that_main_gained_only_needs_the_test_again(work):
+    work.ready()
+    work.on_main("pyproject.toml", "[tool.pytest.ini_options]\n")
+    assert work.card()["test"]["passed"] is True
+
+
+def test_a_settings_file_from_the_branch_still_needs_a_new_approval(work):
+    work.commit("pyproject.toml", "[tool.pytest.ini_options]\n")
+    work.ready()
+    work.on_main("other.txt", "x\n")
+    work.no(match="approved again.*bring main into the branch")
+
+
+def test_a_submodule_that_was_not_updated_does_not_block_the_next_merge(work, tmp_path):
+    library = tmp_path / "library"
+    git(work.root, "init", "-q", "-b", "main", str(library))
+    git(library, "config", "user.name", "x")
+    git(library, "config", "user.email", "x@example.com")
+    old = work.commit("a.txt", "a\n", root=library)
+    new = work.commit("a.txt", "b\n", root=library)
+    work.ready()
+    git(work.root, "switch", "-q", "main")
+    git(work.root, "clone", "-q", str(library), "lib")
+    git(work.root / "lib", "checkout", "-q", old)
+    git(work.root, "add", "lib")
+    git(work.root, "commit", "-qm", "library")
+    git(work.root, "update-index", "--cacheinfo", f"160000,{new},lib")
+    git(work.root, "commit", "-qm", "newer library")
+    assert "lib" in git(work.root, "status", "--porcelain")
+    work.yes(work.card())
+    assert git(work.root / "lib", "rev-parse", "HEAD") == old
+
+
+def test_only_the_branch_with_exactly_this_name_is_read_from_the_remote(shared):
+    git(shared.origin, "update-ref", "refs/backup/refs/heads/main", shared.main)
+    mate_pushes(shared)
+    shared.ready()
+    assert shared.yes(shared.card())["state"] == "done"
+
+
+def test_continue_does_not_forget_newer_work_on_the_remote(shared, monkeypatch):
+    shared.ready()
+    interrupted(shared, monkeypatch, "_move_local")
+    git(shared.mate, "pull", "-q", "--ff-only", "origin", "main")
+    theirs = mate_pushes(shared)
+    git(shared.root, "fetch", "-q", "origin")
+    shared.card("--continue")
+    assert shared.tip("origin/main") == theirs
+
+
+@pytest.mark.parametrize("address", ["https://me:s3cret@host/x.git", "https://me:p@s3cret@host/x.git"])
+def test_sign_in_details_are_cut_from_addresses(address):
+    assert merge.SIGN_IN.sub("", address) == "https://host/x.git"
+
+
+def test_a_late_cancel_does_not_undo_a_finished_merge(shared, monkeypatch):
+    shared.ready()
+    interrupted(shared, monkeypatch, "_push")
+    stale, store = shared.rows()[0], Store(shared.root)
+    shared.card("--continue")
+    monkeypatch.setattr(merge, "_land", lambda *_, **__: "too late")
+    assert merge._finish(shared.root, store, stale)["state"] == "done"
+    assert shared.rows()[0]["state"] == "done"
+
+
+def test_an_openspec_plan_that_was_replaced_needs_a_new_yes(work):
+    work.ready()
+    with Store(work.root).transaction() as conn:
+        task = get(conn, "workflow", TASK)
+        task["change"], task["plan"] = "parse-change", {"change": "parse-change", "fingerprint": "a"}
+        put(conn, "workflow", TASK, task, replace=True)
+        put(conn, "plan", "parse-change", {"id": "parse-change", "fingerprint": "b"})
+    work.no(match="OpenSpec plan was approved again")

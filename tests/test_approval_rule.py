@@ -102,6 +102,9 @@ def test_the_rule_covers_the_usual_commands_and_no_preview(shell):
         assert matches(f"{start}{call} --approve=12ab", shell)
         assert matches(f"{start}check set --approve 12ab parse-minutes --data -", shell)
         assert not matches(start + call, shell)
+    assert matches("aek merge parse --approve 12ab --approved-by Me", shell)
+    assert matches('aek --root C:/x merge --commit 12ab --override "demo"', shell)
+    assert not matches("aek merge parse", shell) and not matches("aek merge history", shell)
     assert not matches("aek check run parse-minutes", shell) and not matches("aek init --approve-init 12ab", shell)
 
 

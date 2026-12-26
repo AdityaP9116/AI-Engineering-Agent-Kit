@@ -40,7 +40,8 @@ OWNER_READS = "none, your yes replaces it"
 # Variables that would point Git at another repository. Sign-in settings stay, because a push needs them.
 ELSEWHERE = {"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY", "GIT_NAMESPACE",
              "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_PREFIX"}
-SIGN_IN = re.compile(r"(?<=://)[^/@\s]+@")
+MARKUP = re.compile(r"[\\`*_\[\]<>#|~$=%]")
+SIGN_IN = re.compile(r"(?<=://)[^/\s]+@")
 
 
 # Git
@@ -55,7 +56,7 @@ def _contains(root, newer, older):
 
 
 def _online(root, *args):
-    """Run a Git command that may talk to the remote. Returns its status, output and complaint."""
+    """Run a Git command that may talk to the remote. Returns its status, output and complaint. No status: no answer."""
     program = trusted_command("git", root)
     if not program:
         raise Error("A trusted native Git executable is required")
@@ -66,7 +67,7 @@ def _online(root, *args):
             cwd=root, stdin=subprocess.DEVNULL, capture_output=True, timeout=300, check=False,
             env=environment | {"GIT_TERMINAL_PROMPT": "0", "GIT_NO_REPLACE_OBJECTS": "1", "LC_ALL": "C"})
     except (OSError, subprocess.TimeoutExpired):
-        return 1, "", "Git did not finish"
+        return None, "", "Git did not finish"
     said = SIGN_IN.sub("", redact(result.stderr.decode("utf-8", "replace")))
     return result.returncode, result.stdout.decode("utf-8", "replace"), " ".join(said.split())[-600:]
 
@@ -74,21 +75,30 @@ def _online(root, *args):
 def _fetch(root, branch):
     code, _, said = _online(root, "fetch", "--quiet", "--no-tags", "--no-recurse-submodules", "origin",
                             f"+refs/heads/{branch}:refs/remotes/origin/{branch}")
-    if code:
+    if code != 0:
         raise Error(f"Git could not fetch {branch} from origin, so nothing was merged. {said}")
 
 
+def _push_address(root):
+    """Where a push goes. Only one place, because AEK has to tell afterwards whether it arrived."""
+    found = [git(root, "remote", "get-url", *more, "--all", "origin").split() for more in ((), ("--push",))]
+    if len(found[1]) != 1:
+        raise Error("origin pushes to more than one address, so AEK couldn't tell which of them has a merge. Leave one")
+    return "origin" if found[0] == found[1] else found[1][0]
+
+
 def _remote_tip(root, branch):
-    code, out, said = _online(root, "ls-remote", "origin", f"refs/heads/{branch}")
-    if code:
+    code, out, said = _online(root, "ls-remote", _push_address(root), f"refs/heads/{branch}")
+    if code != 0:
         raise Error(f"AEK can't see what {branch} is on origin now. {said}")
-    return out.split("\t", 1)[0].strip()
+    rows = [row.split("\t", 1) for row in out.splitlines()]
+    return next((row[0] for row in rows if row[1:] == [f"refs/heads/{branch}"]), "")
 
 
 def _push(root, record):
     """Push this commit only if main there is still exactly the one on the card."""
     ref = f"refs/heads/{record['branch']}"
-    return _online(root, "-c", "push.followTags=false", "push", "--quiet", "--recurse-submodules=no",
+    return _online(root, "-c", "push.followTags=false", "push", "--porcelain", "--recurse-submodules=no",
                    f"--force-with-lease={ref}:{record['base']}", "origin", f"{record['result']}:{ref}")
 
 
@@ -110,10 +120,13 @@ def _ready(root, branch, tree):
         return
     busy = [name for name in ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD")
             if Path(git(folder, "rev-parse", "--path-format=absolute", "--git-path", name).strip()).exists()]
-    if busy or git(folder, "status", "--porcelain", "--untracked-files=no", timeout=60):
+    # A merge leaves a submodule's own folder alone, so its state does not matter here.
+    if busy or git(folder, "status", "--porcelain", "--untracked-files=no", "--ignore-submodules=all", timeout=60):
         raise Error(f"{folder} has {branch} checked out with unfinished edits. Commit them on another branch or undo them, "
                     f"then run aek merge again. Nothing was changed")
-    known = {path.casefold() for path in checks.check_sources.tree(folder, local)}
+    known = {}
+    for path in checks.check_sources.tree(folder, local):
+        known.setdefault(path.casefold(), []).append(path)
     for path, (old, *_) in plan_yes.changes(root, local, tree).items():
         if old == "000000" and (found := _in_the_way(folder, path, known)):
             raise Error(f"{folder} has {found}, which Git does not track, and the merge would overwrite it. "
@@ -122,6 +135,11 @@ def _ready(root, branch, tree):
 
 def _in_the_way(folder, path, known):
     """An untracked or ignored file where the merge would write. Git overwrites ignored ones without asking."""
+    def tracked(name):
+        """Whether Git tracks this very file, perhaps under a spelling that this disk treats as the same."""
+        return any(name == other or os.path.lexists(folder / other) and os.path.samestat(
+            (folder / name).lstat(), (folder / other).lstat()) for other in known.get(name.casefold(), ()))
+
     parts = path.split("/")
     for depth in range(1, len(parts) + 1):
         name = "/".join(parts[:depth])
@@ -131,10 +149,19 @@ def _in_the_way(folder, path, known):
         if place.is_dir() and not place.is_symlink():
             if depth == len(parts):
                 inside = [file.relative_to(folder).as_posix() for file in place.rglob("*") if not file.is_dir()]
-                return next((file for file in inside if file.casefold() not in known), None)
-        elif name.casefold() not in known:
+                return next((file for file in inside if not tracked(file)), None)
+        elif not tracked(name):
             return name
     return None
+
+
+def _already_there(folder, commit):
+    """A merge that was cut off after it wrote the files, and before it moved the branch."""
+    try:
+        return (git(folder, "write-tree").strip() == checks.tree_of(folder, commit)
+                and not git(folder, "diff-files", "--name-only", "--ignore-submodules=all", timeout=60))
+    except Error:
+        return False
 
 
 def _move_local(root, branch, commit):
@@ -143,10 +170,12 @@ def _move_local(root, branch, commit):
         return
     if not _contains(root, commit, local):
         raise Error(f"Local {branch} has commits that this merge does not have")
-    _ready(root, branch, commit)
     folder = _checkout_of(root, branch)
-    if folder:
-        git(folder, "-c", "merge.autoStash=false", "merge", "--quiet", "--ff-only", commit, timeout=300)
+    if folder and not _already_there(folder, commit):
+        _ready(root, branch, commit)
+        # These flags win over the owner's Git settings, which could otherwise stop or change this one move.
+        git(folder, "-c", "merge.autoStash=false", "-c", "submodule.recurse=false", "merge", "--quiet", "--ff-only",
+            "--commit", "--no-squash", "--no-verify-signatures", commit, timeout=300)
     else:
         git(root, "update-ref", f"refs/heads/{branch}", commit, local)
     if _commit(root, f"refs/heads/{branch}") != commit:
@@ -189,8 +218,10 @@ def _base(root):
     if local and not _contains(root, tip, local):
         raise Error(f"Local {branch} has work that GitHub doesn't. Move it to a branch of its own and merge it from there. "
                     f"git branch NAME {branch} keeps it")
-    pushes = git(root, "remote", "get-url", "--push", "--all", "origin").split("\n")
-    return branch, tip, cfg, SIGN_IN.sub("", ", ".join(filter(None, pushes)))
+    address = _push_address(root)
+    if address != "origin" and _remote_tip(root, branch) != tip:
+        raise Error(f"origin fetches from one address and pushes to another, and {branch} differs between them")
+    return branch, tip, cfg, SIGN_IN.sub("", origin if address == "origin" else address)
 
 
 def _proof(conn, task, commit):
@@ -237,7 +268,8 @@ def _merged_files(root, base, head, going_back):
         raise Error(f"This work and main conflict in {', '.join(names[:5])}. Bring main into the branch, "
                     "then submit, test and review it again")
     ours, theirs = ({plan_yes._plain(path): path for path in plan_yes.changes(root, start, side)} for side in (head, base))
-    both = sorted(ours[path].encode("utf-8", "backslashreplace").decode() for path in ours.keys() & theirs.keys())
+    differs = {plan_yes._plain(path) for path in plan_yes.changes(root, base, head)}
+    both = sorted(ours[path].encode("utf-8", "backslashreplace").decode() for path in ours.keys() & theirs.keys() & differs)
     return tree[0], int(git(root, "rev-list", "--count", f"{start}..{base}")), both
 
 
@@ -262,13 +294,15 @@ def _project_result(root, store, test, commit, tree, run):
     key = digest([test, tree])[:16]
     with store.transaction(write=False) as conn:
         row = get(conn, TEST, key)
-    if row is None and run:
+    if run and (row is None or not row["passed"]):
+        failed = row["failed_runs"] if row else 0
         files = checks.check_sources.tree(root, commit)
         started = now()
         _, result = checks.perform(root, commit, test, files, files)
         with store.transaction() as conn:
             row = put(conn, TEST, key, {"id": key, "commit": commit, "tree": tree, "command": test["command"],
-                                        "expect": test["expect"], **result, "started_at": started, "finished_at": now()},
+                                        "expect": test["expect"], **result,
+                                        "failed_runs": failed + (not result["passed"]), "started_at": started, "finished_at": now()},
                       replace=True)
     return row
 
@@ -340,16 +374,17 @@ def _build(root, store, project, key, revision, override, *, run):
     if missing and not override:
         raise _refusal(missing)
 
-    when = max(int(git(root, "show", "-s", "--format=%ct", commit)) for commit in (base, head))
+    when = max(int(git(root, "show", "-s", "--no-show-signature", "--format=%ct", commit)) for commit in (base, head))
     parents = [base] if going_back or cfg["style"] == "squash" else [base, head]
     trial = _make(root, tree, parents, f"AEK test of {key or head}", when)
     if test:
-        missing += _test_facts(root, store, project, task, test, tree, trial, card, run, override)
+        missing += _test_facts(root, store, project, task, test, tree, trial, card, run, override, base)
     if cfg["test"]:
         row = _project_result(root, store, cfg["test"], trial, tree, run)
         if row is None:
             raise _changed_since()
-        card["project_test"] = {name: row[name] for name in ("passed", "expect", "outcome", "finished_at")}
+        card["project_test"] = {name: row[name] for name in ("passed", "expect", "outcome", "finished_at")} | {
+            "failed_runs_on_these_files": row["failed_runs"]}
         if not row["passed"]:
             missing.append(f"The project-wide test did not pass on the merged files ({row['outcome']})")
     if missing and not override:
@@ -382,6 +417,9 @@ def _task_facts(store, task, card, too_big):
         else:
             given = get(conn, plan_yes.YES, task["id"])
             card["plan"] = {name: given[name] for name in ("approved_by", "approved_at", "approval")}
+        approved = get(conn, "plan", task["change"]) if task["change"] else None
+        if approved and approved["fingerprint"] != (task.get("plan") or {}).get("fingerprint"):
+            missing.append("The OpenSpec plan was approved again since this work was planned")
         given = get(conn, plan_yes.YES, task["id"]) or {}
         card["review"] = _proof(conn, task, card["submitted"])
     if card["review"] is None:
@@ -394,15 +432,16 @@ def _task_facts(store, task, card, too_big):
     return missing
 
 
-def _test_facts(root, store, project, task, test, tree, trial, card, run, override):
+def _test_facts(root, store, project, task, test, tree, trial, card, run, override, base):
     with store.transaction(write=False) as conn:
         row = _task_result(root, conn, task, test, tree)
     if row is None and run:
         try:
-            checks.run(store.path.parents[2], project, task["id"], trial, stages=checks.RUNNABLE | FINISHED)
+            checks.run(store.path.parents[2], project, task["id"], trial, main=base)
         except Error as exc:
             if not override:
-                raise Error(f"AEK could not run the approved test on the merged files. {exc}") from None
+                raise Error(f"AEK could not run the approved test on the merged files. {exc}. If main brought that file, "
+                            "bring main into the branch first") from None
     with store.transaction(write=False) as conn:
         row = _task_result(root, conn, task, test, tree)
         failed = _failed(root, conn, task, test, tree)
@@ -444,7 +483,7 @@ def _words(card):
     said = [f"{card['title']}?" if card["going_back"] else f"Merge {card['title']} into {card['branch']}?",
             f"{card['files']} file{'s' * (card['files'] != 1)}, {card['changed_lines']} changed lines."]
     if card["override"]:
-        said.append(f"MISSING: {'; '.join(card['missing'])}. Reason given for merging anyway: {card['override']}.")
+        said.append(f"MISSING: {'; '.join(card['missing'])}.")
     if card["plan"]:
         said.append(f"{card['plan']['approved_by']} approved the plan on {time(card['plan']['approved_at'])}.")
     if (test := card["test"]) and test["passed"]:
@@ -455,6 +494,8 @@ def _words(card):
         said.append(f"It failed {test['failed_runs_on_these_files']} time(s) on these same files.")
     if card["project_test"] and card["project_test"]["passed"]:
         said.append("The project-wide test passed on them too.")
+        if card["project_test"]["failed_runs_on_these_files"]:
+            said.append(f"That one failed {card['project_test']['failed_runs_on_these_files']} time(s) on them before.")
     if isinstance(card["review"], dict):
         review = card["review"]
         said.append(f"{review['by']} passed commit {card['submitted'][:12]} (note {review['note']}, session {review['session']}, "
@@ -467,6 +508,8 @@ def _words(card):
     if card["main_gained"]:
         said.append(f"Main gained {card['main_gained']} commit(s) since this work began.")
     said.append(f"This also pushes to {card['pushes_to']}." if card["pushes_to"] else "Nothing is pushed.")
+    if card["override"]:
+        said.append("The reason for merging anyway, in the words of whoever asked: \"" + card["override"].replace('"', "'") + '"')
     return " ".join(" ".join(said).split())
 
 
@@ -474,7 +517,11 @@ def _words(card):
 
 
 def _save(store, record, **change):
+    """Move a merge on. If another aek merge moved it on first, that one's result stands."""
     with store.transaction() as conn:
+        current = get(conn, MERGE, record["id"])
+        if current["state"] != record["state"]:
+            return current
         return put(conn, MERGE, record["id"], record | change, replace=True)
 
 
@@ -500,23 +547,29 @@ def _approve(root, store, project, key, revision, override, approval, approver):
     return _finish(root, store, record)
 
 
-def _finish(root, store, record):
+def _finish(root, store, record, *, again=False):
     """Carry out an approved merge, or the rest of one that was cut off."""
     branch, result = record["branch"], record["result"]
-    again = "Run aek merge --continue to finish or cancel it"
+    how = "Run aek merge --continue to finish or cancel it"
     if record["state"] == "pending":
         try:
             git(root, "update-ref", f"refs/aek/{record['task'] or 'commit'}/{record['submitted'][:12]}", record["submitted"])
-            refused = _land(root, record)
+            refused = _land(root, record, again=again)
         except Error as exc:
-            raise Error(f"The merge stopped before AEK could tell whether {branch} moved. {exc}. {again}") from None
+            raise Error(f"The merge stopped before AEK could tell whether {branch} moved. {exc}. {how}") from None
         if refused:
-            _save(store, record, state="cancelled", ended_at=now(), reason=refused)
+            record = _save(store, record, state="cancelled", ended_at=now(), reason=refused)
+        if refused and record["state"] == "cancelled":
             raise Error(f"The merge was cancelled and {branch} is unchanged by it. {refused}. Run aek merge again for a new card")
-        record = _save(store, record, state="landed")
+        if not refused:
+            record = _save(store, record, state="landed")
+    if record["state"] == "done":
+        return record
     if record["pushes_to"]:
         try:
-            git(root, "update-ref", f"refs/remotes/origin/{branch}", result)
+            seen = f"refs/remotes/origin/{branch}"
+            if not _commit(root, seen) or not _contains(root, seen, result):
+                git(root, "update-ref", seen, result)
             _move_local(root, branch, result)
         except Error as exc:
             raise Error(f"The merge is pushed. Only local {branch} on this computer did not follow. {exc}. "
@@ -524,7 +577,7 @@ def _finish(root, store, record):
     return _save(store, record, state="done", ended_at=now())
 
 
-def _land(root, record):
+def _land(root, record, *, again=False):
     """Move main where it counts. Returns why it did not move, or None. An error means nobody knows."""
     branch, result, base = record["branch"], record["result"], record["base"]
     if not record["pushes_to"]:
@@ -538,9 +591,13 @@ def _land(root, record):
         return None
     said = None
     if _remote_tip(root, branch) == base:
-        code, _, said = _push(root, record)
+        code, out, said = _push(root, record)
         if code == 0:
             return None
+        clear = any(row.startswith("!") and ("[rejected]" in row or "[remote rejected]" in row) for row in out.splitlines())
+        if _remote_tip(root, branch) == base and (code is None or not (clear or again)):
+            # The server may still be working on it, so this is no refusal yet.
+            raise Error(f"The push got no clear answer: {said}")
     tip = _remote_tip(root, branch)
     if tip == result:
         return None
@@ -557,7 +614,7 @@ def _resume(root, store, key):
         record = next((row for row in records(conn, MERGE) if row["state"] in {"pending", "landed"}), None)
     if record is None or key not in (None, record["task"]):
         raise Error("No merge is waiting to be finished")
-    return _finish(root, store, record)
+    return _finish(root, store, record, again=True)
 
 
 # Afterwards
@@ -569,33 +626,39 @@ def _landed(conn):
 
 def made_from(conn, key, commit):
     """The submitted commit that this task's merge commit was made from, if AEK made it."""
-    return next((row["submitted"] for row in _landed(conn) if (row["task"], row["result"]) == (key, commit)), None)
+    return next((row["submitted"] for row in records(conn, MERGE) if (row["task"], row["result"]) == (key, commit)), None)
 
 
 def history(root, store):
     """Compare main with AEK's merges since the first one."""
     ref, _, cfg = plan_yes.main_branch(root)
     with store.transaction(write=False) as conn:
-        merges = _landed(conn)
-        cancelled = sum(row["state"] == "cancelled" for row in records(conn, MERGE))
+        rows = sorted(records(conn, MERGE), key=lambda row: int(row["id"]))
+    branch = plan_yes.short(ref) if ref else "main"
+    names = [f"refs/heads/{branch}", *([f"refs/remotes/origin/{branch}"] if cfg and cfg["github"] else [])]
+    tips = [tip for tip in (_commit(root, name) for name in names) if tip]
+
+    def on_main(row):
+        return bool(_commit(root, row["result"])) and any(_contains(root, tip, row["result"]) for tip in tips)
+
+    # A push that seemed to fail can still arrive later, so main has the last word.
+    merges = [row for row in rows if row["state"] in LANDED or on_main(row)]
+    cancelled = len([row for row in rows if row["state"] == "cancelled" and row not in merges])
     found = {"since": merges[0]["base"] if merges else None, "merges": [], "overrides": sum(bool(row["override"]) for row in merges),
              "cancelled": cancelled, "not_through_aek": [], "no_longer_on_main": []}
     if not merges:
         return found | {"note": "AEK has not merged anything here yet"}
-    branch = plan_yes.short(ref)
-    names = [f"refs/heads/{branch}", *([f"refs/remotes/origin/{branch}"] if cfg["github"] else [])]
-    tips = [tip for tip in (_commit(root, name) for name in names) if tip]
     for row in merges:
         shown = {name: row[name] for name in ("task", "result", "submitted", "approved_by", "approved_at", "override", "missing")}
         found["merges"].append(shown)
-        if not _commit(root, row["result"]) or not any(_contains(root, tip, row["result"]) for tip in tips):
+        if not on_main(row):
             found["no_longer_on_main"].append(shown)
     known = {row["result"] for row in merges}
     for row in merges:
         if not row["going_back"] and _commit(root, row["submitted"]) and _commit(root, row["base"]):
             known |= set(git(root, "rev-list", row["submitted"], f"^{row['base']}", limit=5_000_000).split())
     start = [f"^{found['since']}"] if _commit(root, found["since"]) else []
-    log = git(root, "log", "--format=%H%x09%cI%x09%s", *tips, *start, "--", limit=20_000_000, timeout=60, errors="replace")
+    log = git(root, "log", "--no-show-signature", "--format=%H%x09%cI%x09%s", *tips, *start, "--", limit=20_000_000, timeout=60, errors="replace")
     around = [row.split("\t", 2) for row in log.split("\n") if row and row[:row.index("\t")] not in known]
     found["not_through_aek"] = [{"commit": code, "when": when, "subject": redact(subject)[:200]}
                                 for code, when, subject in around[:50]]
@@ -605,9 +668,13 @@ def history(root, store):
     return found
 
 
+def _escaped(card):
+    return MARKUP.sub(lambda match: f"\\{match[0]}", card["card"])
+
+
 def waiting_cards(conn):
     """Rows for the board, so that the owner can compare the card with what an agent says."""
-    return [f"- **code {card['code']}** {card['card']}" for card in records(conn, CARD)]
+    return [f"- **code {card['code']}** {_escaped(card)}" for card in records(conn, CARD)]
 
 
 # Command line

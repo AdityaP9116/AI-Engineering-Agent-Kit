@@ -20,6 +20,8 @@ Run `aek workflow step task-id EVENT --data INPUT.json`. Inputs are project-rela
 
 The owner approves the plan with `aek workflow approve TASK`, and `aek workflow start TASK --small` starts a small job that needs no separate verifier. [Plan approval and small jobs](plan-approval.md)
 
+When the task reaches RECORD, `aek merge TASK` tests the exact result and asks the owner for one yes to merge it. [Merging into main](merging.md)
+
 Failed verification reopens diagnosis. Repeating the same hypothesis requires new evidence and a new diagnostic experiment or result. After two unsuccessful attempts under a normalized hypothesis, a different evidence-backed hypothesis is required. Evidence validity and reviewer identity depend on the people and tools recording them. Every verification result carries a proof level. Typed evidence is `self-reported`. If you approve a test for the task, AEK runs it on a clean copy of the commit and refuses a pass that its own run does not support. The workflow runs no other command. [Approved tests and proof levels](checks.md)
 
 ## Standalone modules and recipes

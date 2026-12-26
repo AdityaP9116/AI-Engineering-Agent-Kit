@@ -538,8 +538,11 @@ def perform(root, commit, test, files, approved):
     return program, result
 
 
-def run(root, project, key, revision="HEAD", *, stages=RUNNABLE):
-    """Run the approved test on one commit and store what happened, pass or fail."""
+def run(root, project, key, revision="HEAD", *, main=None):
+    """Run the approved test on one commit and store what happened, pass or fail.
+
+    Steering files that are the same on main came in through a merge of their own, so a merge passes main here.
+    """
     store = Store(root)
     with store.transaction(write=False) as conn:
         task = _task(conn, project, key)
@@ -547,7 +550,7 @@ def run(root, project, key, revision="HEAD", *, stages=RUNNABLE):
         binding = _binding(task)
     if test is None:
         raise Error(f"Approve a test for this task first. See aek check set {key}")
-    if task["stage"] not in stages:
+    if task["stage"] not in RUNNABLE | {"MODULE_COMPLETE", "COMPLETE"}:
         raise Error(f"Plan the work before running its test. This task is in {task['stage']}")
     commit = git(root, "rev-parse", "--verify", "--quiet", "--end-of-options", f"{revision}^{{commit}}",
                  accepted=(0, 1, 128)).strip()
@@ -562,8 +565,12 @@ def run(root, project, key, revision="HEAD", *, stages=RUNNABLE):
     if not git(root, "rev-parse", "--verify", "--quiet", f"{test['approved_commit']}^{{commit}}", accepted=(0, 1, 128)):
         raise Error("The commit this test was approved on is gone. Preview the test and have it approved again")
     files, approved = check_sources.tree(root, commit), check_sources.tree(root, test["approved_commit"])
-    changes = check_sources.steering_changes(
-        test["steering"], check_sources.steering(root, commit, files, test, approved))
+    before, after = test["steering"], check_sources.steering(root, commit, files, test, approved)
+    if main:
+        ours = check_sources.tree(root, main)
+        before, after = ({path: entry for path, entry in side.items() if files.get(path) != ours.get(path)}
+                         for side in (before, after))
+    changes = check_sources.steering_changes(before, after)
     if changes:
         more = f" and {len(changes) - 5} more" if len(changes) > 5 else ""
         raise Error(f"Files that steer the tests were added, changed or removed since approval: {', '.join(changes[:5])}"
