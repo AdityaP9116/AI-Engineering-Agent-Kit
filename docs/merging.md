@@ -48,14 +48,16 @@ Squashing or rebasing with GitHub's button makes a different commit, so AEK does
 aek merge protect
 ~~~
 
-This installs one small Git hook, `reference-transaction`, in this copy of the project and all its worktrees. From then on Git refuses to move main with a commit, merge, rebase, reset, `git branch -f` or anything like them, also with `--no-verify`. That includes your own commits. Work on other branches, `git gc` and `git pull` go on as before: main may still move forward to what `origin` already has.
+This installs one small Git hook, `reference-transaction`, in this copy of the project and all its worktrees. From then on Git refuses to move main with a commit, merge, rebase, reset, `git branch -f` or anything like them, also with `--no-verify`. That includes your own commits. Work on other branches, `git gc` and `git pull` from `origin` go on as before: main may still move forward to what `origin` already has. A pull from another remote, or with `github = false`, is refused. So is a branch whose name differs from main only in capitals.
 
-A refusal changes nothing on main and says how to go on. Take the change to a branch with `git switch -c task/NAME`, or undo a half-done merge or rebase with its `--abort`. If `git branch -M` was refused, it has already dropped the branch's old name, and the message gives the command that restores it.
+A refusal leaves main where it was, but the command may have changed your files and staged them already. The message says how to go on: take the changes to a branch with `git switch -c task/NAME`, drop them with `git reset --hard`, or undo a half-done merge or rebase with its `--abort`. A refused `git branch -M` has already dropped the branch's old name. The message then gives the command that restores it, unless Git's branch logs are switched off.
 
 - **Each copy needs its own.** Git never sends hooks along, so a fresh clone has none. Commit `protect = true` in `.aek/merge.toml`, and `aek context brief` and `aek validate` warn in every copy where Git wouldn't run the hook. They also warn where it was installed and is gone. `aek merge` always does.
-- **Your hooks stay.** AEK never replaces another `reference-transaction` hook. If `core.hooksPath` is set, as husky does, it stops and says so.
+- **Your hooks stay.** AEK never replaces another `reference-transaction` hook. If `core.hooksPath` is set, as husky does, it stops and says so. It also stops if local main has commits that `origin` doesn't, because those would be locked in.
 - **After an update of AEK or a new branch name in the settings,** run it again. The start of the history stays.
 - **Main on GitHub was rewritten?** Then `git pull` is refused, because main would lose commits. Check why, then run `git -c core.hooksPath=/dev/null reset --hard origin/main`.
+- **It needs a normal checkout.** Submodules and worktrees of a bare repository aren't supported.
+- **Fetching hundreds of branches takes longer,** about a second more for 300 on Linux.
 - **Turn it off** with `aek merge protect --off`.
 
 ## Merging anyway
@@ -98,7 +100,7 @@ expect = "passed"
 ## What this doesn't stop
 
 - **GitHub.** `git push origin BRANCH:main` and GitHub's merge button still work, and a pull then brings the result here. `aek merge history` lists it afterwards. The GitHub rule comes later.
-- **The hook can be gone around.** `git -c core.hooksPath=…` or deleting the file turns it off, and in Claude Code a rule asks you first. `git branch -C OTHER main` writes the branch without asking any hook, and so do tools that don't run Git itself. Moving `origin/main` on this computer by hand also opens the way. Except for that last one, the history lists the commits.
+- **The hook can be gone around.** `git -c core.hooksPath=…` or deleting the file turns it off, and in Claude Code a rule asks you first. A `core.hooksPath` set for one worktree opens main there, and only that worktree warns. `git branch -C OTHER main` and, in older Git versions, `git symbolic-ref` change the branch without asking any hook, and so do tools that don't run Git itself. Moving `origin/main` on this computer by hand also opens the way. Except for that last one, the history lists the commits, or says that its start is no longer on main.
 - **Names are typed.** An agent with shell access could approve its own merge, or edit the local database. In Claude Code, [a rule](checks.md#ask-before-an-agent-approves-a-test) makes the app ask you first. An unusual spelling gets past it.
 - **AEK can't prove that the verifier is another agent.** The card shows both sessions when the tool reports them. Subagents share one.
 - **Two changes in different files can still clash** in a way no test sees. The review looked at the work before main moved.

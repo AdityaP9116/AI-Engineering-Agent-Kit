@@ -650,6 +650,10 @@ def history(root, store):
              "cancelled": cancelled, "not_through_aek": [], "no_longer_on_main": []}
     if protected and protected["earlier"]:
         found["restarts"] = len(protected["earlier"])
+    if protected:
+        gone = [code for code in starts if not any(_contains(root, tip, code) for tip in tips if _commit(root, code))]
+        if gone:
+            found["start_no_longer_on_main"] = gone
     if not starts:
         return found | {"note": "AEK has not merged anything here yet"}
     for row in merges:

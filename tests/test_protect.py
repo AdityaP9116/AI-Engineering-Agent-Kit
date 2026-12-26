@@ -385,3 +385,123 @@ def test_a_merge_through_aek_is_not_listed(work):
 def test_claude_code_asks_before_the_hook_is_turned_off():
     for shell in ("Bash", "PowerShell"):
         assert {f"{shell}(* {words}*)" for words in ("core.hooksPath", "merge protect *--off", "merge protect *--restart")} <= set(RULES)
+
+
+# Found by a fresh reviewer
+
+
+def cloned(repo, tmp_path, *args):
+    """A copy of the project made from a bare origin, with protection on."""
+    git(repo.root, "clone", "-q", "--bare", str(repo.root), str(tmp_path / "origin.git"))
+    git(repo.root, "clone", "-q", *args, str(tmp_path / "origin.git"), str(tmp_path / "clone"))
+    copy = object.__new__(Repo)
+    copy.root, copy.branch, copy.capsys = tmp_path / "clone", "main", repo.capsys
+    git(copy.root, "config", "user.name", "t")
+    git(copy.root, "config", "user.email", "t@example.com")
+    init(copy.root, key="sample")
+    copy.protect()
+    return copy
+
+
+def test_a_project_without_git_keeps_its_brief(tmp_path, capsys):
+    init(tmp_path, key="sample")
+    assert main(["--root", str(tmp_path), "context", "brief", "--level", "1"]) == 0
+    assert "merge_check" not in json.loads(capsys.readouterr().out)
+
+
+@pytest.mark.parametrize("text", ["protect = \n", 'branch = "trunk"\n'])
+def test_settings_that_aek_cannot_use_are_reported_where_protection_is_on(repo, text):
+    (repo.root / ".aek/merge.toml").write_text(text)
+    repo.run("add", "-A")
+    assert repo.protect()["on"]
+    assert repo.run("-c", "core.hooksPath=/dev/null", "commit", "-qm", "settings")[0] == 0
+    assert all("could not check main" in said for said in warned(repo))
+
+
+@pytest.mark.parametrize("args", [["switch", "main"], ["branch", "main", "origin/main"], ["worktree", "add", "../x", "main"]])
+def test_a_copy_without_a_local_main_can_create_it_from_origin(repo, tmp_path, args):
+    copy = cloned(repo, tmp_path, "-b", "side")
+    assert copy.run("branch", "main", "side")[0] != 0
+    code, said = copy.run(*args)
+    assert code == 0 and copy.tip() == repo.before, said
+
+
+def test_a_refused_fetch_into_main_says_to_fetch_first(repo, tmp_path):
+    copy = cloned(repo, tmp_path)
+    git(repo.root, "remote", "add", "origin", str(tmp_path / "origin.git"))
+    repo.commit("a.txt", "three\n")
+    git(repo.root, "push", "-q", "origin", "main")
+    assert copy.run("switch", "-q", "-c", "work")[0] == 0
+    code, said = copy.run("fetch", "origin", "main:main")
+    if code:
+        assert "git fetch origin" in said
+        assert copy.run("fetch", "-q", "origin")[0] == 0 and copy.run("fetch", "origin", "main:main")[0] == 0
+    assert copy.tip() == repo.tip()
+
+
+def test_a_refused_reset_says_that_files_changed_and_how_to_drop_it(repo):
+    repo.protect()
+    said = repo.run("reset", "--hard", "HEAD~1")[1]
+    assert "git status" in said and "git reset --hard" in said
+    assert repo.run("reset", "-q", "--hard")[0] == 0 and repo.run("status", "--porcelain")[1] == ""
+
+
+def test_a_refused_rename_of_the_current_branch_names_it_and_nothing_else(repo):
+    side = repo.tip("side")
+    repo.protect()
+    repo.run("switch", "-q", "side")
+    said = repo.run("branch", "-M", "side", "main")[1]
+    assert f"git branch side {side}" in said and "switch -c" not in said
+    assert repo.run("branch", "side", side)[0] == 0 and repo.run("status", "--porcelain")[1] == ""
+    assert repo.run("switch", "-q", "main")[0] == 0
+    said = repo.run("commit", "--allow-empty", "-m", "real")[1]
+    assert side not in said, "the leftovers of the rename say nothing about a later refusal"
+
+
+def test_history_shows_that_main_went_back_behind_its_start(repo):
+    repo.protect()
+    assert repo.run("-c", "core.hooksPath=/dev/null", "reset", "-q", "--hard", "HEAD~1")[0] == 0
+    history = repo.aek("merge", "history")[1]
+    assert history["start_no_longer_on_main"] == [repo.before]
+    assert repo.aek("context", "brief", "--level", "1")[1]["merge_check"]["no_longer_on_main"] == 1
+
+
+def test_another_branch_name_keeps_the_start(repo):
+    since = repo.protect()["since"]
+    (repo.root / ".aek/merge.toml").write_text('branch = "trunk"\n')
+    repo.run("add", "-A")
+    assert repo.run("-c", "core.hooksPath=/dev/null", "commit", "-qm", "settings")[0] == 0
+    assert repo.run("branch", "trunk")[0] == 0
+    changed = repo.protect()
+    assert (changed["branch"], changed["since"]) == ("trunk", since)
+    assert repo.run("branch", "-f", "trunk", "side")[0] != 0
+    assert len(repo.aek("merge", "history")[1]["not_through_aek"]) == 1
+
+
+def test_a_main_that_is_ahead_of_origin_is_not_locked_in(repo, tmp_path):
+    copy = cloned(repo, tmp_path)
+    copy.protect("--off")
+    copy.commit("a.txt", "mine\n")
+    code, said = copy.aek("merge", "protect")
+    assert code == 2 and "origin doesn't have" in said and protect.problem(copy.root) is None
+    assert copy.run("reset", "-q", "--hard", "origin/main")[0] == 0 and copy.protect()["on"]
+
+
+def test_the_usual_hooks_folder_may_be_named_in_the_settings(repo):
+    git(repo.root, "config", "core.hooksPath", str(repo.root / ".git/hooks"))
+    assert repo.protect()["on"] and protect.problem(repo.root) is None
+    assert repo.run("commit", "--allow-empty", "-m", "x")[0] != 0
+
+
+def test_a_hooks_folder_that_is_a_file_or_a_link_is_left_alone(repo, tmp_path):
+    hooks = repo.root / ".git/hooks"
+    if hooks.exists():
+        shutil.rmtree(hooks)
+    hooks.write_text("x")
+    code, said = repo.aek("merge", "protect")
+    assert code == 2 and "hooks" in said and "FileExistsError" not in said
+    if os.name != "nt":
+        hooks.unlink()
+        (tmp_path / "shared").mkdir()
+        hooks.symlink_to(tmp_path / "shared")
+        assert repo.aek("merge", "protect")[0] == 2 and not list((tmp_path / "shared").iterdir())
