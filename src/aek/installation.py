@@ -434,7 +434,7 @@ def init(
 
 
 def validate(root: Path) -> dict:
-    from aek import approval_rule
+    from aek import approval_rule, protect
 
     project = settings(root)["project"]
     results = status(root, adapter_files(project))
@@ -444,5 +444,5 @@ def validate(root: Path) -> dict:
     return {
         "valid": bool(registration) and all(state == "unchanged" for state in results.values()),
         "registered": bool(registration), "project": project["id"], "files": results,
-        "asks_before_test_approval": approval_rule.installed(root, project),
+        "asks_before_test_approval": approval_rule.installed(root, project), "merge_check": protect.check(root),
     }

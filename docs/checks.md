@@ -117,7 +117,7 @@ AEK stores the outcome, exit code, expected text, time, commit, plan, output siz
 
 ## Ask before an agent approves a test
 
-`aek init` adds eight rules to the project's `.claude/settings.json`, so that Claude Code asks you before it runs `aek check set`, [`aek workflow approve`](plan-approval.md) or [`aek merge`](merging.md) with `--approve`, or `aek merge` with `--override`, also in auto mode. Other previews still run without asking.
+`aek init` adds 14 rules to the project's `.claude/settings.json`, so that Claude Code asks you before it runs `aek check set`, [`aek workflow approve`](plan-approval.md) or [`aek merge`](merging.md) with `--approve`, `aek merge` with `--override`, or a command that [turns off the hook on main](merging.md#refuse-the-other-ways) or restarts its history, also in auto mode. Other previews still run without asking.
 
 ~~~json
 {
@@ -130,7 +130,13 @@ AEK stores the outcome, exit code, expected text, time, commit, plan, output siz
       "Bash(* merge *--approve*)",
       "PowerShell(* merge *--approve*)",
       "Bash(* merge *--override*)",
-      "PowerShell(* merge *--override*)"
+      "PowerShell(* merge *--override*)",
+      "Bash(* merge protect *--off*)",
+      "PowerShell(* merge protect *--off*)",
+      "Bash(* merge protect *--restart*)",
+      "PowerShell(* merge protect *--restart*)",
+      "Bash(* core.hooksPath*)",
+      "PowerShell(* core.hooksPath*)"
     ]
   }
 }
@@ -140,7 +146,7 @@ Your other settings keep their values. Their layout can change, because AEK writ
 
 - **Start Claude Code in the project's root folder.** From a subfolder it doesn't load the project's settings, and it won't ask.
 - **Commit the file.** Other worktrees and teammates get it from Git.
-- **In an existing project,** run `aek init` again. If it stops because you customized other AEK files, add the rules above by hand. `aek upgrade` does not add the rules. `aek validate` shows `asks_before_test_approval`, which is `false` until all eight are there.
+- **In an existing project,** run `aek init` again. If it stops because you customized other AEK files, add the rules above by hand. `aek upgrade` does not add the rules. `aek validate` shows `asks_before_test_approval`, which is `false` until all 14 are there.
 - **It is a safeguard, not a lock.** Claude Code matches the text of a command, so a script or an unusual spelling gets past it. An agent that can edit the settings can remove it.
 - **Codex** gets no such rule yet.
 

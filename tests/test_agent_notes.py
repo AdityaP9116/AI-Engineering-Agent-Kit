@@ -670,9 +670,10 @@ def _write_many(root, who, count):
 
 
 def _repair_many(root, count):
-    sys.stdout = io.StringIO()
+    sys.stdout = said = io.StringIO()
     for _ in range(count):
         if main(["--root", root, "vault", "check"]):
+            print(said.getvalue()[-2000:], file=sys.stderr)  # this failed once on Windows, and nobody knows why
             sys.exit(4)
 
 
