@@ -2,7 +2,7 @@
 
 ## Decision
 
-Keep workflow, research, routing and retrieval deterministic and local. Use SQLite transactions for project state and TOML for versioned configuration. Git owns source and OpenSpec artifacts. Notion is an optional project knowledge store scoped to a portfolio. Adapt Superpowers as procedures inside an existing plan, and validate approved OpenSpec artifacts against a recorded fingerprint. Avoid an agent runtime, hook-based enforcement and a proxy for subscription sessions.
+Keep workflow, research, routing and retrieval deterministic and local. Use SQLite transactions for project state and TOML for versioned configuration. Git owns source and OpenSpec artifacts. Notion is an optional project knowledge store scoped to a portfolio. Use Superpowers only when the task names it, as procedures inside an existing plan, and validate approved OpenSpec artifacts against a recorded fingerprint. Avoid an agent runtime, hook-based enforcement and a proxy for subscription sessions.
 
 A Markdown-only toolkit would be easy to install but could not enforce evidence gates or handle partial writes. A hosted orchestrator would increase authentication, cost and operational requirements. A local CLI offers enforceable transitions and reviewable artifacts. The host retains control over model selection, agent invocation and permissions.
 

@@ -73,10 +73,26 @@ V1_SKILLS = {
     "aek-project-context": "929aeb164ca71eea8401a84c02ebc5769b4e139191398e0f01cc2020c96c23e7",
 }
 
+# Instructions that told agents to use Superpowers whenever it was available.
+SUPERPOWERS_SKILLS = {
+    "aek-engineering-workflow": "100d4de5c674ef937ad095a7137c5727a7ec0d4f89373e5a2c00a2741711ef00",
+    "aek-systematic-debugging": "fc5bfd6e342605fb946eb90713946ae240714035044af287a926fa67047d8ee9",
+}
+SUPERPOWERS_RULE = (
+    "Apply Superpowers procedures inside that plan.",
+    "Use Superpowers only when the task names it, even if it is installed. Then apply it inside that plan.",
+)
+
+
+def prior_agents(generated):
+    """The AGENTS.md that earlier versions wrote."""
+    before, after = SUPERPOWERS_RULE
+    return generated.replace(after, before)
+
 
 def recognized_skill_hashes(key):
     return {item for item in (
-        V1_SKILLS.get(key),
+        V1_SKILLS.get(key), SUPERPOWERS_SKILLS.get(key),
         LEGACY_SKILLS.get(key), PHASE2_SKILLS.get(key),
         PRIOR_WORKFLOW_SKILL if key == "aek-engineering-workflow" else None,
         RELEASE_WORKFLOW_SKILL if key == "aek-engineering-workflow" else None,
@@ -183,6 +199,8 @@ def _matches(name: str, contents: bytes, generated: str) -> bool:
             return True
     try:
         existing = contents.decode("utf-8")
+        if name == "AGENTS.md" and prior_agents(generated).rstrip() in existing:
+            return True
         if name in {"AGENTS.md", "CLAUDE.md"}:
             return generated.rstrip() in existing
         if name == ".codex/config.toml":
