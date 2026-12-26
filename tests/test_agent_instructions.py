@@ -1,14 +1,17 @@
 """What `aek init` installs tells an agent who decides, before AEK refuses it."""
 
+import json
 import re
 from pathlib import Path
 
 import pytest
+from plans import owner_approves
 from test_superpowers_optional import old_project
 
-from aek import installation
+from aek import installation, workflow
 from aek.cli import parser
 from aek.core import settings
+from aek.knowledge import handoff
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = [f"{folder}engineering-workflow/SKILL.md"
@@ -29,8 +32,8 @@ def test_an_agent_learns_who_decides_before_it_is_refused(name):
 
 def test_the_steps_come_in_the_order_that_aek_accepts():
     text = read(WORKFLOW[0])
-    places = [text.index(words) for words in ("aek check set TASK", "aek workflow approve TASK", "aek agent join TASK --seat verifier",
-                                              "aek check run TASK", "aek merge TASK", "aek workflow step TASK record")]
+    places = [text.index(words) for words in ("aek check set TASK", "aek workflow approve TASK", "aek agent join TASK --seat lead",
+                                              "aek agent join TASK --seat verifier", "check run TASK --commit", "aek merge TASK", "aek workflow step TASK record")]
     assert places == sorted(places)
 
 
@@ -40,6 +43,20 @@ def test_every_command_it_names_exists():
                  "src/aek/assets/skills/session-handoff/SKILL.md"):
         used = set(re.findall(r"aek (?:--root \S+ )?([a-z]+)", read(name))) - {"workflow"}
         assert used <= names, used - names
+
+
+def test_a_small_job_goes_through_with_the_json_it_shows(project):
+    root, store = project
+    shown = {event: json.loads(text) for event, text in re.findall(r"^- (\w+): `(\{.*?\})`", read(WORKFLOW[0]), re.MULTILINE)}
+    shown["verify"]["results"] = {"works": shown["verify"]["results"]["CRITERION"]}
+    with store.transaction() as conn:
+        workflow.create(conn, "job", "Do it", ["works"], {})
+        for event in ("understand", "diagnose", "plan", "execute", "verify", "review"):
+            if event == "execute":
+                owner_approves(root, conn, "job")
+            workflow.advance(conn, root, "job", event, shown[event])
+        handoff(conn, "id", {"task_id": "job", "objective": "Do it", "next_action": "None"}, root=root)
+        assert workflow.advance(conn, root, "job", "record", shown["record"] | {"handoff": "id"})["stage"] == "COMPLETE"
 
 
 def test_debugging_sends_the_fix_to_a_task_that_takes_code():
