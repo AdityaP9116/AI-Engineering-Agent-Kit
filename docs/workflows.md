@@ -11,12 +11,14 @@ Run `aek workflow step task-id EVENT --data INPUT.json`. Inputs are project-rela
 | understand | DIAGNOSE_OR_RESEARCH | Scope |
 | diagnose | PLAN | Observation, hypothesis, experiment, result, evidence reference |
 | plan | EXECUTE | Short steps or an approved OpenSpec change, plus a revision rationale after an attempt |
-| execute | VERIFY | Implementation summary and optional artifacts |
+| execute | VERIFY | The owner's yes to the current plan, an implementation summary and optional artifacts |
 | verify | REVIEW or DIAGNOSE_OR_RESEARCH | Evidence and a pass/fail value for every criterion |
 | review | RECORD or DIAGNOSE_OR_RESEARCH | Reviewer, review evidence, and disposition. Findings required when changes are needed |
 | record | COMPLETE | Existing handoff tied to the workflow and a record summary |
 | block / resume | BLOCKED / prior stage | Blocker reason and resolution |
 | rediagnose | DIAGNOSE_OR_RESEARCH | Reason to revise a plan accepted for implementation |
+
+The owner approves the plan with `aek workflow approve TASK`, and `aek workflow start TASK --small` starts a small job that needs no separate verifier. [Plan approval and small jobs](plan-approval.md)
 
 Failed verification reopens diagnosis. Repeating the same hypothesis requires new evidence and a new diagnostic experiment or result. After two unsuccessful attempts under a normalized hypothesis, a different evidence-backed hypothesis is required. Evidence validity and reviewer identity depend on the people and tools recording them. Every verification result carries a proof level. Typed evidence is `self-reported`. If you approve a test for the task, AEK runs it on a clean copy of the commit and refuses a pass that its own run does not support. The workflow runs no other command. [Approved tests and proof levels](checks.md)
 

@@ -540,7 +540,7 @@ def _review(me: Turn, root, gist, found, verdict, check, number):
             "findings": [] if verdict == "pass" else [gist],
             "reviewer": me.who, "evidence": f"note {number}, check {check['id']}, commit {version['code']}",
         }))
-    return [(event, copy.deepcopy(workflow.advance(me.conn, root, me.task, event, data)))
+    return [(event, copy.deepcopy(workflow.advance(me.conn, root, me.task, event, data, verifier=True)))
             for event, data in steps]
 
 

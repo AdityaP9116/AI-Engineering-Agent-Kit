@@ -74,6 +74,8 @@ def walkthrough(base, *, upgrade_to=None):
 
     def prepare(task):
         step(task, "plan", steps=["Review the retained artifact", "Verify the fixture's tile size"])
+        preview = aek("workflow", "approve", task)
+        aek("workflow", "approve", task, "--approve", preview["digest"], "--approved-by", "fixture")
 
     def note(task, suffix, next_action):
         key = f"{task}-{suffix}"

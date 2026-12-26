@@ -297,6 +297,8 @@ def test_capture_is_opt_in_bounded_and_cannot_break_workflow(root, capsys):
         workflow(key, "diagnose", {"observation": "Fixture", "hypothesis": "Tolerance", "experiment": "Test",
                                   "result": "Pass", "evidence": "Local fixture"})
         workflow(key, "plan", {"steps": ["Implement"]})
+        preview = cli(root, capsys, "workflow", "approve", key)
+        cli(root, capsys, "workflow", "approve", key, "--approve", preview["digest"], "--approved-by", "owner")
 
     ready("uncaptured")
     assert "memory_capture" not in workflow("uncaptured", "execute", {"summary": "Fixture", "artifacts": []})

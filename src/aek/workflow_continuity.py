@@ -2,7 +2,7 @@
 
 import hashlib
 
-from aek import checks, knowledge, research
+from aek import checks, knowledge, plan_yes, research
 from aek import intelligence_source as git
 from aek import workflow_modules as modules
 from aek.core import Error, get, identifier, redact, required
@@ -258,6 +258,8 @@ def resume(root, conn, project, task):
         blockers.append("Resolve incomplete dependencies")
     if approval["state"] == "review-required":
         blockers.append("Resolve plan applicability before implementation")
+    if task["stage"] == "EXECUTE" and module in {None, "implementation"} and (waiting := plan_yes.problem(conn, task)):
+        blockers.append(waiting)
     if current_verification["state"] == "failed":
         blockers.append("Diagnose the failed criteria")
     if approved_test and approved_test["problem"] and task["stage"] in {"VERIFY", "REVIEW", "RECORD"}:

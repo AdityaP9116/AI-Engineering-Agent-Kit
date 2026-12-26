@@ -167,6 +167,11 @@ def plan_task(machine: Machine, task: str):
     machine.aek("workflow", "step", task, "plan", data={"steps": ["Multiply by the unit"]})
 
 
+def approve_plan(machine: Machine, task: str):
+    preview = machine.aek("workflow", "approve", task)
+    machine.aek("workflow", "approve", task, "--approve", preview["digest"], "--approved-by", "Release test")
+
+
 def finish_task(machine: Machine, task: str):
     machine.aek("workflow", "step", task, "review", data={
         "disposition": "accepted", "findings": [], "reviewer": "Release test", "evidence": "git:duration.py"})
@@ -194,6 +199,8 @@ def complete_a_task(machine: Machine):
     locked = machine.project / "check_duration.py"
     locked.write_text("print('2 cases passed')\n", encoding="utf-8")
     submit = {"summary": "Fixed, and the tests passed"}
+    machine.aek("workflow", "step", task, "execute", data=submit, refused="has not approved this plan")
+    approve_plan(machine, task)
     machine.aek("workflow", "step", task, "execute", data=submit, refused="Commit the change before submitting")
     machine.commit(BROKEN)
     machine.aek("check", "run", task, refused="differs from the approved version")
@@ -250,6 +257,7 @@ def open_old_record(machine: Machine):
     preview = machine.aek("upgrade")
     machine.aek("upgrade", "--approve", preview["digest"])
     machine.aek("init", "--no-central")
+    approve_plan(machine, "old-open")
     machine.aek("workflow", "step", "old-open", "execute", data={"summary": "Continued after the upgrade"})
     claim(machine, "old-open")
     finish_task(machine, "old-open")

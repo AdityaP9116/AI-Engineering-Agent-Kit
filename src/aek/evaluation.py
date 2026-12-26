@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 from time import perf_counter
 from uuid import UUID
 
-from aek import installation, knowledge, notion, research, routing, workflow
+from aek import installation, knowledge, notion, plan_yes, research, routing, workflow
 from aek.core import Error, Store, require_public_text, settings
 
 
@@ -22,6 +22,8 @@ def _start(conn, root):
         "evidence": "git:fixtures/kernel-width.log",
     })
     workflow.advance(conn, root, key, "plan", {"steps": ["Fix the tail mask"]})
+    preview = plan_yes.approve(root, conn, settings(root)["project"]["id"], key)
+    plan_yes.approve(root, conn, settings(root)["project"]["id"], key, approver="fixture owner", approval=preview["digest"])
     return workflow.advance(conn, root, key, "execute", {
         "summary": "Applied a simulated tail fix", "artifacts": ["git:fixtures/tail.patch"],
     })

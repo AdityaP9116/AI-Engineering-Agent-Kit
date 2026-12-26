@@ -6,6 +6,7 @@ import platform
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from plans import owner_approves
 from test_coordination import PROJECT, git, observation
 
 from aek import coordination, installation, knowledge, orchestration, orchestration_models, workflow
@@ -361,6 +362,7 @@ def test_actual_primary_outcome_requires_reviewed_parent_execution(project, caps
               "rationale": "Operator inspected the pinned source"}
     call(project, capsys, "orchestration", "outcome", "primary-result", data=actual, error="Finish workflow")
     with Store(project).transaction() as conn:
+        owner_approves(project, conn, "parent")
         workflow.advance(conn, project, "parent", "execute", {"summary": "Read the pinned fixture"})
         workflow.advance(conn, project, "parent", "verify", {"results": {
             "fixture correctness": {"passed": True, "evidence": "Read committed bytes"},

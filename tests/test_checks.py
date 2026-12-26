@@ -7,6 +7,7 @@ import time
 from pathlib import Path
 
 import pytest
+from plans import owner_approves
 
 from aek import checks, knowledge, workflow, workflow_continuity
 from aek.cli import main
@@ -59,6 +60,8 @@ def _plan(repo, attempt=1):
         "result": "mismatch", "evidence": f"log-{attempt}",
     })
     _step(repo, "plan", {"steps": ["fix the sign"], "revision_reason": "new evidence"})
+    with repo[1].transaction() as conn:
+        owner_approves(repo[0], conn, "task")
 
 
 def _approve(repo, key="task", **data):
@@ -251,6 +254,8 @@ def test_openspec_edit_cancels_the_result(repo):
     ):
         _step(repo, event, evidence, "spec-task")
     _approve(repo, "spec-task")
+    with store.transaction() as conn:
+        owner_approves(root, conn, "spec-task")
     _step(repo, "execute", {"summary": "Done"}, "spec-task")
     assert _run(repo, key="spec-task")["counts_now"]
     (root / base / "design.md").write_text("# other\n", encoding="utf-8")
@@ -290,6 +295,8 @@ def test_recipe_tests_the_implementation_and_not_the_planning(repo):
                               root=root, project="sample")
         _step(repo, "record", {"handoff": f"h-{number}", "summary": "ok"}, "recipe")
         _step(repo, "next", {}, "recipe")
+    with store.transaction() as conn:
+        owner_approves(root, conn, "recipe")
     done = {"summary": "ok", "outputs": ["knowledge:note"]}
     (root / "src/calc.py").write_text(GOOD, encoding="utf-8", newline="\n")
     with pytest.raises(Error, match="Commit the change"):

@@ -1,4 +1,4 @@
-"""Have Claude Code ask the owner before an agent approves a test.
+"""Have Claude Code ask the owner before an agent approves a test or a plan.
 
 The rule goes into the project's shared Claude Code settings. It is a safeguard, not a lock:
 Claude Code matches the text of a command, so one written differently is not caught.
@@ -15,7 +15,8 @@ from aek.core import Error, project_path
 from aek.intelligence_source import digest
 
 SETTINGS = ".claude/settings.json"
-RULES = tuple(f"{shell}(* check set *--approve*)" for shell in ("Bash", "PowerShell"))
+RULES = tuple(f"{shell}(* {command} *--approve*)" for command in ("check set", "workflow approve")
+              for shell in ("Bash", "PowerShell"))
 MAX_FILE = 1_000_000
 
 

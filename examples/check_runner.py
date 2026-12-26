@@ -36,6 +36,8 @@ def main():
                 "evidence": "git:check_duration.py"})
             aek("workflow", "step", "minutes", "plan", data={
                 "steps": ["Multiply by the unit"], "revision_reason": "The first attempt failed its test"})
+            preview = aek("workflow", "approve", "minutes")
+            aek("workflow", "approve", "minutes", "--approve", preview["digest"], "--approved-by", "you")
 
         def claim():
             result = aek("workflow", "step", "minutes", "verify", data={"results": {
