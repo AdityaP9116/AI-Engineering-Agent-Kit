@@ -55,9 +55,10 @@ class Repo:
 
     def run(self, *args, root=None, text=None):
         """A Git command as a person types it, so hooks run."""
-        done = subprocess.run(["git", *args], cwd=root or self.root, capture_output=True, encoding="utf-8", input=text, check=False,
+        done = subprocess.run(["git", *args], cwd=root or self.root, capture_output=True, check=False,
+                              input=text.encode() if text else None,  # as bytes, or Windows would change the line ends
                               env=os.environ | {"GIT_EDITOR": "true", "GIT_SEQUENCE_EDITOR": "true"})
-        return done.returncode, done.stdout + done.stderr
+        return done.returncode, (done.stdout + done.stderr).decode().replace("\r\n", "\n")
 
 
 @pytest.fixture

@@ -57,7 +57,7 @@ A refusal leaves main where it was, but the command may have changed your files 
 - **After an update of AEK or a new branch name in the settings,** run it again. The start of the history stays.
 - **Main on GitHub was rewritten?** Then `git pull` is refused, because main would lose commits. Check why, then run `git -c core.hooksPath=/dev/null reset --hard origin/main`.
 - **It needs a normal checkout.** Submodules and worktrees of a bare repository aren't supported.
-- **Fetching hundreds of branches takes longer,** about a second more for 300 on Linux.
+- **Fetching hundreds of branches takes longer,** about a second more for 300 on Linux and 8 to 9 seconds more for 100 on Windows, because Git starts the hook for each one.
 - **Turn it off** with `aek merge protect --off`.
 
 ## Merging anyway
