@@ -77,6 +77,28 @@ def _environment(value):
     return value
 
 
+def project_test(data, where):
+    """The project-wide test. Being on main is its approval."""
+    try:
+        if not isinstance(data, dict) or set(data) - {"command", "expect", "timeout_seconds", "env", "uses_python"}:
+            raise Error("it accepts command, expect, timeout_seconds, env and uses_python")
+        test = {"command": _command(data.get("command")), "expect": _expected(data.get("expect")),
+                "timeout_seconds": _timeout(data), "env": _environment(data.get("env", {})), "locked": {},
+                "uses_python": data.get("uses_python", True)}
+        if type(test["uses_python"]) is not bool or (not test["uses_python"] and check_sources.starts_python(test["command"])):
+            raise Error("uses_python must be true, or false for a command that names no Python program")
+    except Error as exc:
+        raise Error(f"{where} can't be used: {exc}") from None
+    return test
+
+
+def _timeout(data):
+    timeout = data.get("timeout_seconds", 600)
+    if type(timeout) is not int or not 1 <= timeout <= 7_200:
+        raise Error("timeout_seconds must be a whole number from 1 to 7200")
+    return timeout
+
+
 def _entry(root, commit, path):
     """Git's mode, type and object ID for one file or folder at a commit."""
     project_path(root, path)
@@ -93,9 +115,7 @@ def approve(root, conn, project, key, data, *, approver=None, approval=None):
     criteria = strings(data.get("criteria", task["criteria"]), "Covered criteria")
     if not criteria or len(set(criteria)) != len(criteria) or set(criteria) - set(task["criteria"]):
         raise Error("Name distinct acceptance criteria of this task")
-    timeout = data.get("timeout_seconds", 600)
-    if type(timeout) is not int or not 1 <= timeout <= 7_200:
-        raise Error("timeout_seconds must be a whole number from 1 to 7200")
+    timeout = _timeout(data)
     uses_python = data.get("uses_python", True)
     if type(uses_python) is not bool:
         raise Error("uses_python must be true or false")
@@ -235,7 +255,7 @@ def _results(conn, key):
 def _current(root, conn, task, test):
     """The newest result that still applies, and what stops it from proving a pass."""
     again = f"Run aek check run {task['id']}"
-    here = version(root)
+    here = _here(root, conn, task)
     if not here["clean"]:
         return None, f"Uncommitted changes are not covered by any check. Commit them. {again}"
     if "steering" not in test:
@@ -261,6 +281,16 @@ def _current(root, conn, task, test):
     return None, f"AEK has not run the approved test for this task. {again}"
 
 
+def _here(root, conn, task):
+    """This checkout's version. The commit that aek merge made from the submitted one counts as that one."""
+    from aek import merge
+
+    here, named = version(root), submitted_commit(task)
+    if named and merge.made_from(conn, task["id"], here["commit"]) == named:
+        here["commit"] = named
+    return here
+
+
 # How workflow steps use results
 
 
@@ -284,14 +314,16 @@ def submitted(root, conn, task):
     return {"commit": here["commit"]}
 
 
+def tree_of(root, commit):
+    """Git's ID for exactly these files. Commits with the same files share it."""
+    return git(root, "rev-parse", "--verify", "--quiet", f"{commit}^{{tree}}", accepted=(0, 1, 128)).strip() or commit
+
+
 def _failures(root, conn, task, row):
     """Failed runs of this test on the same files, also under another commit, plan or attempt."""
-    def files(commit):
-        return git(root, "rev-parse", "--verify", "--quiet", f"{commit}^{{tree}}", accepted=(0, 1, 128)).strip() or commit
-
     failed = [other["commit"] for other in _results(conn, task["id"])
               if not other["passed"] and other["approval"] == row["approval"]]
-    trees = {commit: files(commit) for commit in {*failed, row["commit"]}}
+    trees = {commit: tree_of(root, commit) for commit in {*failed, row["commit"]}}
     return sum(trees[commit] == trees[row["commit"]] for commit in failed)
 
 
@@ -479,7 +511,34 @@ def _output(log):
     return {"bytes": size, "sha256": sha256, "tail": tail}
 
 
-def run(root, project, key, revision="HEAD"):
+def perform(root, commit, test, files, approved):
+    """Run a test on a clean copy of one commit. Returns the program and what happened."""
+    checkouts = _checkouts(root)
+    environment = tool_environment()
+    environment["PATH"] = os.pathsep.join(
+        entry for entry in environment.get("PATH", "").split(os.pathsep)
+        if Path(entry).is_absolute() and not _inside(Path(entry), checkouts)
+    )
+    with tempfile.TemporaryDirectory(prefix="aek-check-", ignore_cleanup_errors=True) as scratch:
+        copy, log = Path(scratch).resolve() / "copy", Path(scratch) / "output.log"
+        _copy(root, commit, copy, files)
+        watch = check_sources.Watch(copy.parent, copy, files, approved)
+        chosen = {name: value.replace("{copy}", str(copy)) for name, value in test["env"].items()}
+        environment = watch.environment(environment, chosen)
+        program = _program(test["command"][0], copy, checkouts, environment["PATH"])
+        if "PYTHONPATH" not in test["env"] and _imports_checkout(program, checkouts):
+            raise Error("This Python environment loads the project from a checkout, so it would not test the copy. "
+                        "Use a command that installs from the copy, such as uv run, or set PYTHONPATH in env")
+        result = _execute([str(program), *test["command"][1:]], copy, environment, test["timeout_seconds"], log)
+        watch.require_inside(program, result["passed"], test.get("uses_python", True))
+        if result["passed"] and not _printed(log, test["expect"]):
+            # A program can exit with 0 without testing anything, for example when every test is skipped.
+            result |= {"outcome": "expected-output-missing", "passed": False}
+        result["output"] = _output(log)
+    return program, result
+
+
+def run(root, project, key, revision="HEAD", *, stages=RUNNABLE):
     """Run the approved test on one commit and store what happened, pass or fail."""
     store = Store(root)
     with store.transaction(write=False) as conn:
@@ -488,7 +547,7 @@ def run(root, project, key, revision="HEAD"):
         binding = _binding(task)
     if test is None:
         raise Error(f"Approve a test for this task first. See aek check set {key}")
-    if task["stage"] not in RUNNABLE:
+    if task["stage"] not in stages:
         raise Error(f"Plan the work before running its test. This task is in {task['stage']}")
     commit = git(root, "rev-parse", "--verify", "--quiet", "--end-of-options", f"{revision}^{{commit}}",
                  accepted=(0, 1, 128)).strip()
@@ -509,33 +568,13 @@ def run(root, project, key, revision="HEAD"):
         more = f" and {len(changes) - 5} more" if len(changes) > 5 else ""
         raise Error(f"Files that steer the tests were added, changed or removed since approval: {', '.join(changes[:5])}"
                     f"{more}. Restore them, or have the test approved again")
-    checkouts = _checkouts(root)
-    environment = tool_environment()
-    environment["PATH"] = os.pathsep.join(
-        entry for entry in environment.get("PATH", "").split(os.pathsep)
-        if Path(entry).is_absolute() and not _inside(Path(entry), checkouts)
-    )
     started = now()
-    with tempfile.TemporaryDirectory(prefix="aek-check-", ignore_cleanup_errors=True) as scratch:
-        copy, log = Path(scratch).resolve() / "copy", Path(scratch) / "output.log"
-        _copy(root, commit, copy, files)
-        watch = check_sources.Watch(copy.parent, copy, files, approved)
-        chosen = {name: value.replace("{copy}", str(copy)) for name, value in test["env"].items()}
-        environment = watch.environment(environment, chosen)
-        program = _program(test["command"][0], copy, checkouts, environment["PATH"])
-        if "PYTHONPATH" not in test["env"] and _imports_checkout(program, checkouts):
-            raise Error("This Python environment loads the project from a checkout, so it would not test the copy. "
-                        "Use a command that installs from the copy, such as uv run, or set PYTHONPATH in env")
-        result = _execute([str(program), *test["command"][1:]], copy, environment, test["timeout_seconds"], log)
-        watch.require_inside(program, result["passed"], test.get("uses_python", True))
-        if result["passed"] and not _printed(log, test["expect"]):
-            # A program can exit with 0 without testing anything, for example when every test is skipped.
-            result |= {"outcome": "expected-output-missing", "passed": False}
-        result["output"] = _output(log)
+    program, result = perform(root, commit, test, files, approved)
     with store.transaction() as conn:
         number = str(max((int(row["id"]) for row in records(conn, RESULT)), default=0) + 1)
         row = put(conn, RESULT, number, {
-            "id": number, "task": key, "level": RERUN, "commit": commit, "command": test["command"],
+            "id": number, "task": key, "level": RERUN, "commit": commit, "tree": tree_of(root, commit),
+            "command": test["command"],
             "expect": test["expect"],
             "approval": test["approval"], "binding": binding, **result, "started_at": started, "finished_at": now(),
             "host": {"os": platform.system().lower(), "machine": platform.machine(), "program": str(program)},
@@ -544,7 +583,7 @@ def run(root, project, key, revision="HEAD"):
 
 
 def _describe(root, conn, task, row):
-    reasons = _outdated(root, conn, task, required(conn, TEST, task["id"]), row, version(root))
+    reasons = _outdated(root, conn, task, required(conn, TEST, task["id"]), row, _here(root, conn, task))
     return row | {"counts_now": row["passed"] and not reasons, "outdated_because": reasons}
 
 

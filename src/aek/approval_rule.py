@@ -15,7 +15,8 @@ from aek.core import Error, project_path
 from aek.intelligence_source import digest
 
 SETTINGS = ".claude/settings.json"
-RULES = tuple(f"{shell}(* {command} *--approve*)" for command in ("check set", "workflow approve")
+RULES = tuple(f"{shell}(* {command}*)" for command in ("check set *--approve", "workflow approve *--approve",
+                                                        "merge *--approve", "merge *--override")
               for shell in ("Bash", "PowerShell"))
 MAX_FILE = 1_000_000
 

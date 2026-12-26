@@ -231,8 +231,10 @@ def _plain(text):
 
 
 def board(conn) -> str:
+    from aek import merge
+
     rows = ["# Board", "", "AEK writes this page from its own record. Changing it here changes nothing.", ""]
-    owner, open_notes, tasks = [], [], []
+    owner, open_notes, tasks = merge.waiting_cards(conn), [], []
     for entry in records(conn, notes.TASK):
         task = required(conn, "workflow", entry["id"])
         found = notes.task_notes(conn, entry["id"])

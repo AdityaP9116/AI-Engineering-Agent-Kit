@@ -248,7 +248,7 @@ def _memory(os_name):
     return None, None
 
 
-def git(root, *args, accepted=(0,), timeout=12, limit=262_144, errors="strict"):
+def git(root, *args, accepted=(0,), timeout=12, limit=262_144, errors="strict", env=None):
     executable = trusted_command("git", root)
     if not executable or Path(executable).suffix.lower() in {".cmd", ".bat", ".ps1"}:
         raise Error("A trusted native Git executable is required")
@@ -256,7 +256,7 @@ def git(root, *args, accepted=(0,), timeout=12, limit=262_144, errors="strict"):
         code, data = process(
             [executable, "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null",
              "-c", "protocol.allow=never", *args], root, timeout=timeout, limit=limit,
-            env={"GIT_OPTIONAL_LOCKS": "0", "GIT_TERMINAL_PROMPT": "0", "GIT_NO_REPLACE_OBJECTS": "1"},
+            env={"GIT_OPTIONAL_LOCKS": "0", "GIT_TERMINAL_PROMPT": "0", "GIT_NO_REPLACE_OBJECTS": "1"} | (env or {}),
         )
     except (OSError, subprocess.TimeoutExpired):
         raise Error("Git could not finish the local operation. Check permissions and repository state") from None
