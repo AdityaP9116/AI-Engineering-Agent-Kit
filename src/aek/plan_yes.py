@@ -6,8 +6,10 @@ against main. Every doubt about that change means it needs a verifier.
 
 from __future__ import annotations
 
+import posixpath
 import re
 import tomllib
+import unicodedata
 from fnmatch import fnmatchcase
 
 from aek import check_sources, checks
@@ -23,22 +25,26 @@ VERIFIER, OWNER = "separate verifier", "the owner reads the change"
 SCOPE = ("files", "constraints", "non_goals", "deliverables", "verification")
 
 # Names are compared in lower case. A folder name counts at any depth.
-OWN_FOLDERS = {".aek", ".claude", ".github", ".codex", ".agents", ".husky", ".gitlab", ".circleci", ".vscode"}
-OWN_FILES = {"agents.md", "claude.md", "claude.local.md", ".mcp.json", ".gitattributes", ".gitmodules",
-             ".gitlab-ci.yml", ".pre-commit-config.yaml", "jenkinsfile", "azure-pipelines.yml"}
+OWN_FOLDERS = {".aek", ".claude", ".github", ".codex", ".agents", ".husky", ".gitlab", ".circleci", ".vscode", ".cursor",
+               ".devcontainer", ".gemini", ".opencode"}
+OWN_FILES = {"agents.md", "agents.override.md", "claude.md", "claude.local.md", "gemini.md", ".cursorrules",
+             "opencode.json", ".mcp.json", ".gitattributes", ".gitmodules", ".gitlab-ci.yml", ".travis.yml",
+             "bitbucket-pipelines.yml", ".pre-commit-config.yaml", "jenkinsfile", "azure-pipelines.yml"}
 DEPENDENCIES = (
     "*.lock", "*.lockb", "*lock.json", "*lock.yaml", "*lock.yml", "*.lockfile", "requirements*.txt", "requirements*.in",
     "constraints*.txt", "pyproject.toml", "setup.py", "setup.cfg", "pipfile", "environment*.y*ml", "package.json",
     "pnpm-workspace.yaml", ".npmrc", ".yarnrc*", "go.mod", "go.sum", "go.work*", "cargo.toml", "gemfile", "*.gemspec",
     "pom.xml", "*.gradle", "*.gradle.kts", "libs.versions.toml", "composer.json", "*.csproj", "*.fsproj", "*.props",
     "packages.config", "package.swift", "podfile", "pubspec.yaml", "mix.exs", "conanfile.*", "vcpkg.json", "dockerfile*",
+    "npm-shrinkwrap.json", "bower.json", "*.resolved", ".terraform.lock.hcl", "flake.nix", "build.sbt", "deps.edn",
+    "module.bazel", "workspace", "workspace.bazel", ".pnp.*", "poetry.toml", "cartfile",
 )
-TEST_FOLDERS = {"test", "tests", "__tests__", "testing", "spec", "e2e"}
+TEST_FOLDERS = {"test", "tests", "__tests__", "testing", "spec", "e2e", "cypress"}
 TEST_FILES = ("test_*", "test-*", "*_test.*", "*_tests.*", "*.test.*", "*.tests.*", "*.spec.*", "*_spec.*",
               "*test.java", "*tests.java", "*test.kt", "*tests.cs", "*test.cs", "*test.php", "*tests.swift", "test.*",
-              "tests.*")
-SKIPS = re.compile(r"skip|xfail|\bxit\b|\bxtest\b|\bxdescribe\b|[.@]todo\b|\.only\b|\bfixme\b|disabled|ignore",
-                   re.IGNORECASE)
+              "tests.*", "*.cy.*")
+SKIPS = re.compile(r"skip|xfail|expected_?failure|\b(xit|xtest|xdescribe|fit|fdescribe)\b|[.@]todo\b|\.only\b|\bfixme\b"
+                   r"|[@\[(]\s*(ignore|disabled)|collect_ignore|__test__|^\+\s*return\s*;?\s*$", re.IGNORECASE)
 
 
 # The yes
@@ -66,19 +72,22 @@ def approve(root, conn, project, key, *, reviewer=False, approver=None, approval
         raise Error("Plan the work first. There is no current plan to approve")
     if not checks._plan_applies(root, conn, task):
         raise Error("The OpenSpec plan changed after it was planned here. Return to diagnosis and plan again")
-    previous = get(conn, YES, key)
+    previous, test = get(conn, YES, key), get(conn, checks.TEST, key)
+    if reviewer and not (previous and previous["asked_for_reviewer"]) and task["stage"] in {"RECORD", "MODULE_COMPLETE"}:
+        raise Error("This work was already reviewed, so it is too late to ask for a reviewer")
     # Once the owner has asked for a reviewer, no later preview drops it.
     asked = bool(reviewer or (previous and previous["asked_for_reviewer"]))
     content = _content(task, asked)
-    preview = {"id": key, **content, "asked_for_reviewer": asked, "replaces": previous["approval"] if previous else None}
+    preview = {"id": key, **content, "asked_for_reviewer": asked, "replaces": previous["approval"] if previous else None,
+               "approved_test": test and {name: test[name] for name in ("command", "expect", "criteria", "approval")}}
     require_public_text(preview, "Plan")
     token = digest(preview)
     if approval is None:
-        test = get(conn, checks.TEST, key)
-        return preview | {"state": "preview", "digest": token, "approved_test": test and {
-            name: test[name] for name in ("command", "expect", "criteria", "approved_by")}}
+        flag = " --reviewer" if reviewer else ""
+        return preview | {"state": "preview", "digest": token,
+                          "to_approve": f"aek workflow approve {key}{flag} --approve {token} --approved-by NAME"}
     if approval != token:
-        raise Error("Approve the digest from a fresh preview of this exact plan")
+        raise Error("Approve the digest from a fresh preview of this exact plan, with the same --reviewer flag")
     history = previous["history"] + [{
         name: previous[name] for name in ("approval", *content, "approved_by", "approved_at")}] if previous else []
     return put(conn, YES, key, preview | {
@@ -106,12 +115,17 @@ def require(conn, task):
 
 
 def _main(root):
-    """The newest commit of main known here: GitHub's when there is one, otherwise the local branch."""
+    """The newest main known here, as (name, commit): GitHub's when there is one, otherwise the local branch."""
     named = git(root, "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD", accepted=(0, 1, 128)).strip()
     for ref in (named, *(f"refs/{place}/{name}" for place in ("remotes/origin", "heads") for name in ("main", "master"))):
         if ref and (tip := git(root, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}", accepted=(0, 1, 128)).strip()):
-            return tip
-    return None
+            return ref, tip
+    return None, None
+
+
+def _plain(path):
+    """One spelling for paths that name the same file."""
+    return unicodedata.normalize("NFC", posixpath.normpath(path.replace("\\", "/"))).strip("/").casefold()
 
 
 def _settings(root, tip):
@@ -125,9 +139,12 @@ def _settings(root, tip):
     lines, paths = data.pop("small_lines", SMALL_LINES), data.pop("verifier_paths", [])
     if data or type(lines) is not int or not 0 <= lines <= 10_000:
         raise Error(f"{SETTINGS} on main accepts small_lines, from 0 to 10000, and verifier_paths")
-    if not isinstance(paths, list) or any(not isinstance(path, str) or not path.strip("/ ") for path in paths):
+    if not isinstance(paths, list) or any(not isinstance(path, str) or not path.strip() for path in paths):
         raise Error(f"verifier_paths in {SETTINGS} on main must be a list of paths")
-    return lines, [path.strip().replace("\\", "/").removeprefix("./").strip("/").casefold() for path in paths]
+    paths = [_plain(path.strip()) for path in paths]
+    if any(path in {"", ".", ".."} or path.startswith("../") for path in paths):
+        raise Error(f"verifier_paths in {SETTINGS} on main must name paths inside the project. Use * for all of it")
+    return lines, [path.replace("[", "[[]") for path in paths]
 
 
 def _matches(name, patterns):
@@ -152,11 +169,11 @@ def _always(path, listed):
     """The rule that sends every change of this path to a verifier."""
     low = path.casefold()
     *folders, name = low.split("/")
-    if any(low == rule or low.startswith(f"{rule}/") or fnmatchcase(low, rule) for rule in listed):
+    if any(fnmatchcase(_plain(path), pattern) for rule in listed for pattern in (rule, f"{rule}/*")):
         return "the owner listed"
     if not OWN_FOLDERS.isdisjoint(folders) or name in OWN_FILES:
         return "settings"
-    if _matches(name, DEPENDENCIES):
+    if _matches(name, DEPENDENCIES) or ("requirements" in folders and name.endswith((".txt", ".in"))):
         return "dependencies"
     return "files that steer tests" if _steers(path) else None
 
@@ -190,7 +207,8 @@ def _reasons(root, base, commit, limit, listed):
     for path, (old, new, added, removed) in changes.items():
         if rule := _always(path, listed):
             add(f"It changes {rule}", path)
-        if new not in {"100644", "000000"} and new != old or old not in {"000000", new} and new != "000000":
+        if (new not in {"100644", "000000"} and new != old or old not in {"000000", new} and new != "000000"
+                or not {"120000", "160000"}.isdisjoint({old, new})):
             add("It adds or changes something that is not an ordinary file, or its permissions", path)
         if "-" in {added, removed}:
             if "160000" not in {old, new}:
@@ -201,7 +219,7 @@ def _reasons(root, base, commit, limit, listed):
         if total > limit:
             continue  # the size alone settles it, so the lines are not read
         rows = _patch(root, base, commit, path)
-        if any("\0" in row for row in rows):
+        if any("\0" in row or any("\udc80" <= char <= "\udcff" for char in row) for row in rows):
             add("It changes a file that is not text", path)
         if any(len(row) > LONG_LINE for row in rows):
             add("It has a very long line", path)
@@ -209,16 +227,16 @@ def _reasons(root, base, commit, limit, listed):
             add("It may skip a test", path)
     reasons = [f"{reason}: {', '.join(paths[:SHOWN])}" + (f" and {len(paths) - SHOWN} more" if len(paths) > SHOWN else "")
                for reason, paths in found.items()]
-    if total > limit:
+    if total > limit or not limit:
         reasons.insert(0, f"It has {total} changed lines, more than {limit}")
     return total, reasons
 
 
 def measure(root, commit):
     """Count a commit's changes against main, and say why they need a verifier. No reason means small."""
-    total = None
+    total = name = None
     try:
-        tip = _main(root)
+        name, tip = _main(root)
         if tip is None:
             raise Error("There is no main branch to compare it with")
         base = git(root, "merge-base", tip, commit, accepted=(0, 1)).strip()
@@ -229,24 +247,29 @@ def measure(root, commit):
         total, reasons = _reasons(root, base, commit, *_settings(root, tip))
     except Error as exc:
         reasons = [str(exc)]
-    return {"changed_lines": total, "needs_verifier": reasons}
+    return {"changed_lines": total, "needs_verifier": reasons, "measured": f"{commit[:12]} against {name or 'nothing'}"}
 
 
 def require_verifier(root, conn, task):
-    """Refuse to pass a small job without a verifier when its change, or the owner, calls for one."""
-    if not task.get("small_job"):
-        return
+    """Refuse to pass work without a verifier when the owner asked for one, or a small job's change calls for one."""
+    given, reasons = get(conn, YES, task["id"]), []
+    if given and given["asked_for_reviewer"]:
+        reasons.append("the owner asked for one")
+    elif task.get("small_job") is False:
+        reasons.append(f"It started as a small job, and its plan now has more than {SMALL_STEPS} steps")
+    elif task.get("small_job"):
+        reasons += _outgrown(root, conn, task)
+    if reasons:
+        how = (f"Join with aek agent join {task['id']} --seat lead and hand it to a verifier" if task["stage"] == "VERIFY"
+               else "Record the review as changes-required, plan and submit again, and hand it to a verifier")
+        raise Error(f"This job needs a separate verifier. {'. '.join(reasons)}. {how}")
+
+
+def _outgrown(root, conn, task):
     here, code = checks.version(root), checks.submitted_commit(task)
     if not here["clean"] or here["commit"] != code:
         raise Error("The code changed after it was submitted. Record rediagnose, then plan and submit it again"
-                    if task["stage"] == "EXECUTE" or checks.gate(conn, task) else
+                    if checks.gate(conn, task) else
                     f"The code changed after it was submitted. Check out {(code or 'the submitted commit')[:12]} with "
                     "nothing uncommitted, or record the failure and submit the new code")
-    reasons = measure(root, code)["needs_verifier"]
-    given = get(conn, YES, task["id"])
-    if given and given["asked_for_reviewer"]:
-        reasons.insert(0, "the owner asked for one")
-    if reasons:
-        how = (f"Join with aek agent join {task['id']} --seat lead and hand it to a verifier" if task["stage"] == "VERIFY"
-               else "Record the review as changes-required, submit again, and hand it to a verifier")
-        raise Error(f"This job needs a separate verifier. {'. '.join(reasons)}. {how}")
+    return measure(root, code)["needs_verifier"]

@@ -8,7 +8,7 @@ import subprocess
 import pytest
 from test_agent_notes import HANDOFF, PASS, team  # noqa: F401
 
-from aek import plan_yes, workflow
+from aek import checks, plan_yes, workflow
 from aek.cli import main
 from aek.core import Error, get, put
 
@@ -253,6 +253,15 @@ def test_a_failed_small_job_goes_back_to_diagnosis_and_can_grow(repo):
 BIG = "".join(f"B{number} = 1\n" for number in range(101))
 CASES = {
     "too big": ({"src/app.py": "A = 1\n" + BIG}, "101 changed lines"),
+    "early return": ({"tests/test_app.py": TESTS.replace("    assert", "    return\n    assert", 1)}, "skip"),
+    "switched off": ({"tests/test_app.py": TESTS + "test_a.__test__ = False\n"}, "skip"),
+    "expected failure": ({"tests/test_app.py": TESTS.replace("def test_b", "@unittest.expectedFailure\ndef test_b")}, "skip"),
+    "only one": ({"web/app.test.js": "fit('a', () => {})\n"}, "skip"),
+    "not utf-8": ({"a.bin": b"\xff\xfe\x80\n"}, "not text"),
+    "requirements folder": ({"requirements/base.txt": "evil\n"}, "dependencies"),
+    "other lock": ({"npm-shrinkwrap.json": "{}\n"}, "dependencies"),
+    "agent rules": ({"AGENTS.override.md": "a\n"}, "settings"),
+    "other pipeline": ({".travis.yml": "a\n"}, "settings"),
     "removed test": ({"tests/test_app.py": TESTS[:30]}, "existing test"),
     "weakened test": ({"tests/test_app.py": TESTS.replace("assert True", "pass", 1)}, "existing test"),
     "deleted test": ({"tests/test_app.py": None}, "existing test"),
@@ -290,7 +299,8 @@ def test_these_changes_need_a_verifier_even_in_a_small_job(repo, name):
 def test_the_limit_is_exactly_one_hundred_lines_and_a_rename_counts_twice(repo):
     root = repo[0]
     exact = commit(root, {"src/new.py": BIG.replace("B0 = 1\n", "")})
-    assert plan_yes.measure(root, exact) == {"changed_lines": 100, "needs_verifier": []}
+    assert plan_yes.measure(root, exact) == {
+        "changed_lines": 100, "needs_verifier": [], "measured": f"{exact[:12]} against refs/heads/main"}
     git(root, "switch", "-q", "main")
     commit(root, {"src/sixty.py": BIG[:7 * 10] + "".join(f"C{n} = 1\n" for n in range(50))})
     git(root, "switch", "-q", "-c", "task/two")
@@ -326,7 +336,7 @@ def test_the_owners_settings_come_from_main_and_not_from_the_branch(repo):
 
 @pytest.mark.parametrize("text", [
     "small_lines = -1\n", "small_lines = true\n", "small_lines = 'x'\n", "other = 1\n", "not toml", "verifier_paths = 'a'\n",
-    "verifier_paths = ['']\n",
+    "verifier_paths = ['']\n", "verifier_paths = ['.']\n", "verifier_paths = ['../a']\n",
 ])
 def test_unreadable_settings_mean_a_verifier(repo, text):
     root = repo[0]
@@ -388,3 +398,90 @@ def test_a_small_job_that_outgrew_the_limit_can_still_get_its_verifier(team):
     review = team.ok("verifier", "note", "send", "review", "--verdict", "pass", "--check", row["id"], "--as", verifier,
                      text=PASS.replace("**2:** passed, 90m gives 5400\n", ""))
     assert review["stage"] == "RECORD"
+
+
+def test_a_moved_submodule_or_link_needs_a_verifier(repo):
+    root = repo[0]
+    git(root, "switch", "-q", "main")
+    first, blob = git(root, "rev-parse", "HEAD"), git(root, "rev-parse", "HEAD:src/app.py")
+    git(root, "update-index", "--add", "--cacheinfo", f"160000,{first},lib", "--cacheinfo", f"120000,{blob},link")
+    git(root, "commit", "-qm", "both")
+    git(root, "switch", "-q", "-c", "task/two")
+    other = git(root, "rev-parse", "HEAD:docs/a.md")
+    git(root, "update-index", "--cacheinfo", f"160000,{git(root, 'rev-parse', 'HEAD')},lib",
+        "--cacheinfo", f"120000,{other},link")
+    git(root, "commit", "-qm", "moved")
+    assert any(row.endswith(": lib, link") for row in plan_yes.measure(root, git(root, "rev-parse", "HEAD"))["needs_verifier"])
+
+
+def test_asking_for_a_reviewer_counts_on_every_job(repo):
+    plan(repo, "Set A")
+    yes(repo, reviewer=True)
+    step(repo, "execute", WORK)
+    with pytest.raises(Error, match="the owner asked for one"):
+        verify(repo)
+    assert verify(repo, verifier=True)["stage"] == "REVIEW"
+    with pytest.raises(Error, match="the owner asked for one"):
+        step(repo, "review", ACCEPT)
+
+
+def test_a_small_job_that_grew_keeps_needing_a_verifier(repo):
+    small(repo)
+    yes(repo)
+    commit(repo[0], {"src/app.py": "A = 2\n"})
+    step(repo, "execute", WORK)
+    verify(repo, passed=False)
+    plan(repo, "a", "b", "c", "d", mark="two")
+    yes(repo)
+    step(repo, "execute", WORK)
+    with pytest.raises(Error, match="more than 3 steps"):
+        verify(repo)
+    assert verify(repo, verifier=True)["stage"] == "REVIEW"
+
+
+def test_a_reviewer_cannot_be_asked_for_after_the_review(repo):
+    small(repo)
+    yes(repo)
+    commit(repo[0], {"src/app.py": "A = 2\n"})
+    step(repo, "execute", WORK)
+    verify(repo)
+    step(repo, "review", ACCEPT)
+    with pytest.raises(Error, match="already reviewed"):
+        yes(repo, reviewer=True)
+
+
+def test_a_yes_covers_the_test_that_the_preview_showed(repo):
+    plan(repo, "Set A")
+    root, store = repo
+    data = {"command": ["python", "tests/test_app.py"], "expect": "ok"}
+    with store.transaction() as conn:
+        shown = plan_yes.approve(root, conn, "sample", "job", reviewer=True)
+        assert shown["to_approve"].startswith("aek workflow approve job --reviewer --approve " + shown["digest"])
+        test = checks.approve(root, conn, "sample", "job", data)
+        checks.approve(root, conn, "sample", "job", data, approver="Aditya", approval=test["digest"])
+        with pytest.raises(Error, match="fresh preview"):
+            plan_yes.approve(root, conn, "sample", "job", reviewer=True, approver="Aditya", approval=shown["digest"])
+
+
+@pytest.mark.parametrize(("rule", "path", "listed"), [
+    ("packages/*/auth", "packages/web/auth/login.ts", True), ("*/auth", "a/b/auth/x.py", True),
+    ("src//login", "src/login/a.py", True), ("./src/./login/", "src/login/a.py", True),
+    ("app/[id]/*.ts", "app/[id]/page.ts", True), ("caf\u00e9", "cafe\u0301/a.py", True),
+    ("src/login", "src/login2/a.py", False), ("*.sql", "db/a.sqlx", False),
+])
+def test_listed_paths_match_what_they_say(repo, rule, path, listed):
+    root = repo[0]
+    git(root, "switch", "-q", "main")
+    commit(root, {".aek/merge.toml": f"verifier_paths = [{json.dumps(rule)}]\n"})
+    git(root, "switch", "-q", "-c", "task/two")
+    assert bool(plan_yes.measure(root, commit(root, {path: "a\n"}))["needs_verifier"]) is listed
+
+
+def test_ordinary_comments_in_a_new_test_are_fine_and_zero_lines_means_always(repo):
+    root = repo[0]
+    code = commit(root, {"tests/test_new.py": "import app  # type: ignore\nDISABLED = 'a'  # noqa\n"})
+    assert plan_yes.measure(root, code)["needs_verifier"] == []
+    git(root, "switch", "-q", "main")
+    commit(root, {".aek/merge.toml": "small_lines = 0\n"})
+    git(root, "switch", "-q", "-c", "task/two")
+    assert plan_yes.measure(root, commit(root, {"empty.txt": ""}))["needs_verifier"]
