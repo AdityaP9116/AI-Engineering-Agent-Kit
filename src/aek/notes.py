@@ -36,6 +36,7 @@ GIST_LIMIT, BODY_LIMIT, ROUNDS, LIST_LIMIT = 120, 4000, 3, 10
 HANDLE = re.compile(r"([a-z0-9][a-z0-9-]{0,63})/([a-z][a-z0-9-]{0,31})\.([1-9][0-9]{0,5})")
 SEAT = re.compile(r"lead|verifier(?:-[1-9][0-9]?)?|builder-[1-9][0-9]?|helper-[1-9][0-9]?")
 PART = re.compile(r"\*\*(.+?):\*\*[ \t]*(.*)")
+SESSION = re.compile(r"[A-Za-z0-9._-]{1,128}")
 CHECK = re.compile(r"\bcheck\s+([a-z0-9][a-z0-9-]{0,63})", re.IGNORECASE)
 
 
@@ -49,6 +50,10 @@ def fingerprint(text: str | bytes) -> str:
 
 def role(seat: str) -> str:
     return seat.partition("-")[0]
+
+
+def _is_verifier(seat: str) -> bool:
+    return role(seat) == "verifier"
 
 
 def seat_name(value: str) -> str:
@@ -171,6 +176,7 @@ class Turn:
         self.seats = get(conn, TASK, self.task)
         if self.seats is None or self.seat not in self.seats["seats"]:
             raise Error(f"Nobody has joined {self.task} as {self.seat}")
+        _remember_lead(self.seats)
         held = self.seats["seats"][self.seat]
         if held["turn"] != self.turn or held["released"]:
             raise Error(f"{self.who} no longer holds this seat. Stop, and leave the task to its replacement")
@@ -191,6 +197,16 @@ class Turn:
         if role(self.seat) not in roles:
             raise Error(f"Only the {' or '.join(roles)} can do this")
 
+    def need_submitter(self):
+        """The builder submits. Without one, the lead does."""
+        if self.seat == "lead":
+            for seat, held in self.seats["seats"].items():
+                if role(seat) == "builder" and not held["released"]:
+                    raise Error(f"{seat}.{held['turn']} holds a seat, so the builder submits. "
+                                "To build this yourself, release that seat first")
+        elif role(self.seat) != "builder":
+            raise Error("Only the builder, or the lead while no builder holds a seat, can do this")
+
 
 # Seats
 
@@ -207,7 +223,28 @@ def _joinable(workflow_task):
                         "credential. Start the task again with other words") from None
 
 
-def join(conn, task: str, seat: str, checkout: str, main: str, *, take_over: str | None = None) -> str:
+def _remember_lead(entry):
+    """List the lead's checkout. Tasks from before the lead could build don't have it."""
+    if lead := entry["seats"].get("lead"):
+        used = entry["places"].setdefault("lead", [])
+        if lead["checkout"] not in used:
+            used.append(lead["checkout"])
+
+
+def _separate(entry, seat, checkout):
+    """Keep every verifier out of the copies that a lead or builder of this task has used.
+
+    A lead may take over anywhere it is allowed to. A verifier there then has to move.
+    """
+    others = {"verifier": ("lead", "builder"), "builder": ("verifier",)}
+    for other in others.get(role(seat), ()):
+        if checkout in entry["places"].get(other, []):
+            raise Error(f"A {other} of this task has worked in {checkout}. "
+                        "The verifier and those who build need separate copies")
+
+
+def join(conn, task: str, seat: str, checkout: str, main: str, *, take_over: str | None = None,
+         session: str | None = None) -> str:
     """Take a free seat. A held seat first needs the lead's release."""
     task, seat = identifier(task), seat_name(seat)
     workflow_task = required(conn, "workflow", task)
@@ -219,6 +256,7 @@ def join(conn, task: str, seat: str, checkout: str, main: str, *, take_over: str
             raise Error(f"The lead joins {task} first")
         _joinable(workflow_task)
         entry = {"id": task, "seats": {}, "places": {}, "version": None, "created_at": now()}
+    _remember_lead(entry)
     held = entry["seats"].get(seat)
     if held and not held["released"]:
         if seat != "lead" or not take_over:
@@ -233,20 +271,29 @@ def join(conn, task: str, seat: str, checkout: str, main: str, *, take_over: str
         if checkout not in {main, held["checkout"]}:
             raise Error(f"Take the lead over from {held['checkout']} or the main checkout")
         require_public_text(take_over, "Reason")
-    if role(seat) in {"builder", "verifier"}:
-        other = {"builder": "verifier", "verifier": "builder"}[role(seat)]
-        if checkout in entry["places"].get(other, []):
-            raise Error(f"A {other} of this task has worked in this checkout. A builder and a verifier need separate copies")
+    _separate(entry, seat, checkout)
+    if role(seat) in {"lead", "builder", "verifier"}:
         used = entry["places"].setdefault(role(seat), [])
         if checkout not in used:
             used.append(checkout)
     turn = held["turn"] + 1 if held else 1
     entry["seats"][seat] = {
         "turn": turn, "checkout": checkout, "released": False, "joined_at": now(),
+        **({"session": session} if session and SESSION.fullmatch(session) else {}),
         **({"take_over": take_over} if held and not held["released"] else {}),
     }
     put(conn, TASK, task, entry, replace=True)
     return f"{task}/{seat}.{turn}"
+
+
+def _settle_gone(me: Turn, note) -> bool:
+    """A review the lead has read needs nothing more from a builder whose seat is released."""
+    if note["kind"] != "review" or not note["due"].get("lead", {}).get("done"):
+        return False
+    gone = [row for seat, row in note["due"].items() if not row["done"] and me.seats["seats"][seat]["released"]]
+    for row in gone:
+        row["done"] = "released"
+    return bool(gone)
 
 
 def release(me: Turn, seat: str, reason: str) -> dict:
@@ -257,6 +304,9 @@ def release(me: Turn, seat: str, reason: str) -> dict:
     require_public_text(reason, "Reason")
     held.update(released=True, reason=reason, released_at=now())
     me.save_seats()
+    for note in me.notes:
+        if _settle_gone(me, note):
+            save(me.conn, note)
     return {"seat": seat, "released": True, "next": f"The replacement runs aek agent join {me.task} --seat {seat}"}
 
 
@@ -324,10 +374,21 @@ def finish_gate(me: Turn) -> dict:
                      for seat, row in note["due"].items() if not row["done"]]
     review = passing_review(me)
     if review is None:
-        problems.append("the current version has no passing review")
+        problems.append("the current version has no passing review" + _ask_for_review(me))
     if problems:
         raise Error("Not finished: " + "; ".join(problems))
     return review
+
+
+def _ask_for_review(me: Turn) -> str:
+    version = me.seats["version"]
+    if not version or any(note["kind"] == "review" and note["id"] > version["note"] for note in me.notes):
+        return ""
+    held = me.seats["seats"].get(version["to"])
+    if held and not held["released"]:
+        return f". {version['to']}.{held['turn']} has not reviewed it yet"
+    return (f". Have a new session review it. In a copy no lead or builder used, it runs "
+            f"aek agent join {me.task} --seat {version['to']}")
 
 
 def passing_review(me: Turn):
@@ -354,8 +415,8 @@ def _receiver(me: Turn, kind, to, reply):
     if kind == "review":
         version = me.seats["version"]
         if to not in (None, version and version["by"]):
-            raise Error("A review goes to the builder whose version was checked")
-        return [version["by"]] if version else []
+            raise Error("A review goes to the seat whose version was checked")
+        return list(dict.fromkeys((version["by"], "lead"))) if version else []
     to = seat_name(to) if to else None
     if to is None:
         raise Error(f"Name one receiver for this {kind} with --to SEAT")
@@ -429,7 +490,7 @@ def _check_proven(me, found, code):
 
 
 def _submit(me: Turn, root, gist, code):
-    """Record the builder's submission through the existing workflow event."""
+    """Record a submission through the existing workflow event."""
     from aek import workflow_modules
 
     stage, contract = me.workflow["stage"], me.workflow.get("contract")
@@ -496,6 +557,9 @@ def _same(me: Turn, kind, said, reply_to, replaces, verdict, check, code, to):
                 raise Error(f"Note {note['id']} hands over another commit and is only half sent. "
                             "Run aek vault check, then send this one")
             return note
+        if (kind == "handoff" and role(me.seat) in {"lead", "builder"} and any(map(_is_verifier, note["due"]))
+                and (me.seats["version"] or {}).get("note") != note["id"]):
+            continue  # that note doesn't hand over the version under review
         if kind == "review":
             if me.seats["version"] and note["id"] > me.seats["version"]["note"]:
                 return note
@@ -557,6 +621,8 @@ def record(me: Turn, root, vault, kind, raw, *, to=None, reply_to=None, replaces
     events, extra = [], {}
     if kind == "handoff":
         target = me.seats["seats"].get(receivers[0])
+        if role(to) == "verifier" and me.seat == "lead":
+            me.need_submitter()
         if me.stamp["plan"] is None:
             raise Error("Plan this task before handing work over")
         mine = me.seats["seats"][me.seat]["checkout"]
@@ -576,8 +642,10 @@ def record(me: Turn, root, vault, kind, raw, *, to=None, reply_to=None, replaces
     elif kind == "answer":
         extra["basis"] = _check_answer(me, question, found)
     number = _number(me.conn)
-    if kind == "handoff" and role(me.seat) == "builder" and role(to) == "verifier":
+    if kind == "handoff" and role(me.seat) in {"lead", "builder"} and role(to) == "verifier":
         gate(me)
+        if target and not target["released"]:
+            _separate(me.seats, to, target["checkout"])
         events = _submit(me, root, gist, code)
         me.workflow = required(me.conn, "workflow", me.task)
         me.stamp = stamp(me.workflow)
@@ -593,6 +661,7 @@ def record(me: Turn, root, vault, kind, raw, *, to=None, reply_to=None, replaces
         if handed not in (None, "accepted"):
             raise Error(f"You {handed} the handoff of this version. Wait for a new one")
         gate(me)
+        _separate(me.seats, me.seat, me.seats["seats"][me.seat]["checkout"])
         extra["module"], extra["plan"], extra["attempt"] = (me.stamp[n] for n in ("module", "plan", "attempt"))
         events = _review(me, root, gist, found, verdict, _stored_check(me, check, code), number)
 
@@ -601,7 +670,8 @@ def record(me: Turn, root, vault, kind, raw, *, to=None, reply_to=None, replaces
         "reply_to": reply_to, "replaces": replaces, "code": code, "work": work, "verdict": verdict,
         "check": check, "gist": gist, "said": said, "state": "writing",
         "path": f"tasks/{me.task}/{number:04d}-{kind}-{me.seat}.md",
-        "due": {seat: {"need": NEEDS[kind], "seen": None, "done": None} for seat in receivers},
+        "due": {seat: {"need": NEEDS[kind] if seat == receivers[0] else "read", "seen": None, "done": None}
+                for seat in receivers},
     } | extra
     if kind == "handoff":
         note["sums"] = [row["id"] for row in me.notes
@@ -669,12 +739,13 @@ def read(me: Turn, number: int) -> dict:
     note = find(me.conn, me.task, number)
     if note["state"] != "sent":
         raise Error(f"Note {number} is only half sent. Run aek vault check")
-    if note["kind"] == "progress" and role(note["from"]) == "builder" and role(me.seat) == "verifier":
-        version = me.seats["version"]
-        judged = version and any(row["kind"] == "review" and row["from"] == me.seat
-                                 and row["code"] == version["code"] for row in me.notes)
-        if not judged:
-            raise Error("Record your verdict before reading the builder's progress notes")
+    reviewing = role(me.seat) == "verifier" or (
+        role(me.seat) == "helper"
+        and me.seats["seats"][me.seat]["checkout"] in me.seats["places"].get("verifier", []))
+    if note["kind"] == "progress" and role(note["from"]) in {"lead", "builder"} and reviewing:
+        since = max(number, (me.seats["version"] or {"note": 0})["note"])
+        if not any(row["kind"] == "review" and row["id"] > since for row in me.notes):
+            raise Error("Record your verdict before reading the progress notes of a lead or builder")
     due = note["due"].get(me.seat)
     changed = False
     if due and due["seen"] != me.turn:
@@ -685,6 +756,8 @@ def read(me: Turn, number: int) -> dict:
         for row in note["due"].values():
             if row["done"] in {"refused", "waived"} and not row.get("told"):
                 row["told"] = changed = True
+    if me.seat == "lead" and _settle_gone(me, note):
+        changed = True
     if changed:
         save(me.conn, note)
     result = {"id": number, "from": f"{note['from']}.{note['turn']}", "warnings": me.flags(note),
@@ -802,7 +875,7 @@ def guard_workflow(conn, task: str, event: str, who: str | None, checkout: str):
     if event in {"verify", "review"}:
         raise Error("The verifier records this with aek note send review")
     if event in {"execute", "submit"}:
-        me.need("builder")
+        me.need_submitter()
         gate(me)
         me.seats["version"] = None  # the next handoff names what was submitted
         me.save_seats()
@@ -833,7 +906,7 @@ def guard_assignment(conn, entry: dict, event: str, data: dict, who: str | None,
     else:
         me.need("verifier" if event == "verify" else "lead")
         review = finish_gate(me) if event == "integrate" else passing_review(me)
-        if review is None or review["code"] != entry["result"]["commit"]:
+        if review is None or review["code"] != (entry.get("result") or {}).get("commit"):
             raise Error("The returned commit has no passing review")
 
 
